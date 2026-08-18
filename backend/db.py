@@ -54,11 +54,13 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Any, List, Dict
 
 
 # --------------------------------------------------------------------------- #
@@ -162,6 +164,96 @@ CREATE TABLE IF NOT EXISTS network_alerts (
 );
 CREATE INDEX IF NOT EXISTS idx_network_alerts_session
     ON network_alerts(session_id);
+
+CREATE TABLE IF NOT EXISTS sensor_health_records (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id            TEXT NOT NULL REFERENCES sessions(session_id),
+    cycle                  INTEGER NOT NULL,
+    sensor_id              TEXT NOT NULL,
+    sensor_type            TEXT NOT NULL,
+    status                 TEXT NOT NULL,
+    battery_pct            REAL,
+    signal_quality         REAL,
+    error_message          TEXT,
+    timestamp              TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sensor_health_session
+    ON sensor_health_records(session_id);
+
+CREATE TABLE IF NOT EXISTS sensor_trends (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id              TEXT NOT NULL REFERENCES sessions(session_id),
+    cycle                    INTEGER NOT NULL,
+    sensor_type              TEXT NOT NULL,
+    current_value            REAL NOT NULL,
+    rate_of_change           REAL NOT NULL,
+    trend_direction          TEXT NOT NULL,
+    is_spike                 INTEGER NOT NULL DEFAULT 0,
+    is_sustained_abnormal    INTEGER NOT NULL DEFAULT 0,
+    anomaly_score            REAL NOT NULL DEFAULT 0.0,
+    timestamp                TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sensor_trends_session
+    ON sensor_trends(session_id);
+
+CREATE TABLE IF NOT EXISTS scenario_intelligence_ledger (
+    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id                TEXT NOT NULL REFERENCES sessions(session_id),
+    cycle                      INTEGER NOT NULL,
+    primary_scenario_id        TEXT NOT NULL,
+    primary_scenario_name      TEXT NOT NULL,
+    confidence_pct             REAL NOT NULL,
+    risk_level                 TEXT NOT NULL,
+    survivor_status            TEXT NOT NULL,
+    evidence_json              TEXT,
+    secondary_scenarios_json   TEXT,
+    recommended_action         TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scenario_intel_session
+    ON scenario_intelligence_ledger(session_id);
+
+CREATE TABLE IF NOT EXISTS active_alerts_ledger (
+    alert_key                  TEXT PRIMARY KEY,
+    session_id                 TEXT NOT NULL,
+    hazard_type                TEXT NOT NULL,
+    alert_title                TEXT NOT NULL,
+    severity                   TEXT NOT NULL,
+    confidence_pct             REAL,
+    evidence_summary           TEXT,
+    status                     TEXT NOT NULL DEFAULT 'ACTIVE',
+    first_detected_at          TEXT NOT NULL,
+    last_updated_at            TEXT NOT NULL,
+    resolved_at                TEXT
+);
+
+CREATE TABLE IF NOT EXISTS gas_smoke_readings (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    reading_id                 TEXT UNIQUE NOT NULL,
+    session_id                 TEXT NOT NULL,
+    sensor_id                  TEXT NOT NULL,
+    device_id                  TEXT NOT NULL,
+    gas_type                   TEXT NOT NULL,
+    gas_concentration          REAL NOT NULL,
+    gas_unit                   TEXT NOT NULL,
+    gas_level                  TEXT NOT NULL,
+    smoke_density_pct          REAL NOT NULL,
+    smoke_level                TEXT NOT NULL,
+    rate_of_change_gas         REAL NOT NULL,
+    rate_of_change_smoke       REAL NOT NULL,
+    latitude                   REAL,
+    longitude                  REAL,
+    status                     TEXT NOT NULL,
+    confidence                 REAL NOT NULL,
+    quality                    REAL NOT NULL,
+    raw_data_json              TEXT,
+    metadata_json              TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gas_smoke_session
+    ON gas_smoke_readings(session_id);
+CREATE INDEX IF NOT EXISTS idx_gas_smoke_timestamp
+    ON gas_smoke_readings(timestamp);
 """
 
 
@@ -354,18 +446,37 @@ def _ensure_admin_registry_tables(conn) -> None:
             dob TEXT, gender TEXT, phone TEXT, email TEXT, address TEXT,
             role TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Active',
             badge_id TEXT,
+            scenarios TEXT,
             created_at TEXT NOT NULL
         )
     """)
+    # Migration: Ensure scenarios column exists for pre-existing personnel tables
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(personnel)").fetchall()]
+    if "scenarios" not in cols:
+        conn.execute("ALTER TABLE personnel ADD COLUMN scenarios TEXT")
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS personnel_scenarios (
+            person_id TEXT NOT NULL,
+            scenario_id TEXT NOT NULL,
+            PRIMARY KEY (person_id, scenario_id)
+        )
+    """)
+
     conn.execute("""
         CREATE TABLE IF NOT EXISTS admin_scenarios (
             scenario_ref_id TEXT PRIMARY KEY,
             scenario_name TEXT NOT NULL, hazard_type TEXT NOT NULL,
             victim_count INTEGER NOT NULL, latitude REAL, longitude REAL,
             status TEXT NOT NULL DEFAULT 'Active',
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            updated_at TEXT
         )
     """)
+    # Ensure updated_at column exists for pre-existing tables
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(admin_scenarios)").fetchall()]
+    if "updated_at" not in cols:
+        conn.execute("ALTER TABLE admin_scenarios ADD COLUMN updated_at TEXT")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS admin_teams (
             team_ref_id TEXT PRIMARY KEY,
@@ -381,35 +492,173 @@ def _ensure_admin_registry_tables(conn) -> None:
         )
     """)
 
+    # Scenario-Based Commander Jobs & Assignments
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS commander_jobs (
+            job_id TEXT PRIMARY KEY,
+            job_name TEXT NOT NULL,
+            scenario_id TEXT NOT NULL,
+            scenario_name TEXT NOT NULL,
+            location TEXT,
+            latitude REAL,
+            longitude REAL,
+            priority TEXT NOT NULL DEFAULT 'HIGH',
+            description TEXT,
+            status TEXT NOT NULL DEFAULT 'OPEN',
+            victim_id TEXT,
+            created_by TEXT NOT NULL DEFAULT 'Commander',
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS job_assignments (
+            assignment_id TEXT PRIMARY KEY,
+            job_id TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            personnel_id TEXT,
+            team_id TEXT,
+            scenario_id TEXT NOT NULL,
+            assigned_by TEXT NOT NULL DEFAULT 'Commander',
+            status TEXT NOT NULL DEFAULT 'ASSIGNED',
+            progress_pct INTEGER NOT NULL DEFAULT 0,
+            result_notes TEXT,
+            assigned_at TEXT NOT NULL,
+            updated_at TEXT,
+            FOREIGN KEY(job_id) REFERENCES commander_jobs(job_id)
+        )
+    """)
+
+
+def seed_builtin_scenarios(db_path=None) -> None:
+    """Ensure standard disaster templates exist in the scenarios ledger with default Active status."""
+    builtin = [
+        ("himalaya_avalanche", "Himalaya Avalanche", "avalanche", 4, 32.3739, 77.2491),
+        ("earthquake_building_collapse", "Urban Earthquake Collapse", "earthquake", 5, 28.6139, 77.2090),
+        ("flood_urban", "Flash Flood Surge", "flood", 5, 19.0760, 72.8777),
+    ]
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        now_ts = _now()
+        for ref_id, name, hazard, victims, lat, lon in builtin:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO admin_scenarios
+                    (scenario_ref_id, scenario_name, hazard_type, victim_count, latitude, longitude, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'Active', ?)
+                """,
+                (ref_id, name, hazard, victims, lat, lon, now_ts),
+            )
+
+
+def _format_scenarios_input(scenarios) -> tuple[str, list[str]]:
+    """Format and normalize scenarios to JSON string and list of strings."""
+    import json
+    if not scenarios:
+        return json.dumps([]), []
+    if isinstance(scenarios, str):
+        try:
+            parsed = json.loads(scenarios)
+            if isinstance(parsed, list):
+                clean_list = [str(s).strip() for s in parsed if str(s).strip()]
+                return json.dumps(clean_list), clean_list
+        except Exception:
+            clean_list = [s.strip() for s in scenarios.split(",") if s.strip()]
+            return json.dumps(clean_list), clean_list
+        clean_list = [scenarios.strip()]
+        return json.dumps(clean_list), clean_list
+    clean_list = [str(s).strip() for s in scenarios if str(s).strip()]
+    return json.dumps(clean_list), clean_list
+
+
+def _parse_scenarios_json(scenarios_str: Optional[str]) -> list[str]:
+    import json
+    if not scenarios_str:
+        return []
+    try:
+        parsed = json.loads(scenarios_str)
+        if isinstance(parsed, list):
+            return [str(s) for s in parsed]
+        return [str(parsed)]
+    except Exception:
+        return [s.strip() for s in scenarios_str.split(",") if s.strip()]
+
 
 def add_personnel(person_id, full_name, role, dob=None, gender=None, phone=None,
                    email=None, address=None, status="Active", badge_id=None,
-                   created_at=None, db_path=None) -> None:
+                   scenarios=None, created_at=None, db_path=None) -> None:
+    if scenarios is None:
+        scenarios = ["earthquake", "avalanche", "flood", "building_collapse", "landslide"]
+    scenarios_json, scenarios_list = _format_scenarios_input(scenarios)
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
         conn.execute(
-            "INSERT INTO personnel (person_id, full_name, dob, gender, phone, email, address, role, status, badge_id, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (person_id, full_name, dob, gender, phone, email, address, role, status, badge_id,
+            "INSERT INTO personnel (person_id, full_name, dob, gender, phone, email, address, role, status, badge_id, scenarios, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (person_id, full_name, dob, gender, phone, email, address, role, status, badge_id, scenarios_json,
              created_at or _now()),
         )
+        for s in scenarios_list:
+            conn.execute(
+                "INSERT OR IGNORE INTO personnel_scenarios (person_id, scenario_id) VALUES (?, ?)",
+                (person_id, s),
+            )
+
+
+def update_personnel_scenarios(person_id: str, scenarios, db_path=None) -> bool:
+    scenarios_json, scenarios_list = _format_scenarios_input(scenarios)
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        cur = conn.execute(
+            "UPDATE personnel SET scenarios = ? WHERE person_id = ?",
+            (scenarios_json, person_id),
+        )
+        conn.execute("DELETE FROM personnel_scenarios WHERE person_id = ?", (person_id,))
+        for s in scenarios_list:
+            conn.execute(
+                "INSERT OR IGNORE INTO personnel_scenarios (person_id, scenario_id) VALUES (?, ?)",
+                (person_id, s),
+            )
+        return cur.rowcount > 0
+
+
+def get_personnel(person_id: str, db_path=None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        row = conn.execute("SELECT * FROM personnel WHERE person_id = ?", (person_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["scenarios"] = _parse_scenarios_json(d.get("scenarios"))
+        return d
 
 
 def list_personnel(db_path=None) -> list:
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
         rows = conn.execute("SELECT * FROM personnel ORDER BY created_at DESC").fetchall()
-        return [dict(r) for r in rows]
+        result = []
+        for r in rows:
+            d = dict(r)
+            d["scenarios"] = _parse_scenarios_json(d.get("scenarios"))
+            result.append(d)
+        return result
 
 
 def log_admin_scenario(scenario_ref_id, scenario_name, hazard_type, victim_count,
-                        latitude=None, longitude=None, created_at=None, db_path=None) -> None:
+                        latitude=None, longitude=None, status="Active", created_at=None,
+                        updated_at=None, db_path=None) -> None:
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
+        status_val = (status or "Active").strip().capitalize()
+        if status_val not in ("Active", "Inactive"):
+            status_val = "Active"
+        now_ts = _now()
         conn.execute(
-            "INSERT INTO admin_scenarios (scenario_ref_id, scenario_name, hazard_type, victim_count, latitude, longitude, created_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (scenario_ref_id, scenario_name, hazard_type, victim_count, latitude, longitude, created_at or _now()),
+            "INSERT OR REPLACE INTO admin_scenarios (scenario_ref_id, scenario_name, hazard_type, victim_count, latitude, longitude, status, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (scenario_ref_id, scenario_name, hazard_type, victim_count, latitude, longitude,
+             status_val, created_at or now_ts, updated_at),
         )
 
 
@@ -418,6 +667,33 @@ def list_admin_scenarios(db_path=None) -> list:
         _ensure_admin_registry_tables(conn)
         rows = conn.execute("SELECT * FROM admin_scenarios ORDER BY created_at DESC").fetchall()
         return [dict(r) for r in rows]
+
+
+def set_admin_scenario_status(scenario_ref_id, status, db_path=None) -> bool:
+    """Flip a scenario's ledger status between Active / Inactive.
+
+    Returns True if a row was updated, False if scenario_ref_id doesn't exist.
+    """
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        status_val = (status or "Active").strip().capitalize()
+        if status_val not in ("Active", "Inactive"):
+            status_val = "Active"
+        now_ts = _now()
+        cur = conn.execute(
+            "UPDATE admin_scenarios SET status = ?, updated_at = ? WHERE scenario_ref_id = ?",
+            (status_val, now_ts, scenario_ref_id),
+        )
+        return cur.rowcount > 0
+
+
+def get_admin_scenario(scenario_ref_id, db_path=None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        row = conn.execute(
+            "SELECT * FROM admin_scenarios WHERE scenario_ref_id = ?", (scenario_ref_id,)
+        ).fetchone()
+        return dict(row) if row else None
 
 
 def create_admin_team(team_ref_id, team_name, team_type=None, description=None,
@@ -445,13 +721,283 @@ def list_admin_teams(db_path=None) -> list:
         teams = [dict(r) for r in conn.execute("SELECT * FROM admin_teams ORDER BY created_at DESC").fetchall()]
         for t in teams:
             members = conn.execute(
-                "SELECT m.person_id, p.full_name, m.role_on_team, m.added_at, p.phone "
+                "SELECT m.person_id, p.full_name, m.role_on_team, m.added_at, p.phone, p.scenarios "
                 "FROM admin_team_members m JOIN personnel p ON p.person_id = m.person_id "
                 "WHERE m.team_ref_id = ?", (t["team_ref_id"],),
             ).fetchall()
-            t["members"] = [dict(m) for m in members]
+            member_dicts = []
+            for m in members:
+                md = dict(m)
+                md["scenarios"] = _parse_scenarios_json(md.get("scenarios"))
+                member_dicts.append(md)
+            t["members"] = member_dicts
             t["member_count"] = len(t["members"])
         return teams
+
+
+def get_admin_team(team_ref_id, db_path=None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        row = conn.execute(
+            "SELECT * FROM admin_teams WHERE team_ref_id = ?", (team_ref_id,)
+        ).fetchone()
+        if not row:
+            return None
+        team = dict(row)
+        members = conn.execute(
+            "SELECT m.person_id, p.full_name, m.role_on_team, m.added_at, p.phone, p.scenarios "
+            "FROM admin_team_members m JOIN personnel p ON p.person_id = m.person_id "
+            "WHERE m.team_ref_id = ?", (team_ref_id,),
+        ).fetchall()
+        member_dicts = []
+        for m in members:
+            md = dict(m)
+            md["scenarios"] = _parse_scenarios_json(md.get("scenarios"))
+            member_dicts.append(md)
+        team["members"] = member_dicts
+        team["member_count"] = len(team["members"])
+        return team
+
+
+# --------------------------------------------------------------------------- #
+# Commander Jobs & Mission Assignments
+# --------------------------------------------------------------------------- #
+
+def create_commander_job(
+    job_id: str,
+    job_name: str,
+    scenario_id: str,
+    scenario_name: str,
+    location: Optional[str] = None,
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    priority: str = "HIGH",
+    description: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    created_by: str = "Commander",
+    created_at: Optional[str] = None,
+    status: str = "OPEN",
+    db_path: Optional[str] = None,
+) -> dict:
+    now_ts = created_at or _now()
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        conn.execute(
+            """
+            INSERT INTO commander_jobs
+                (job_id, job_name, scenario_id, scenario_name, location,
+                 latitude, longitude, priority, description, status,
+                 victim_id, created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                job_id, job_name, scenario_id, scenario_name, location,
+                latitude, longitude, priority, description, status,
+                victim_id, created_by, now_ts, now_ts,
+            ),
+        )
+    return {
+        "job_id": job_id,
+        "job_name": job_name,
+        "scenario_id": scenario_id,
+        "scenario_name": scenario_name,
+        "location": location,
+        "latitude": latitude,
+        "longitude": longitude,
+        "priority": priority,
+        "description": description,
+        "status": status,
+        "victim_id": victim_id,
+        "created_by": created_by,
+        "created_at": now_ts,
+        "updated_at": now_ts,
+    }
+
+
+def get_commander_job(job_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        row = conn.execute("SELECT * FROM commander_jobs WHERE job_id = ?", (job_id,)).fetchone()
+        if not row:
+            return None
+        job = dict(row)
+        assignments = conn.execute(
+            "SELECT * FROM job_assignments WHERE job_id = ? ORDER BY assigned_at DESC",
+            (job_id,),
+        ).fetchall()
+        job["assignments"] = [dict(a) for a in assignments]
+        return job
+
+
+def list_commander_jobs(
+    scenario_id: Optional[str] = None,
+    status: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> list[dict]:
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        query = "SELECT * FROM commander_jobs WHERE 1=1"
+        params = []
+        if scenario_id:
+            query += " AND scenario_id = ?"
+            params.append(scenario_id)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY created_at DESC"
+        rows = conn.execute(query, params).fetchall()
+        jobs = []
+        for r in rows:
+            j = dict(r)
+            assignments = conn.execute(
+                "SELECT * FROM job_assignments WHERE job_id = ? ORDER BY assigned_at DESC",
+                (j["job_id"],),
+            ).fetchall()
+            j["assignments"] = [dict(a) for a in assignments]
+            j["assignment_count"] = len(j["assignments"])
+            jobs.append(j)
+        return jobs
+
+
+def update_commander_job_status(
+    job_id: str,
+    status: str,
+    db_path: Optional[str] = None,
+) -> bool:
+    now_ts = _now()
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        cur = conn.execute(
+            "UPDATE commander_jobs SET status = ?, updated_at = ? WHERE job_id = ?",
+            (status, now_ts, job_id),
+        )
+        return cur.rowcount > 0
+
+
+def create_job_assignment(
+    assignment_id: str,
+    job_id: str,
+    member_id: str,
+    personnel_id: Optional[str] = None,
+    team_id: Optional[str] = None,
+    scenario_id: str = "",
+    assigned_by: str = "Commander",
+    status: str = "ASSIGNED",
+    progress_pct: int = 0,
+    result_notes: Optional[str] = None,
+    assigned_at: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> dict:
+    now_ts = assigned_at or _now()
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        conn.execute(
+            """
+            INSERT INTO job_assignments
+                (assignment_id, job_id, member_id, personnel_id, team_id,
+                 scenario_id, assigned_by, status, progress_pct, result_notes,
+                 assigned_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                assignment_id, job_id, member_id, personnel_id, team_id,
+                scenario_id, assigned_by, status, progress_pct, result_notes,
+                now_ts, now_ts,
+            ),
+        )
+        # Update job status to ASSIGNED if currently OPEN
+        conn.execute(
+            "UPDATE commander_jobs SET status = 'ASSIGNED', updated_at = ? WHERE job_id = ? AND status = 'OPEN'",
+            (now_ts, job_id),
+        )
+    return {
+        "assignment_id": assignment_id,
+        "job_id": job_id,
+        "member_id": member_id,
+        "personnel_id": personnel_id,
+        "team_id": team_id,
+        "scenario_id": scenario_id,
+        "assigned_by": assigned_by,
+        "status": status,
+        "progress_pct": progress_pct,
+        "result_notes": result_notes,
+        "assigned_at": now_ts,
+        "updated_at": now_ts,
+    }
+
+
+def get_job_assignment(assignment_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        row = conn.execute(
+            "SELECT * FROM job_assignments WHERE assignment_id = ?", (assignment_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def list_job_assignments(
+    job_id: Optional[str] = None,
+    member_id: Optional[str] = None,
+    personnel_id: Optional[str] = None,
+    status: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> list[dict]:
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        query = "SELECT a.*, j.job_name, j.priority as job_priority, j.location as job_location, j.description as job_description FROM job_assignments a LEFT JOIN commander_jobs j ON j.job_id = a.job_id WHERE 1=1"
+        params = []
+        if job_id:
+            query += " AND a.job_id = ?"
+            params.append(job_id)
+        if member_id:
+            query += " AND (a.member_id = ? OR a.personnel_id = ?)"
+            params.extend([member_id, member_id])
+        elif personnel_id:
+            query += " AND a.personnel_id = ?"
+            params.append(personnel_id)
+        if status:
+            query += " AND a.status = ?"
+            params.append(status)
+        query += " ORDER BY a.assigned_at DESC"
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_job_assignment_status(
+    assignment_id: str,
+    status: str,
+    progress_pct: Optional[int] = None,
+    result_notes: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
+    now_ts = _now()
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        updates = ["status = ?", "updated_at = ?"]
+        params = [status, now_ts]
+        if progress_pct is not None:
+            updates.append("progress_pct = ?")
+            params.append(progress_pct)
+        if result_notes is not None:
+            updates.append("result_notes = ?")
+            params.append(result_notes)
+        params.append(assignment_id)
+
+        cur = conn.execute(
+            f"UPDATE job_assignments SET {', '.join(updates)} WHERE assignment_id = ?",
+            params,
+        )
+        if cur.rowcount > 0:
+            # Sync parent job status if completed or failed
+            row = conn.execute("SELECT job_id FROM job_assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
+            if row and row["job_id"]:
+                job_id = row["job_id"]
+                if status == "COMPLETED":
+                    conn.execute("UPDATE commander_jobs SET status = 'COMPLETED', updated_at = ? WHERE job_id = ?", (now_ts, job_id))
+                elif status == "IN_PROGRESS":
+                    conn.execute("UPDATE commander_jobs SET status = 'IN_PROGRESS', updated_at = ? WHERE job_id = ? AND status != 'COMPLETED'", (now_ts, job_id))
+            return True
+        return False
 
 
 
@@ -489,6 +1035,353 @@ def log_network_alert(
                 alert_record["timestamp"],
             ),
         )
+
+
+def log_sensor_health_batch(
+    session_id: str,
+    cycle: int,
+    health_list: list,
+    db_path: Optional[str] = None,
+) -> None:
+    """Log a batch of SensorHealth records for the current cycle."""
+    if not health_list:
+        return
+    with _connect(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO sensor_health_records
+                (session_id, cycle, sensor_id, sensor_type, status,
+                 battery_pct, signal_quality, error_message, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    session_id,
+                    cycle,
+                    h.sensor_id if hasattr(h, "sensor_id") else h.get("sensor_id", ""),
+                    h.sensor_type.value if hasattr(h, "sensor_type") and hasattr(h.sensor_type, "value") else str(h.get("sensor_type", "")),
+                    h.status.value if hasattr(h, "status") and hasattr(h.status, "value") else str(h.get("status", "ONLINE")),
+                    getattr(h, "battery_pct", h.get("battery_pct", 100.0) if isinstance(h, dict) else 100.0),
+                    getattr(h, "signal_quality", h.get("signal_quality", 1.0) if isinstance(h, dict) else 1.0),
+                    getattr(h, "error_message", h.get("error_message") if isinstance(h, dict) else None),
+                    getattr(h, "last_heartbeat", h.get("timestamp", _now()) if isinstance(h, dict) else _now()),
+                )
+                for h in health_list
+            ],
+        )
+
+
+def log_sensor_trends_batch(
+    session_id: str,
+    cycle: int,
+    trend_list: list,
+    db_path: Optional[str] = None,
+) -> None:
+    """Log a batch of SensorTrend records for the current cycle."""
+    if not trend_list:
+        return
+    now_ts = _now()
+    with _connect(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO sensor_trends
+                (session_id, cycle, sensor_type, current_value, rate_of_change,
+                 trend_direction, is_spike, is_sustained_abnormal, anomaly_score, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    session_id,
+                    cycle,
+                    t.sensor_type.value if hasattr(t, "sensor_type") and hasattr(t.sensor_type, "value") else str(t.get("sensor_type", "")),
+                    getattr(t, "current_value", t.get("current_value", 0.0) if isinstance(t, dict) else 0.0),
+                    getattr(t, "rate_of_change_per_cycle", t.get("rate_of_change", 0.0) if isinstance(t, dict) else 0.0),
+                    getattr(t, "trend_direction", t.get("trend_direction", "STABLE") if isinstance(t, dict) else "STABLE"),
+                    int(bool(getattr(t, "is_spike", t.get("is_spike", False) if isinstance(t, dict) else False))),
+                    int(bool(getattr(t, "is_sustained_abnormal", t.get("is_sustained_abnormal", False) if isinstance(t, dict) else False))),
+                    getattr(t, "anomaly_score", t.get("anomaly_score", 0.0) if isinstance(t, dict) else 0.0),
+                    now_ts,
+                )
+                for t in trend_list
+            ],
+        )
+
+
+def log_scenario_intelligence(
+    session_id: str,
+    cycle: int,
+    assessment_dict: dict,
+    db_path: Optional[str] = None,
+) -> None:
+    """Log the fused disaster assessment from the Scenario Intelligence Engine."""
+    import json
+    now_ts = _now()
+    primary = assessment_dict.get("primary_scenario") or {}
+    sec_list = assessment_dict.get("secondary_scenarios") or []
+    evidence = assessment_dict.get("active_evidence") or []
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO scenario_intelligence_ledger
+                (session_id, cycle, primary_scenario_id, primary_scenario_name,
+                 confidence_pct, risk_level, survivor_status, evidence_json,
+                 secondary_scenarios_json, recommended_action, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                cycle,
+                primary.get("scenario_id", "unknown"),
+                primary.get("scenario_name", "Unknown Scenario"),
+                assessment_dict.get("confidence_pct", primary.get("confidence_pct", 0.0)),
+                assessment_dict.get("overall_risk", primary.get("risk_level", "MEDIUM")),
+                assessment_dict.get("survivor_status", "SEARCHING"),
+                json.dumps(evidence),
+                json.dumps(sec_list),
+                primary.get("recommended_action", "Monitor and deploy response teams."),
+                now_ts,
+            ),
+        )
+
+
+def get_latest_scenario_intelligence(session_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    import json
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM scenario_intelligence_ledger WHERE session_id = ? ORDER BY cycle DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            d["evidence"] = json.loads(d.get("evidence_json") or "[]")
+        except Exception:
+            d["evidence"] = []
+        try:
+            d["secondary_scenarios"] = json.loads(d.get("secondary_scenarios_json") or "[]")
+        except Exception:
+            d["secondary_scenarios"] = []
+        return d
+
+
+def upsert_active_alert(
+    alert_key: str,
+    session_id: str,
+    hazard_type: str,
+    alert_title: str,
+    severity: str,
+    confidence_pct: float,
+    evidence_summary: str,
+    db_path: Optional[str] = None,
+) -> None:
+    now_ts = _now()
+    with _connect(db_path) as conn:
+        existing = conn.execute("SELECT first_detected_at FROM active_alerts_ledger WHERE alert_key = ?", (alert_key,)).fetchone()
+        first_detected = existing["first_detected_at"] if existing else now_ts
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO active_alerts_ledger
+                (alert_key, session_id, hazard_type, alert_title, severity,
+                 confidence_pct, evidence_summary, status, first_detected_at,
+                 last_updated_at, resolved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, NULL)
+            """,
+            (
+                alert_key, session_id, hazard_type, alert_title, severity,
+                confidence_pct, evidence_summary, first_detected, now_ts,
+            ),
+        )
+
+
+def list_active_alerts(session_id: Optional[str] = None, status: str = "ACTIVE", db_path: Optional[str] = None) -> list[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM active_alerts_ledger WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY last_updated_at DESC"
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def resolve_active_alert(alert_key: str, db_path: Optional[str] = None) -> bool:
+    now_ts = _now()
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE active_alerts_ledger SET status = 'RESOLVED', resolved_at = ? WHERE alert_key = ?",
+            (now_ts, alert_key),
+        )
+        return cur.rowcount > 0
+
+
+def get_sensor_history(session_id: str, victim_id: Optional[str] = None, sensor_type: Optional[str] = None, limit: int = 100, db_path: Optional[str] = None) -> list[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM sensor_readings WHERE session_id = ?"
+        params = [session_id]
+        if victim_id:
+            query += " AND victim_id = ?"
+            params.append(victim_id)
+        if sensor_type:
+            query += " AND sensor_type = ?"
+            params.append(sensor_type)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def log_gas_smoke_reading(
+    reading: Any,
+    session_id: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Log a validated GasSmokeReading object or dict to gas_smoke_readings."""
+    if hasattr(reading, "to_dict"):
+        d = reading.to_dict()
+    elif isinstance(reading, dict):
+        d = reading
+    else:
+        return
+
+    lat = d.get("location", {}).get("latitude") if isinstance(d.get("location"), dict) else None
+    lon = d.get("location", {}).get("longitude") if isinstance(d.get("location"), dict) else None
+    now_ts = d.get("timestamp") or _now()
+
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO gas_smoke_readings
+                (reading_id, session_id, sensor_id, device_id, gas_type,
+                 gas_concentration, gas_unit, gas_level, smoke_density_pct,
+                 smoke_level, rate_of_change_gas, rate_of_change_smoke,
+                 latitude, longitude, status, confidence, quality,
+                 raw_data_json, metadata_json, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                d.get("reading_id") or f"GSR-{uuid.uuid4().hex[:8]}",
+                session_id,
+                d.get("sensor_id", "GAS-SMOKE-SITE"),
+                d.get("device_id", "DEV-GAS-01"),
+                d.get("gas_type", "GENERIC_SMOKE"),
+                float(d.get("gas_concentration", 0.0)),
+                d.get("gas_unit", "ppm"),
+                d.get("gas_level", "NORMAL"),
+                float(d.get("smoke_density_pct", 0.0)),
+                d.get("smoke_level", "NO_SMOKE"),
+                float(d.get("rate_of_change_gas", 0.0)),
+                float(d.get("rate_of_change_smoke", 0.0)),
+                lat,
+                lon,
+                d.get("status", "ONLINE"),
+                float(d.get("confidence", 0.95)),
+                float(d.get("quality", 0.95)),
+                json.dumps(d.get("raw_data", {})),
+                json.dumps(d.get("metadata", {})),
+                now_ts,
+            ),
+        )
+
+
+def log_gas_smoke_readings_batch(
+    readings: Iterable[Any],
+    session_id: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Log a batch of GasSmokeReading objects or dicts."""
+    rows = []
+    for reading in readings:
+        if hasattr(reading, "to_dict"):
+            d = reading.to_dict()
+        elif isinstance(reading, dict):
+            d = reading
+        else:
+            continue
+        lat = d.get("location", {}).get("latitude") if isinstance(d.get("location"), dict) else None
+        lon = d.get("location", {}).get("longitude") if isinstance(d.get("location"), dict) else None
+        rows.append((
+            d.get("reading_id") or f"GSR-{uuid.uuid4().hex[:8]}",
+            session_id,
+            d.get("sensor_id", "GAS-SMOKE-SITE"),
+            d.get("device_id", "DEV-GAS-01"),
+            d.get("gas_type", "GENERIC_SMOKE"),
+            float(d.get("gas_concentration", 0.0)),
+            d.get("gas_unit", "ppm"),
+            d.get("gas_level", "NORMAL"),
+            float(d.get("smoke_density_pct", 0.0)),
+            d.get("smoke_level", "NO_SMOKE"),
+            float(d.get("rate_of_change_gas", 0.0)),
+            float(d.get("rate_of_change_smoke", 0.0)),
+            lat,
+            lon,
+            d.get("status", "ONLINE"),
+            float(d.get("confidence", 0.95)),
+            float(d.get("quality", 0.95)),
+            json.dumps(d.get("raw_data", {})),
+            json.dumps(d.get("metadata", {})),
+            d.get("timestamp") or _now(),
+        ))
+    if not rows:
+        return
+    with _connect(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO gas_smoke_readings
+                (reading_id, session_id, sensor_id, device_id, gas_type,
+                 gas_concentration, gas_unit, gas_level, smoke_density_pct,
+                 smoke_level, rate_of_change_gas, rate_of_change_smoke,
+                 latitude, longitude, status, confidence, quality,
+                 raw_data_json, metadata_json, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+
+
+def get_gas_smoke_history(
+    session_id: Optional[str] = None,
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[str] = None,
+) -> list[dict]:
+    """Fetch historical gas/smoke time series ordered chronologically."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM gas_smoke_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if sensor_id:
+            query += " AND sensor_id = ?"
+            params.append(sensor_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(query, params).fetchall()
+        result = [dict(r) for r in rows]
+        # Return in ascending chronological order for charts
+        result.reverse()
+        return result
+
+
+def get_latest_gas_smoke_reading(
+    session_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    """Fetch the latest gas/smoke reading."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM gas_smoke_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        query += " ORDER BY id DESC LIMIT 1"
+        row = conn.execute(query, params).fetchone()
+        return dict(row) if row else None
 
 
 # --------------------------------------------------------------------------- #

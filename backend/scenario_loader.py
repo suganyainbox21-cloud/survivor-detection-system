@@ -167,12 +167,7 @@ class SiteEnvironment:
     tilt_creep_rate_deg_per_cycle: float = 0.015   # ambient slow drift — a slope always inches slightly
     tilt_shift_probability: float = 0.015          # baseline chance of a sudden shift/settling event per cycle
     tilt_shift_range_deg: tuple = (0.5, 2.0)        # how much tilt jumps when a shift fires
-    # Kit-level IMU (Step 10) per-scenario tuning knobs - same pattern as the
-    # site-wide tilt/vibration fields above, but scoped to each victim's own
-    # kit accelerometer/inclinometer (see sensor_simulator._step_kit_vibration()/
-    # _step_kit_tilt()). Defaults match sensor_simulator's module-level
-    # KIT_VIBRATION_BASELINE_G / KIT_VIBRATION_SPIKE_PROB_PER_CYCLE /
-    # KIT_TILT_CREEP_RATE_DEG_PER_CYCLE / KIT_TILT_SHIFT_PROBABILITY.
+    # Kit-level IMU (Step 10) per-scenario tuning knobs
     kit_vibration_baseline_g: float = 0.02          # ambient micro-vibration when a kit is undisturbed (g)
     kit_vibration_spike_probability: float = 0.01   # chance per cycle any one kit registers a disturbance event
     kit_tilt_creep_rate_deg_per_cycle: float = 0.01 # ambient slow drift of a kit's own inclinometer
@@ -183,20 +178,18 @@ class SiteEnvironment:
     initial_humidity_pct: float = 50.0             # starting site-wide relative humidity (0-100)
     humidity_volatility_pct: float = 3.0           # cycle-to-cycle humidity noise
     humidity_rain_amplifier_pct_per_mm_hr: float = 1.2   # extra humidity driven by each mm/hr of rain
+    initial_gas_concentration_ppm: float = 0.0     # ambient baseline toxic/combustible gas
+    gas_volatility_ppm: float = 2.0                # cycle-to-cycle gas fluctuation
+    initial_smoke_density_pct: float = 0.0         # ambient smoke density (%)
+    smoke_volatility_pct: float = 1.0              # cycle-to-cycle smoke fluctuation
+    initial_barometric_pressure_hpa: float = 1013.25 # standard sea-level atmosphere (hPa)
+    pressure_volatility_hpa: float = 0.5           # barometric jitter
+    pressure_drop_rate_hpa_per_cycle: float = 0.0  # cyclone pressure plunge rate
 
 
 # --------------------------------------------------------------------------- #
 # Custom scenario generation (Step 13 — admin console "create scenario")
 # --------------------------------------------------------------------------- #
-# Unlike the JSON-file scenarios (himalaya_avalanche.json etc, which are
-# hand-authored with disaster-specific sensor calibration - e.g. snow
-# ambient -5C for avalanche vs 20C for earthquake rubble), these presets
-# are DELIBERATELY simplified: one generic 4-severity victim template set
-# (below) reused across all hazard types, with only the SiteEnvironment
-# tuning + secondary_hazard flag varying per hazard_type. This trades some
-# realism for keeping admin-generated scenarios simple and predictable -
-# if per-hazard-type sensor calibration is needed later, extend
-# _SEVERITY_TEMPLATES to be keyed by hazard_type too.
 HAZARD_TYPE_PRESETS: dict = {
     "earthquake": {
         "name_suffix": "Earthquake - Building Collapse (Admin-Generated)",
@@ -228,6 +221,63 @@ HAZARD_TYPE_PRESETS: dict = {
             "initial_soil_moisture_pct": 45.0,
             "baseline_tilt_deg": 1.5,
             "tilt_shift_probability": 0.02,
+        },
+    },
+    "urban_fire": {
+        "name_suffix": "Urban Fire / Structural Inferno (Admin-Generated)",
+        "secondary_hazard": True,
+        "enable_water": False,
+        "site_environment_kwargs": {
+            "initial_ambient_temp_c": 55.0,
+            "ambient_temp_volatility_c": 3.0,
+            "initial_smoke_density_pct": 45.0,
+            "initial_gas_concentration_ppm": 120.0,
+        },
+    },
+    "chemical_leak": {
+        "name_suffix": "Chemical / Toxic Gas Leak (Admin-Generated)",
+        "secondary_hazard": True,
+        "enable_water": False,
+        "site_environment_kwargs": {
+            "initial_gas_concentration_ppm": 280.0,
+            "gas_volatility_ppm": 15.0,
+            "initial_smoke_density_pct": 20.0,
+        },
+    },
+    "landslide": {
+        "name_suffix": "Landslide / Debris Flow (Admin-Generated)",
+        "secondary_hazard": True,
+        "enable_water": False,
+        "site_environment_kwargs": {
+            "initial_rainfall_mm_hr": 35.0,
+            "initial_soil_moisture_pct": 78.0,
+            "baseline_tilt_deg": 6.5,
+            "tilt_shift_probability": 0.05,
+        },
+    },
+    "cyclone": {
+        "name_suffix": "Cyclone / Severe Storm Surge (Admin-Generated)",
+        "secondary_hazard": True,
+        "enable_water": True,
+        "site_environment_kwargs": {
+            "initial_rainfall_mm_hr": 48.0,
+            "initial_humidity_pct": 95.0,
+            "initial_barometric_pressure_hpa": 975.0,
+            "pressure_drop_rate_hpa_per_cycle": 1.5,
+        },
+    },
+    "multi_hazard": {
+        "name_suffix": "Multi-Hazard Cascading Disaster (Admin-Generated)",
+        "secondary_hazard": True,
+        "enable_water": True,
+        "site_environment_kwargs": {
+            "baseline_vibration_mm_s": 2.5,
+            "aftershock_prob_per_cycle": 0.08,
+            "baseline_tilt_deg": 4.0,
+            "initial_ambient_temp_c": 42.0,
+            "initial_smoke_density_pct": 35.0,
+            "initial_gas_concentration_ppm": 85.0,
+            "initial_rainfall_mm_hr": 18.0,
         },
     },
 }
@@ -358,6 +408,9 @@ def _signature_range(d: dict, ctx: str) -> SensorSignatureRange:
     else:
         water_flow_range = (0.0, 0.0)
 
+    gas_range = _range_pair(d, "gas_concentration_ppm", ctx) if "gas_concentration_ppm" in d else (0.0, 0.0)
+    smoke_range = _range_pair(d, "smoke_density_pct", ctx) if "smoke_density_pct" in d else (0.0, 0.0)
+
     return SensorSignatureRange(
         thermal_imaging_c=_range_pair(d, "thermal_imaging_c", ctx),
         pir_motion=_range_pair(d, "pir_motion", ctx),
@@ -367,6 +420,8 @@ def _signature_range(d: dict, ctx: str) -> SensorSignatureRange:
         rgb_camera_conf=_range_pair(d, "rgb_camera_conf", ctx),
         water_level_cm=water_range,
         water_flow_ms=water_flow_range,
+        gas_concentration_ppm=gas_range,
+        smoke_density_pct=smoke_range,
     )
 
 

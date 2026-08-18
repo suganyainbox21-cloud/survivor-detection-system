@@ -1741,8 +1741,21 @@ button{ font-family: inherit; }
 .status-pill-ready,
 .status-pill-active    { background: color-mix(in srgb, var(--tri-safe) 12%, white);   color: var(--tri-safe); }
 .status-pill-hold      { background: var(--bg-panel-raised); color: var(--ink-dim); }
+.status-pill-inactive  { background: color-mix(in srgb, var(--tri-high) 10%, white);   color: var(--tri-high); }
 .status-pill-en_route  { background: color-mix(in srgb, var(--accent-ice) 12%, white); color: var(--accent-ice); }
 .status-pill-arrived   { background: var(--tri-safe); color: #ffffff; }
+
+/* 27b.5.1 — clickable status-pill toggle (Scenarios Ledger Active/Inactive) */
+.status-pill-toggle{
+  border: none; cursor: pointer; font-family: inherit;
+  display: inline-flex; align-items: center; gap: 5px;
+  transition: filter 0.15s ease, opacity 0.15s ease;
+}
+.status-pill-toggle:hover{ filter: brightness(0.94); }
+.status-pill-toggle:disabled{ opacity: 0.55; cursor: default; }
+.status-pill-toggle .status-pill-toggle-dot{
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
 
 /* 27b.6 — table row-click highlight utility */
 .data-table tbody tr{ cursor: default; }

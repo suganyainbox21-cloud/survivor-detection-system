@@ -38,6 +38,10 @@ from models import (
     ADMIN_PRIORITY_TEMPLATES,
     TeamMember,
     MemberStatus,
+    GasType,
+    GasConcentrationLevel,
+    SmokeLevel,
+    GasSmokeReading,
 )
 from sensor_simulator import SensorSimulator
 from sensor_simulator import DROPOUT_BATTERY_THRESHOLD_PCT as LOW_BATTERY_WARNING_PCT
@@ -53,6 +57,17 @@ from alert_dispatch import NetworkAlertDispatcher
 import db
 import scenario_loader
 from scenario_loader import ScenarioConfig, ScenarioNotFoundError, ScenarioConfigError, build_custom_scenario
+from scenarios_master import (
+    get_all_scenarios,
+    get_scenario_by_id,
+    is_staff_eligible_for_scenario,
+    normalize_scenario_key,
+)
+from scenario_intelligence import (
+    ScenarioIntelligenceEngine,
+    global_scenario_intelligence,
+    GasSmokeAnalyzer,
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -73,6 +88,7 @@ app.add_middleware(
 )
 
 db.init_db()  # idempotent - creates the SQLite schema on first import
+db.seed_builtin_scenarios()  # ensure default disaster templates are in scenarios ledger
 
 HISTORY_CYCLES = 3   # number of recent cycles kept per victim for fusion smoothing
 SENSORS_PER_CYCLE = len(list(SensorType))
@@ -141,6 +157,8 @@ class ScenarioState:
         self.alert_dispatcher: NetworkAlertDispatcher = NetworkAlertDispatcher()
         self.session_id: Optional[str] = None
         self.custom_operational_events: list = []
+        self.intelligence_engine: ScenarioIntelligenceEngine = ScenarioIntelligenceEngine()
+        self.latest_assessment = None
         self.lock = asyncio.Lock()
 
     def _default_teams(self, config: ScenarioConfig) -> list:
@@ -163,6 +181,13 @@ class ScenarioState:
     def _spawn_tracked_members(self, team: RescueTeamStatus, count: int) -> list:
         rng = random.Random(f"{team.team_id}:{count}")
         members = []
+        # Assign realistic multi-emergency scenarios for baseline spawned team members
+        default_scenarios = ["earthquake", "avalanche", "flood", "building_collapse", "landslide"]
+        if "alpha" in team.team_id.lower():
+            default_scenarios = ["earthquake", "avalanche", "building_collapse", "landslide"]
+        elif "bravo" in team.team_id.lower() or "sdr" in team.team_id.lower():
+            default_scenarios = ["flood", "cyclone", "building_collapse", "urban_fire", "earthquake", "avalanche"]
+
         for i in range(count):
             lat_jitter = rng.uniform(-0.0003, 0.0003)
             lon_jitter = rng.uniform(-0.0003, 0.0003)
@@ -178,6 +203,7 @@ class ScenarioState:
                     longitude=team.location.longitude + lon_jitter,
                     altitude_m=team.location.altitude_m,
                 ),
+                scenarios=list(default_scenarios),
             ))
         return members
 
@@ -211,6 +237,85 @@ class ScenarioState:
 
         team.members = new_member_count
         return team
+
+    def register_team_from_db(self, team_ref_id: str) -> Optional[RescueTeamStatus]:
+        """Dynamically register a team from the admin_teams database into this active operation."""
+        team_data = db.get_admin_team(team_ref_id)
+        if not team_data or not self.config:
+            return None
+        origin = self.config.site_origin
+        team_id = team_data["team_ref_id"]
+        team_name = team_data["team_name"]
+
+        # Calculate a deterministic spatial offset around the disaster origin
+        offset_idx = len(self.rescue_teams) + 1
+        lat_offset = -0.0003 * (offset_idx % 3 + 1)
+        lon_offset = 0.0003 * ((offset_idx // 3) % 3 + 1)
+
+        members_count = max(len(team_data.get("members", [])), 2)
+        team_status = next((t for t in self.rescue_teams if t.team_id == team_id), None)
+        if not team_status:
+            team_status = RescueTeamStatus(
+                team_id=team_id,
+                team_name=team_name,
+                location=GPSCoordinate(
+                    latitude=origin.latitude + lat_offset,
+                    longitude=origin.longitude + lon_offset,
+                    altitude_m=origin.altitude_m,
+                ),
+                availability=TeamAvailability.AVAILABLE,
+                members=members_count,
+            )
+            self.rescue_teams.append(team_status)
+        else:
+            team_status.members = members_count
+
+        personnel_members = team_data.get("members", [])
+        if personnel_members:
+            rng = random.Random(f"{team_id}:{len(personnel_members)}")
+            members = []
+            for i, p in enumerate(personnel_members):
+                lat_jitter = rng.uniform(-0.0003, 0.0003)
+                lon_jitter = rng.uniform(-0.0003, 0.0003)
+                m_id = f"{team_id}-M{i + 1:03d}"
+                full_name = p.get("full_name") or f"Rescuer {i + 1}"
+                role = p.get("role_on_team") or ("Leader" if i == 0 else "Rescuer")
+                p_scenarios = p.get("scenarios")
+                if not p_scenarios and p.get("person_id"):
+                    p_db = db.get_personnel(p.get("person_id"))
+                    if p_db:
+                        p_scenarios = p_db.get("scenarios")
+                if not p_scenarios:
+                    p_scenarios = ["earthquake", "building_collapse"]
+
+                members.append(TeamMember(
+                    member_id=m_id,
+                    callsign=f"{team_name} - {full_name}",
+                    team_id=team_id,
+                    full_name=full_name,
+                    role=role,
+                    personnel_id=p.get("person_id"),
+                    location=GPSCoordinate(
+                        latitude=team_status.location.latitude + lat_jitter,
+                        longitude=team_status.location.longitude + lon_jitter,
+                        altitude_m=team_status.location.altitude_m,
+                    ),
+                    scenarios=list(p_scenarios),
+                ))
+            self.team_members[team_id] = members
+        else:
+            self.team_members[team_id] = self._spawn_tracked_members(
+                team_status, min(team_status.members, TRACKED_MEMBER_SAMPLE_SIZE)
+            )
+
+        if self.session_id:
+            db.log_rescue_status_event(
+                session_id=self.session_id,
+                event_type="team_activated",
+                team_id=team_id,
+                notes=f"Rescue team '{team_name}' ({team_id}) activated for operations.",
+            )
+        return team_status
 
     def advance_team_members(self) -> list:
         victim_locations = {v.victim_id: v.location for v in self.config.victims}
@@ -282,6 +387,10 @@ class ScenarioState:
             t.team_id: self._spawn_tracked_members(t, min(t.members, TRACKED_MEMBER_SAMPLE_SIZE))
             for t in self.rescue_teams
         }
+        # Dynamically load and activate all teams registered in the database
+        for admin_team in db.list_admin_teams():
+            self.register_team_from_db(admin_team["team_ref_id"])
+
         self.dispatch_agent = RescueDispatchAgent(position=config.site_origin)
         self.alert_dispatcher = NetworkAlertDispatcher(seed=seed)
 
@@ -310,6 +419,8 @@ class ScenarioState:
         self.alert_dispatcher = NetworkAlertDispatcher()
         self.session_id = None
         self.custom_operational_events = []
+        self.intelligence_engine.reset()
+        self.latest_assessment = None
 
     def tick(self):
         if not self.running or self.simulator is None:
@@ -319,6 +430,21 @@ class ScenarioState:
         for r in readings:
             self.history[r.victim_id].append(r)
 
+        env_readings = self.simulator.generate_environmental_readings()
+        all_readings = list(readings) + env_readings
+        env_report = self.simulator.environmental_full_report()
+        battery_map = self.simulator.battery_report()
+        active_hint = self.config.scenario_id if self.config else None
+
+        self.latest_assessment = self.intelligence_engine.process_cycle(
+            session_id=self.session_id or "default-session",
+            cycle=self.cycle_count,
+            readings=all_readings,
+            env_report=env_report,
+            battery_map=battery_map,
+            active_scenario_hint=active_hint,
+        )
+
         if self.session_id:
             fusion_results = self.fuse_current()
             db.log_detection_cycle(
@@ -327,6 +453,10 @@ class ScenarioState:
                 readings=readings,
                 fusion_results_by_victim=fusion_results,
             )
+            # Persist Gas/Smoke Reading to dedicated table
+            gs_readings = self.simulator.generate_gas_smoke_readings() if self.simulator else []
+            for gsr in gs_readings:
+                db.log_gas_smoke_reading(gsr, session_id=self.session_id)
 
     def current_readings_by_victim(self) -> dict:
         return {vid: list(buf) for vid, buf in self.history.items()}
@@ -735,6 +865,14 @@ class ScenarioState:
 
 operations: Dict[str, ScenarioState] = {}
 
+# Custom scenarios built on the fly via POST /admin/scenario/create (Testing
+# Console → Add Scenario). Kept in memory so the Dashboard's "Start Scenario"
+# picker (GET /scenarios) can offer them too, and POST /scenario/start can
+# start a *fresh* run of one without re-running the one auto-started at
+# creation time. Ledger status (Active/Inactive, in admin_scenarios) decides
+# whether a given entry is currently offered - see list_scenarios() below.
+custom_scenario_configs: Dict[str, ScenarioConfig] = {}
+
 
 class _StateProxy:
     """Compatibility proxy delegating to the most recently active operation."""
@@ -755,11 +893,13 @@ class _StateProxy:
 state = _StateProxy()
 
 
-def _get_operation(operation_id: Optional[str] = None, not_running_status: int = 409) -> ScenarioState:
+def _get_operation(operation_id: Optional[str] = None, not_running_status: Optional[int] = 409) -> Optional[ScenarioState]:
     if operation_id is not None:
         op = operations.get(operation_id)
         if op is None:
             if not operations:
+                if not_running_status is None:
+                    return None
                 raise HTTPException(
                     status_code=not_running_status,
                     detail="Scenario is not running. Call POST /scenario/start first.",
@@ -771,6 +911,8 @@ def _get_operation(operation_id: Optional[str] = None, not_running_status: int =
         return op
     else:
         if not operations:
+            if not_running_status is None:
+                return None
             raise HTTPException(
                 status_code=not_running_status,
                 detail="Scenario is not running. Call POST /scenario/start first.",
@@ -879,6 +1021,7 @@ class AddUnassignedMemberRequest(BaseModel):
     gender: Optional[str] = None
     status: Optional[str] = "Active"
     address: Optional[str] = None
+    scenarios: Optional[list[str] | str] = None
 
 
 class ResizeRosterRequest(BaseModel):
@@ -918,6 +1061,44 @@ class AddPersonnelRequest(BaseModel):
     address: Optional[str] = None
     status: str = "Active"
     badge_id: Optional[str] = None
+    scenarios: Optional[list[str] | str] = None
+
+
+class UpdatePersonnelScenariosRequest(BaseModel):
+    scenarios: list[str] | str
+
+
+class IngestGasSmokeReadingRequest(BaseModel):
+    gas_type: Optional[str] = "GENERIC_SMOKE"
+    gas_concentration: float
+    smoke_density_pct: float
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    sensor_id: Optional[str] = "GAS-SMOKE-SITE"
+    device_id: Optional[str] = "DEV-GAS-01"
+
+
+class CreateCommanderJobRequest(BaseModel):
+    job_name: str
+    scenario_id: str
+    priority: Optional[str] = "HIGH"
+    location: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    description: Optional[str] = None
+    victim_id: Optional[str] = None
+
+
+class AssignCommanderJobRequest(BaseModel):
+    job_id: str
+    member_id: str
+    notes: Optional[str] = None
+
+
+class UpdateStaffJobStatusRequest(BaseModel):
+    status: str
+    progress_pct: Optional[int] = None
+    result_notes: Optional[str] = None
 
 
 class TeamMemberAssignment(BaseModel):
@@ -943,7 +1124,48 @@ def health():
 
 @app.get("/scenarios")
 def list_scenarios():
-    return {"scenarios": scenario_loader.available_scenarios()}
+    """Authoritative scenario list from the Scenarios Ledger (admin_scenarios).
+    Returns all scenarios annotated with status ('Active' / 'Inactive') so the Dashboard
+    and other clients can dynamically filter active scenarios."""
+    ledger_rows = db.list_admin_scenarios()
+    ledger_map = {r["scenario_ref_id"]: r for r in ledger_rows}
+    builtin_meta = {s["scenario_id"]: s for s in scenario_loader.available_scenarios()}
+
+    scenarios = []
+    for ref_id, row in ledger_map.items():
+        status = row.get("status") or "Active"
+        if ref_id in builtin_meta:
+            meta = dict(builtin_meta[ref_id])
+            meta["status"] = status
+            meta["id"] = ref_id
+            scenarios.append(meta)
+        elif ref_id in custom_scenario_configs:
+            meta = custom_scenario_configs[ref_id].meta()
+            meta["status"] = status
+            meta["id"] = ref_id
+            scenarios.append(meta)
+        else:
+            scenarios.append({
+                "scenario_id": ref_id,
+                "id": ref_id,
+                "name": row.get("scenario_name") or ref_id,
+                "description": f"{row.get('hazard_type', '').title()} scenario with {row.get('victim_count', 0)} victims.",
+                "site_label": f"{row.get('hazard_type', '').title()} site",
+                "victim_count": row.get("victim_count", 0),
+                "hazard_type": row.get("hazard_type", ""),
+                "status": status,
+                "created_at": row.get("created_at"),
+                "updated_at": row.get("updated_at"),
+            })
+
+    for s_id, meta in builtin_meta.items():
+        if s_id not in ledger_map:
+            m = dict(meta)
+            m["status"] = "Active"
+            m["id"] = s_id
+            scenarios.append(m)
+
+    return {"scenarios": scenarios}
 
 
 @app.get("/operations")
@@ -969,16 +1191,56 @@ def list_operations():
 
 @app.post("/scenario/start")
 def scenario_start(req: ScenarioStartRequest = ScenarioStartRequest()):
-    """Create and start a new isolated operation run."""
+    """Create and start a new isolated operation run.
+
+    req.scenario can be a built-in scenario_id (backend/scenarios/*.json) or
+    the id of a custom scenario created via the Testing Console, as long as
+    it's currently marked Active in the Scenarios Ledger (see list_scenarios()).
+    """
     op_id = req.operation_id.strip() if (req.operation_id and req.operation_id.strip()) else f"op-{uuid.uuid4().hex[:8]}"
     op = ScenarioState()
+
+    ledger_row = db.get_admin_scenario(req.scenario)
+    if ledger_row:
+        status = (ledger_row.get("status") if ledger_row else "Active") or "Active"
+        if status.lower() != "active":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Scenario '{req.scenario}' is marked Inactive in the Scenarios Ledger.",
+            )
+
+    custom_config = custom_scenario_configs.get(req.scenario)
+    if custom_config is None and ledger_row and ledger_row["scenario_ref_id"].startswith("admin_custom_"):
+        try:
+            custom_config = scenario_loader.build_custom_scenario(
+                hazard_type=ledger_row["hazard_type"],
+                victim_count=ledger_row["victim_count"],
+                site_origin=GPSCoordinate(
+                    latitude=ledger_row.get("latitude") or 0.0,
+                    longitude=ledger_row.get("longitude") or 0.0,
+                ),
+                scenario_name=ledger_row.get("scenario_name"),
+            )
+            custom_config.scenario_id = ledger_row["scenario_ref_id"]
+            custom_scenario_configs[ledger_row["scenario_ref_id"]] = custom_config
+        except Exception:
+            pass
+
     try:
-        op.start(
-            scenario_id=req.scenario,
-            seed=req.seed,
-            enable_degradation=req.enable_degradation,
-            enable_solar_charging=req.enable_solar_charging,
-        )
+        if custom_config is not None:
+            op.start(
+                seed=req.seed,
+                enable_degradation=req.enable_degradation,
+                enable_solar_charging=req.enable_solar_charging,
+                custom_config=custom_config,
+            )
+        else:
+            op.start(
+                scenario_id=req.scenario,
+                seed=req.seed,
+                enable_degradation=req.enable_degradation,
+                enable_solar_charging=req.enable_solar_charging,
+            )
     except ScenarioNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ScenarioConfigError as e:
@@ -1012,9 +1274,26 @@ def scenario_reset(operation_id: Optional[str] = None):
     return {"status": "reset", "running": False, **ScenarioState().scenario_meta()}
 
 
+@app.post("/scenario/tick")
+@app.post("/operations/{operation_id}/scenario/tick")
+def scenario_tick(operation_id: Optional[str] = None):
+    """Advance simulation cycle by 1 step."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    op.tick()
+    return {"status": "ok", "cycle": op.cycle_count, "running": op.running, "operation_id": _op_id(op, operation_id)}
+
+
 # --------------------------------------------------------------------------- #
 # Admin / Org Registry Endpoints (Persistent in SQLite, Unscoped)
 # --------------------------------------------------------------------------- #
+
+@app.get("/disaster-scenarios")
+@app.get("/admin/disaster-scenarios")
+def get_disaster_scenarios_master():
+    """Canonical single-source-of-truth master list of all 19 disaster scenarios."""
+    return {"scenarios": get_all_scenarios()}
+
 
 @app.post("/admin/personnel/add")
 def admin_add_personnel(req: AddPersonnelRequest):
@@ -1022,14 +1301,38 @@ def admin_add_personnel(req: AddPersonnelRequest):
     db.add_personnel(
         person_id=person_id, full_name=req.full_name, role=req.role, dob=req.dob,
         gender=req.gender, phone=req.phone, email=req.email, address=req.address,
-        status=req.status, badge_id=req.badge_id,
+        status=req.status, badge_id=req.badge_id, scenarios=req.scenarios,
     )
-    return {"person_id": person_id, "created": True}
+    return {"person_id": person_id, "created": True, "scenarios": req.scenarios}
 
 
 @app.get("/admin/personnel")
 def admin_list_personnel():
     return {"personnel": db.list_personnel()}
+
+
+@app.get("/admin/personnel/{person_id}")
+def admin_get_personnel(person_id: str):
+    p = db.get_personnel(person_id)
+    if not p:
+        raise HTTPException(status_code=404, detail=f"Personnel '{person_id}' not found")
+    return {"personnel": p}
+
+
+@app.patch("/admin/personnel/{person_id}/scenarios")
+@app.post("/admin/personnel/{person_id}/scenarios")
+def admin_update_personnel_scenarios(person_id: str, req: UpdatePersonnelScenariosRequest):
+    updated = db.update_personnel_scenarios(person_id, req.scenarios)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Personnel '{person_id}' not found")
+    # Also sync scenarios across all active running operations
+    scenarios_list = db._parse_scenarios_json(db._format_scenarios_input(req.scenarios)[0])
+    for op in operations.values():
+        for members in op.team_members.values():
+            for m in members:
+                if m.personnel_id == person_id:
+                    m.scenarios = list(scenarios_list)
+    return {"person_id": person_id, "updated": True, "scenarios": scenarios_list}
 
 
 @app.post("/admin/scenario/create")
@@ -1055,10 +1358,16 @@ def admin_create_scenario(req: CreateScenarioRequest):
     )
     operations[op_id] = op
 
+    # Cache so this scenario can also be offered/started from the Dashboard's
+    # "Start Scenario" picker (GET /scenarios, POST /scenario/start), gated
+    # by its ledger status (Active/Inactive) - see list_scenarios() below.
+    custom_scenario_configs[config.scenario_id] = config
+
     db.log_admin_scenario(
         scenario_ref_id=config.scenario_id, scenario_name=config.name,
         hazard_type=req.hazard_type, victim_count=req.victim_count,
         latitude=req.latitude, longitude=req.longitude,
+        status="Active",
     )
 
     return {"created": True, "operation_id": op_id, **op.scenario_meta()}
@@ -1069,6 +1378,33 @@ def admin_list_scenarios():
     return {"scenarios": db.list_admin_scenarios()}
 
 
+class SetScenarioStatusRequest(BaseModel):
+    status: str  # "Active" | "Inactive"
+
+
+@app.post("/admin/scenarios/{scenario_ref_id}/status")
+@app.patch("/admin/scenarios/{scenario_ref_id}/status")
+@app.patch("/scenarios/{scenario_ref_id}/status")
+def admin_set_scenario_status(scenario_ref_id: str, req: SetScenarioStatusRequest):
+    """Toggle a scenario's ledger status. Inactive scenarios are hidden
+    from the Dashboard's 'Start Scenario' picker (see list_scenarios())."""
+    status = (req.status or "").strip().capitalize()
+    if status not in ("Active", "Inactive"):
+        raise HTTPException(status_code=422, detail="status must be 'Active' or 'Inactive'")
+
+    updated = db.set_admin_scenario_status(scenario_ref_id, status)
+    if not updated:
+        # Check if it's a built-in scenario not yet seeded
+        builtin_meta = {s["scenario_id"]: s for s in scenario_loader.available_scenarios()}
+        if scenario_ref_id in builtin_meta:
+            db.seed_builtin_scenarios()
+            updated = db.set_admin_scenario_status(scenario_ref_id, status)
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"No scenario in the ledger with id {scenario_ref_id!r}")
+
+    return {"scenario_ref_id": scenario_ref_id, "id": scenario_ref_id, "status": status, "updated": True}
+
+
 @app.post("/admin/teams/create")
 def admin_create_team(req: CreateAdminTeamRequest):
     team_ref_id = f"T{uuid.uuid4().hex[:6].upper()}"
@@ -1076,6 +1412,12 @@ def admin_create_team(req: CreateAdminTeamRequest):
                           team_type=req.team_type, description=req.description)
     for m in req.members:
         db.add_team_member(team_ref_id=team_ref_id, person_id=m.person_id, role_on_team=m.role_on_team)
+
+    # Dynamically register team in all active running operations!
+    for op in operations.values():
+        if op.running and op.config:
+            op.register_team_from_db(team_ref_id)
+
     return {"team_ref_id": team_ref_id, "created": True}
 
 
@@ -1203,6 +1545,16 @@ def admin_add_unassigned_member(req: AddUnassignedMemberRequest, operation_id: O
     if any(m.member_id == member_id or (m.personnel_id and m.personnel_id == req.person_id) for m in existing_members):
         raise HTTPException(status_code=409, detail=f"Team member '{member_id}' or personnel '{req.person_id}' is already registered in this operation.")
 
+    p_scenarios = req.scenarios
+    if not p_scenarios and req.person_id:
+        p_db = db.get_personnel(req.person_id)
+        if p_db:
+            p_scenarios = p_db.get("scenarios")
+    if not p_scenarios:
+        p_scenarios = ["earthquake", "building_collapse"]
+    elif isinstance(p_scenarios, str):
+        p_scenarios = db._parse_scenarios_json(p_scenarios)
+
     origin = op.config.site_origin
     member = TeamMember(
         member_id=member_id,
@@ -1215,6 +1567,7 @@ def admin_add_unassigned_member(req: AddUnassignedMemberRequest, operation_id: O
         assigned_victim_id=None,
         assigned_at=None,
         personnel_id=req.person_id,
+        scenarios=list(p_scenarios),
     )
 
     op.team_members.setdefault("UNASSIGNED", []).append(member)
@@ -1556,13 +1909,324 @@ def commander_overview(operation_id: Optional[str] = None):
         for m in members
     ]
 
+    all_jobs = db.list_commander_jobs()
+    all_assignments = db.list_job_assignments()
+    assessment_dict = op.latest_assessment.to_dict() if op.latest_assessment else {}
+    active_alerts = db.list_active_alerts(session_id=op.session_id, status="ACTIVE")
+    env_report = op.simulator.environmental_full_report() if op.simulator else {}
+
     return {
         "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "victims": victims_payload,
         "team_members": members_payload,
         "newly_arrived": [m.to_dict() for m in newly_arrived],
+        "jobs": all_jobs,
+        "assignments": all_assignments,
+        "disaster_assessment": assessment_dict,
+        "active_alerts": active_alerts,
+        "environmental": env_report,
     }
+
+
+# --------------------------------------------------------------------------- #
+# Scenario-Based Commander Jobs & Matching Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.post("/commander/jobs/create")
+@app.post("/operations/{operation_id}/commander/jobs/create")
+def commander_create_job(req: CreateCommanderJobRequest, operation_id: Optional[str] = None):
+    if not req.job_name or not req.job_name.strip():
+        raise HTTPException(status_code=422, detail="job_name is required")
+    if not req.scenario_id or not req.scenario_id.strip():
+        raise HTTPException(status_code=422, detail="scenario_id is required")
+
+    scenario_meta = get_scenario_by_id(req.scenario_id)
+    scenario_name = scenario_meta["name"] if scenario_meta else req.scenario_id.title().replace("_", " ")
+
+    job_id = f"JOB-{uuid.uuid4().hex[:6].upper()}"
+    job = db.create_commander_job(
+        job_id=job_id,
+        job_name=req.job_name.strip(),
+        scenario_id=normalize_scenario_key(req.scenario_id),
+        scenario_name=scenario_name,
+        location=req.location,
+        latitude=req.latitude,
+        longitude=req.longitude,
+        priority=(req.priority or "HIGH").upper(),
+        description=req.description,
+        victim_id=req.victim_id,
+        created_by="Commander",
+    )
+    return {"created": True, "job_id": job_id, "job": job}
+
+
+@app.get("/commander/jobs")
+@app.get("/operations/{operation_id}/commander/jobs")
+def commander_list_jobs(
+    scenario_id: Optional[str] = None,
+    status: Optional[str] = None,
+    operation_id: Optional[str] = None,
+):
+    norm_scenario = normalize_scenario_key(scenario_id) if scenario_id else None
+    return {"jobs": db.list_commander_jobs(scenario_id=norm_scenario, status=status)}
+
+
+@app.get("/commander/jobs/{job_id}")
+@app.get("/operations/{operation_id}/commander/jobs/{job_id}")
+def commander_get_job(job_id: str, operation_id: Optional[str] = None):
+    job = db.get_commander_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
+    return {"job": job}
+
+
+@app.get("/commander/eligible-staff")
+@app.get("/operations/{operation_id}/commander/eligible-staff")
+@app.get("/commander/jobs/{job_id}/eligible-staff")
+@app.get("/operations/{operation_id}/commander/jobs/{job_id}/eligible-staff")
+def commander_eligible_staff(
+    job_id: Optional[str] = None,
+    scenario_id: Optional[str] = None,
+    operation_id: Optional[str] = None,
+):
+    target_scenario = scenario_id
+    if job_id:
+        job = db.get_commander_job(job_id)
+        if job:
+            target_scenario = job["scenario_id"]
+
+    if not target_scenario:
+        op = _get_operation(operation_id, not_running_status=None)
+        if op and op.config:
+            target_scenario = op.config.scenario_id or op.config.name
+        else:
+            target_scenario = "earthquake"
+
+    norm_target_scenario = normalize_scenario_key(target_scenario)
+
+    all_personnel = db.list_personnel()
+    personnel_by_id = {p["person_id"]: p for p in all_personnel}
+
+    op = _get_operation(operation_id, not_running_status=None)
+    member_by_p_id = {}
+    standalone_live_members = []
+    if op and op.running:
+        for tid, members in op.team_members.items():
+            for m in members:
+                if m.personnel_id:
+                    member_by_p_id[m.personnel_id] = m
+                else:
+                    standalone_live_members.append(m)
+
+    eligible = []
+    ineligible = []
+
+    # 1. Process all personnel from registry
+    for p in all_personnel:
+        p_id = p["person_id"]
+        scenarios = p.get("scenarios", [])
+        is_active = p.get("status", "Active") == "Active"
+        is_match = is_staff_eligible_for_scenario(scenarios, norm_target_scenario)
+        live_m = member_by_p_id.get(p_id)
+
+        staff_entry = {
+            "member_id": live_m.member_id if live_m else p_id,
+            "personnel_id": p_id,
+            "callsign": live_m.callsign if live_m else p["full_name"],
+            "full_name": p["full_name"],
+            "team_id": live_m.team_id if live_m else "UNASSIGNED",
+            "role": (live_m.role if live_m else p.get("role")) or "Rescuer",
+            "status": live_m.status.value if live_m else "hold",
+            "phone": p.get("phone"),
+            "email": p.get("email"),
+            "scenarios": scenarios,
+            "is_active": is_active,
+            "scenario_match": is_match,
+        }
+
+        if not is_active:
+            staff_entry["reason"] = "Staff member is Inactive"
+            ineligible.append(staff_entry)
+        elif not is_match:
+            staff_entry["reason"] = f"Not trained for scenario '{target_scenario}'"
+            ineligible.append(staff_entry)
+        else:
+            eligible.append(staff_entry)
+
+    # 2. Process standalone live team members (e.g. simulated team members without a personnel_id)
+    for m in standalone_live_members:
+        scenarios = m.scenarios or ["earthquake", "avalanche", "flood", "building_collapse"]
+        is_match = is_staff_eligible_for_scenario(scenarios, norm_target_scenario)
+        staff_entry = {
+            "member_id": m.member_id,
+            "personnel_id": None,
+            "callsign": m.callsign,
+            "full_name": m.full_name,
+            "team_id": m.team_id,
+            "role": m.role,
+            "status": m.status.value,
+            "scenarios": scenarios,
+            "is_active": True,
+            "scenario_match": is_match,
+        }
+        if not is_match:
+            staff_entry["reason"] = f"Not trained for scenario '{target_scenario}'"
+            ineligible.append(staff_entry)
+        else:
+            eligible.append(staff_entry)
+
+    return {
+        "scenario_id": norm_target_scenario,
+        "eligible": eligible,
+        "ineligible": ineligible,
+        "eligible_count": len(eligible),
+        "ineligible_count": len(ineligible),
+    }
+
+
+@app.post("/commander/jobs/assign")
+@app.post("/operations/{operation_id}/commander/jobs/assign")
+def commander_assign_job(req: AssignCommanderJobRequest, operation_id: Optional[str] = None):
+    job = db.get_commander_job(req.job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job '{req.job_id}' not found")
+
+    op = _get_operation(operation_id, not_running_status=None)
+    member = None
+    if op and op.running:
+        member = next(
+            (m for members in op.team_members.values() for m in members if m.member_id == req.member_id or m.personnel_id == req.member_id),
+            None,
+        )
+
+    p_rec = None
+    if member and member.personnel_id:
+        p_rec = db.get_personnel(member.personnel_id)
+    elif not member:
+        p_rec = db.get_personnel(req.member_id)
+
+    if not member and not p_rec:
+        raise HTTPException(status_code=404, detail=f"Unknown staff member '{req.member_id}'")
+
+    is_active = (p_rec.get("status") == "Active") if p_rec else True
+    if not is_active:
+        raise HTTPException(status_code=400, detail="Staff member is inactive and cannot be assigned.")
+
+    staff_scenarios = member.scenarios if (member and member.scenarios) else (p_rec.get("scenarios") if p_rec else [])
+    if not staff_scenarios and p_rec:
+        staff_scenarios = p_rec.get("scenarios", [])
+
+    # Strict server-side scenario compatibility validation
+    if not is_staff_eligible_for_scenario(staff_scenarios, job["scenario_id"]):
+        raise HTTPException(
+            status_code=400,
+            detail="Staff is not eligible for this disaster scenario.",
+        )
+
+    assignment_id = f"ASN-{uuid.uuid4().hex[:6].upper()}"
+    member_id_val = member.member_id if member else p_rec["person_id"]
+    personnel_id_val = member.personnel_id if member else p_rec["person_id"]
+    team_id_val = member.team_id if member else "COMMAND"
+
+    assignment = db.create_job_assignment(
+        assignment_id=assignment_id,
+        job_id=req.job_id,
+        member_id=member_id_val,
+        personnel_id=personnel_id_val,
+        team_id=team_id_val,
+        scenario_id=job["scenario_id"],
+        assigned_by="Commander",
+        status="ASSIGNED",
+        result_notes=req.notes,
+    )
+
+    if member:
+        member.assigned_job_id = req.job_id
+        if member.status == MemberStatus.HOLD:
+            member.status = MemberStatus.EN_ROUTE
+            member.assigned_at = datetime.now(timezone.utc).isoformat()
+
+    if op and op.session_id:
+        db.log_rescue_status_event(
+            session_id=op.session_id,
+            event_type="job_assigned",
+            team_id=team_id_val,
+            notes=f"Commander assigned {member.callsign if member else personnel_id_val} to Job {req.job_id} ({job['job_name']}).",
+        )
+
+    return {
+        "assigned": True,
+        "status": "ASSIGNED",
+        "assignment": assignment,
+        "job": job,
+        "member": member.to_dict() if member else None,
+    }
+
+
+@app.get("/staff/{member_id}/jobs")
+@app.get("/operations/{operation_id}/staff/{member_id}/jobs")
+def staff_list_jobs(member_id: str, operation_id: Optional[str] = None):
+    assignments = db.list_job_assignments(member_id=member_id)
+    return {
+        "member_id": member_id,
+        "assignments": assignments,
+        "active_count": len([a for a in assignments if a["status"] not in ("COMPLETED", "FAILED")]),
+    }
+
+
+@app.post("/staff/jobs/{assignment_id}/status")
+@app.post("/operations/{operation_id}/staff/jobs/{assignment_id}/status")
+def staff_update_job_status(
+    assignment_id: str,
+    req: UpdateStaffJobStatusRequest,
+    operation_id: Optional[str] = None,
+):
+    status_val = req.status.upper().strip()
+    if status_val not in ("ASSIGNED", "ACCEPTED", "IN_PROGRESS", "COMPLETED", "FAILED"):
+        raise HTTPException(status_code=422, detail=f"Invalid assignment status '{req.status}'")
+
+    assignment = db.get_job_assignment(assignment_id)
+    if not assignment:
+        raise HTTPException(status_code=404, detail=f"Assignment '{assignment_id}' not found")
+
+    updated = db.update_job_assignment_status(
+        assignment_id=assignment_id,
+        status=status_val,
+        progress_pct=req.progress_pct,
+        result_notes=req.result_notes,
+    )
+
+    op = _get_operation(operation_id, not_running_status=None)
+    if op and op.running:
+        member = next(
+            (m for members in op.team_members.values() for m in members if m.member_id == assignment["member_id"] or m.personnel_id == assignment["personnel_id"]),
+            None,
+        )
+        if member:
+            if status_val in ("ACCEPTED", "IN_PROGRESS"):
+                member.status = MemberStatus.EN_ROUTE
+            elif status_val == "COMPLETED":
+                member.status = MemberStatus.ARRIVED
+            elif status_val == "FAILED":
+                member.status = MemberStatus.HOLD
+
+        if op.session_id:
+            db.log_rescue_status_event(
+                session_id=op.session_id,
+                event_type="job_status_updated",
+                team_id=assignment["team_id"],
+                notes=f"Staff assignment {assignment_id} updated to {status_val} (Progress: {req.progress_pct}%). {req.result_notes or ''}",
+            )
+
+    updated_assignment = db.get_job_assignment(assignment_id)
+    return {"updated": True, "assignment": updated_assignment}
+
+
+@app.get("/commander/assignments")
+@app.get("/operations/{operation_id}/commander/assignments")
+def commander_list_assignments(operation_id: Optional[str] = None):
+    return {"assignments": db.list_job_assignments()}
 
 
 @app.get("/commander/nearest/{member_id}")
@@ -1618,6 +2282,16 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
         raise HTTPException(status_code=404, detail=f"Unknown team member '{req.member_id}'")
     if not any(v.victim_id == req.victim_id for v in op.config.victims):
         raise HTTPException(status_code=404, detail=f"Unknown victim '{req.victim_id}'")
+
+    # Validate scenario compatibility against current operation scenario
+    op_scenario = (op.config.scenario_id or op.config.name) if op.config else "earthquake"
+    p_rec = db.get_personnel(member.personnel_id) if member.personnel_id else None
+    if p_rec and p_rec.get("status") != "Active":
+        raise HTTPException(status_code=400, detail="Staff member is inactive and cannot be assigned.")
+
+    staff_scenarios = member.scenarios if member.scenarios else (p_rec.get("scenarios") if p_rec else [])
+    if not is_staff_eligible_for_scenario(staff_scenarios, op_scenario):
+        raise HTTPException(status_code=400, detail="Staff is not eligible for this disaster scenario.")
 
     member.status = MemberStatus.EN_ROUTE
     member.assigned_victim_id = req.victim_id
@@ -1862,6 +2536,230 @@ def export_session(session_id: str):
             "Content-Disposition": f'attachment; filename="{session_id}_log.csv"'
         },
     )
+
+
+# --------------------------------------------------------------------------- #
+# Sensor Modules & Disaster Scenario Intelligence Pipeline Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/current")
+@app.get("/operations/{operation_id}/sensors/current")
+def get_sensors_current(operation_id: Optional[str] = None):
+    """Retrieve current readings across all channels with quality and status."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    victim_readings = []
+    for vid, buf in op.history.items():
+        if buf:
+            for r in buf:
+                victim_readings.append(r.to_dict() if hasattr(r, "to_dict") else r.__dict__)
+    env_report = op.simulator.environmental_full_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "readings": victim_readings,
+        "environmental": env_report,
+        "victim_count": len(op.config.victims) if op.config else 0,
+    }
+
+
+@app.get("/sensors/history")
+@app.get("/operations/{operation_id}/sensors/history")
+def get_sensors_history(
+    operation_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    sensor_type: Optional[str] = None,
+    limit: int = 100,
+):
+    """Query time-series sensor history from the database."""
+    op = _get_operation(operation_id)
+    session_id = op.session_id if op.session_id else None
+    if not session_id:
+        return {"history": [], "count": 0}
+    rows = db.get_sensor_history(session_id, victim_id=victim_id, sensor_type=sensor_type, limit=limit)
+    return {"history": rows, "count": len(rows), "session_id": session_id}
+
+
+@app.get("/sensors/health")
+@app.get("/operations/{operation_id}/sensors/health")
+def get_sensors_health(operation_id: Optional[str] = None):
+    """Retrieve operational health, signal quality, and error states for all sensors."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    health_list = op.simulator.get_sensor_health_report() if op.simulator else []
+    online = sum(1 for h in health_list if h.status.value == "ONLINE")
+    degraded = sum(1 for h in health_list if h.status.value == "DEGRADED")
+    offline = sum(1 for h in health_list if h.status.value in ("OFFLINE", "ERROR"))
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "health_records": [h.to_dict() for h in health_list],
+        "overall_health": "CRITICAL_FAULTS" if offline > 0 else ("DEGRADED" if degraded > 0 else "OPTIMAL"),
+        "online_count": online,
+        "degraded_count": degraded,
+        "offline_count": offline,
+        "total_channels": len(health_list),
+    }
+
+
+@app.get("/sensors/evidence")
+@app.get("/operations/{operation_id}/sensors/evidence")
+def get_sensors_evidence(operation_id: Optional[str] = None):
+    """Retrieve semantic sensor evidence tokens for active disaster inference."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.latest_assessment and op.latest_assessment.active_evidence:
+        ev_list = [e.to_dict() for e in op.latest_assessment.active_evidence]
+    else:
+        ev_list = []
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "evidence": ev_list,
+        "count": len(ev_list),
+    }
+
+
+@app.get("/sensors/environmental")
+@app.get("/operations/{operation_id}/sensors/environmental")
+def get_sensors_environmental(operation_id: Optional[str] = None):
+    """Retrieve site-wide environmental readings (rain, soil, seismic, tilt, gas, smoke, baro, temp, humidity)."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    env_report = op.simulator.environmental_full_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "environmental": env_report,
+    }
+
+
+@app.get("/sensors/imu/3axis")
+@app.get("/operations/{operation_id}/sensors/imu/3axis")
+def get_sensors_imu_3axis(operation_id: Optional[str] = None):
+    """Retrieve 3-axis IMU acceleration, tilt angle, impact, and sustained vibration metrics."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    imu_3axis = op.simulator.imu_3axis_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "imu_3axis_by_victim": imu_3axis,
+    }
+
+
+@app.get("/scenario/assessment")
+@app.get("/operations/{operation_id}/scenario/assessment")
+def get_scenario_assessment(operation_id: Optional[str] = None):
+    """Retrieve full AI disaster scenario assessment, cascading risks, risk level, and recommendations."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if not op.latest_assessment:
+        op.tick()
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "session_id": op.session_id,
+        "cycle": op.cycle_count,
+        "assessment": op.latest_assessment.to_dict() if op.latest_assessment else {},
+    }
+
+
+@app.get("/alerts/active")
+@app.get("/operations/{operation_id}/alerts/active")
+def get_active_alerts(operation_id: Optional[str] = None):
+    """List all currently active alerts from the active alert ledger."""
+    op = _get_operation(operation_id)
+    session_id = op.session_id if op.session_id else None
+    alerts = db.list_active_alerts(session_id=session_id, status="ACTIVE")
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "session_id": session_id,
+        "alerts": alerts,
+        "count": len(alerts),
+    }
+
+
+@app.get("/sensors/gas-smoke/current")
+@app.get("/operations/{operation_id}/sensors/gas-smoke/current")
+def get_sensors_gas_smoke_current(operation_id: Optional[str] = None):
+    """Retrieve structured real-time gas concentration and smoke density telemetry."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    gs_report = op.simulator.gas_smoke_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "gas_smoke": gs_report,
+    }
+
+
+@app.get("/sensors/gas-smoke/history")
+@app.get("/operations/{operation_id}/sensors/gas-smoke/history")
+def get_sensors_gas_smoke_history(limit: int = 100, operation_id: Optional[str] = None):
+    """Retrieve historical time series of gas and smoke readings."""
+    op = _get_operation(operation_id)
+    session_id = op.session_id if op.session_id else None
+    history = db.get_gas_smoke_history(session_id=session_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/gas-smoke/health")
+@app.get("/operations/{operation_id}/sensors/gas-smoke/health")
+def get_sensors_gas_smoke_health(operation_id: Optional[str] = None):
+    """Retrieve diagnostic health status for the gas and smoke detector probe."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    health = op.simulator.gas_smoke_adapter.get_health() if op.simulator else None
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "health": health.to_dict() if health else {},
+    }
+
+
+@app.post("/sensors/gas-smoke/readings")
+@app.post("/operations/{operation_id}/sensors/gas-smoke/readings")
+def ingest_gas_smoke_reading(req: IngestGasSmokeReadingRequest, operation_id: Optional[str] = None):
+    """External/Hardware IoT Ingestion Endpoint for Gas & Smoke readings."""
+    analyzer = GasSmokeAnalyzer()
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude) if req.latitude and req.longitude else None
+
+    # Validate input
+    reading = GasSmokeReading(
+        sensor_id=req.sensor_id or "GAS-SMOKE-SITE",
+        device_id=req.device_id or "DEV-GAS-01",
+        gas_type=GasType(req.gas_type) if req.gas_type in GasType._value2member_map_ else GasType.GENERIC_SMOKE,
+        gas_concentration=req.gas_concentration,
+        smoke_density_pct=req.smoke_density_pct,
+        gas_level=analyzer.classify_gas(req.gas_concentration),
+        smoke_level=analyzer.classify_smoke(req.smoke_density_pct),
+        location=loc,
+    )
+
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid gas/smoke reading: negative, out-of-range, or corrupted values rejected.")
+
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_gas_smoke_reading(reading, session_id=session_id)
+
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+@app.post("/alerts/{alert_key}/resolve")
+@app.post("/operations/{operation_id}/alerts/{alert_key}/resolve")
+def resolve_alert(alert_key: str, operation_id: Optional[str] = None):
+    """Manually resolve an active alert in the ledger."""
+    ok = db.resolve_active_alert(alert_key)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Alert '{alert_key}' not found in active alerts ledger.")
+    return {"alert_key": alert_key, "status": "RESOLVED", "resolved": True}
 
 
 if __name__ == "__main__":

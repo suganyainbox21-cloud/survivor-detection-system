@@ -24,8 +24,15 @@
     co2:              { name: "MH-Z19 CO2 Sensor",           role: "Exhaled-air concentration",           icon: "💨" },
     pir_motion:       { name: "PIR Motion Module",           role: "Movement intensity",                  icon: "👁️" },
     rgb_camera:       { name: "Raspberry Pi Camera Module",  role: "Visual confirmation",                 icon: "📷" },
-    imu_tilt:         { name: "MPU6050 IMU (tilt)",          role: "Kit tilt from vertical",               icon: "📐" },
-    imu_vibration:    { name: "MPU6050 IMU (vibration)",     role: "Kit disturbance / tapping cross-check", icon: "📳" },
+    imu_tilt:         { name: "MPU6050 3-Axis IMU (Tilt)",   role: "Kit tilt angle from vertical",        icon: "📐" },
+    imu_vibration:    { name: "MPU6050 3-Axis IMU (Vib)",    role: "Kit 3-axis vibration / shock",        icon: "📳" },
+    water_level:      { name: "Hydrostatic Level Probe",     role: "Flood water depth",                   icon: "💧" },
+    water_flow:       { name: "Doppler Flow Velocity Sensor", role: "Flood current speed",                icon: "🌊" },
+    gas_concentration:{ name: "MQ-135 / BME680 Gas Sensor",  role: "Toxic / combustible gas",             icon: "☣️" },
+    smoke_density:    { name: "Optical Dust / Smoke Sensor", role: "Smoke optical density",               icon: "🌫️" },
+    barometric_pressure: { name: "BMP280 Barometer",         role: "Atmospheric pressure / cyclone",      icon: "🧭" },
+    rainfall_intensity: { name: "Optical Rain Gauge",        role: "Precipitation rate",                  icon: "🌧️" },
+    soil_moisture:    { name: "FDR Soil Saturation Probe",   role: "Volumetric soil moisture",            icon: "🌱" },
   };
   // Channel order + min/max, mirrors dashboard.js SENSOR_META (used only to
   // scale the live value into a readable fixed-point string).
@@ -38,8 +45,19 @@
     rgb_camera:       { unit: "",    min: 0,   max: 1 },
     imu_tilt:         { unit: "°",   min: 0,   max: 20 },
     imu_vibration:    { unit: "g",   min: 0,   max: 1 },
+    water_level:      { unit: "cm",  min: 0,   max: 200 },
+    water_flow:       { unit: "m/s", min: 0,   max: 3.0 },
+    gas_concentration:{ unit: "ppm", min: 0,   max: 500 },
+    smoke_density:    { unit: "%",   min: 0,   max: 100 },
+    barometric_pressure: { unit: "hPa", min: 900, max: 1050 },
+    rainfall_intensity: { unit: "mm/hr", min: 0, max: 100 },
+    soil_moisture:    { unit: "%",   min: 0,   max: 100 },
   };
-  const SENSOR_ORDER = ["heart_rate_radar", "thermal_imaging", "acoustic", "co2", "pir_motion", "rgb_camera", "imu_tilt", "imu_vibration"];
+  const SENSOR_ORDER = [
+    "heart_rate_radar", "thermal_imaging", "acoustic", "co2", "pir_motion", "rgb_camera",
+    "imu_tilt", "imu_vibration", "water_level", "water_flow", "gas_concentration",
+    "smoke_density", "barometric_pressure", "rainfall_intensity", "soil_moisture"
+  ];
 
   const EDGE_STAGES = [
     { id: "sensors", title: "Sensor Kit",       sub: "6–8 channels per victim node" },

@@ -21,10 +21,11 @@
     const tbody = document.getElementById("scenariosTableBody");
     try {
       const res = await fetch(`${apiBase}/scenarios`).then(r => r.json());
-      const scenarios = res.scenarios || [];
+      const allScenarios = res.scenarios || [];
+      const scenarios = allScenarios.filter(s => (s.status || "Active").toLowerCase() === "active");
 
       if (scenarios.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="empty-note">No scenarios found.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="empty-note">No active scenarios available.</td></tr>`;
         return;
       }
 

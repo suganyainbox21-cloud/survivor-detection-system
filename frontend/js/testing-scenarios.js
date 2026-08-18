@@ -1,5 +1,7 @@
 /* ==========================================================================
-   RIDGEWATCH Testing Module — Scenarios Ledger Controller (View-Only)
+   RIDGEWATCH Testing Module — Scenarios Ledger Controller
+   Custom scenarios can be toggled Active/Inactive here; only Active ones
+   are offered in the Dashboard's "Start Scenario" picker.
    ========================================================================== */
 
 (() => {
@@ -10,6 +12,7 @@
   const scenariosSearchInput = document.getElementById("scenariosSearchInput");
 
   let allScenarios = [];
+  let pendingToggleId = null; // scenario_ref_id currently mid-request, to disable its button
 
   async function loadScenariosLedger() {
     try {
@@ -26,6 +29,25 @@
           </tr>
         `;
       }
+    }
+  }
+
+  async function toggleStatus(scenarioRefId, currentStatus) {
+    const nextStatus = (currentStatus || "Active").toLowerCase() === "active" ? "Inactive" : "Active";
+    pendingToggleId = scenarioRefId;
+    renderTable();
+    try {
+      await TestingCommon.testingFetch(`/admin/scenarios/${encodeURIComponent(scenarioRefId)}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const s = allScenarios.find(x => x.scenario_ref_id === scenarioRefId);
+      if (s) s.status = nextStatus;
+    } catch (err) {
+      alert(`Failed to update status: ${err.message}`);
+    } finally {
+      pendingToggleId = null;
+      renderTable();
     }
   }
 
@@ -60,10 +82,16 @@
       const hazardClass = (s.hazard_type || "").toLowerCase().replace(/\s+/g, "");
       const createdDate = TestingCommon.formatDate(s.created_at);
       const createdTime = TestingCommon.formatTime(s.created_at);
-      
+
       const lat = s.latitude != null ? Number(s.latitude).toFixed(4) : "—";
       const lng = s.longitude != null ? Number(s.longitude).toFixed(4) : "—";
       const locStr = lat !== "—" && lng !== "—" ? `${lat}, ${lng}` : "—";
+
+      const status = s.status || "Active";
+      const isActive = status.toLowerCase() === "active";
+      const pillClass = isActive ? "status-pill-active" : "status-pill-inactive";
+      const isPending = pendingToggleId === s.scenario_ref_id;
+      const nextLabel = isActive ? "Deactivate" : "Activate";
 
       return `
         <tr>
@@ -77,9 +105,22 @@
           <td><span style="font-weight: 600;">${s.victim_count || 0}</span> <span style="color: var(--ink-dim); font-size: 11px;">victims</span></td>
           <td class="coord-cell">${escapeHtml(locStr)}</td>
           <td>
-            <span class="status-pill status-pill-active">
-              ${escapeHtml(s.status || 'Active')}
+            <span class="status-pill ${pillClass}">
+              <span class="status-pill-toggle-dot" aria-hidden="true"></span>
+              ${escapeHtml(status)}
             </span>
+          </td>
+          <td>
+            <button
+              type="button"
+              class="btn btn-xs ${isActive ? 'btn-secondary' : 'btn-primary'} scenario-action-btn"
+              data-scenario-ref-id="${escapeHtml(s.scenario_ref_id)}"
+              data-current-status="${escapeHtml(status)}"
+              title="Click to ${nextLabel.toLowerCase()} this scenario."
+              ${isPending ? "disabled" : ""}
+            >
+              ${isPending ? "Updating…" : nextLabel}
+            </button>
           </td>
           <td class="datetime-cell"><span class="datetime-date">${escapeHtml(createdDate)}</span></td>
           <td class="datetime-cell"><span class="datetime-time">${escapeHtml(createdTime)}</span></td>
@@ -88,6 +129,12 @@
     }).join("");
 
     scenariosTableBody.innerHTML = rows;
+
+    scenariosTableBody.querySelectorAll(".scenario-action-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        toggleStatus(btn.dataset.scenarioRefId, btn.dataset.currentStatus);
+      });
+    });
   }
 
   function hazardIcon(type) {

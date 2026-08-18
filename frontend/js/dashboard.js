@@ -16,16 +16,27 @@
   const MAX_ALERTS = 300;
 
   const SENSOR_META = {
-    thermal_imaging:  { label: "THERMAL",   unit: "°C",  min: -5,  max: 35 },
-    pir_motion:       { label: "MOTION",    unit: "",    min: 0,   max: 1 },
-    acoustic:         { label: "ACOUSTIC",  unit: "dB",  min: 0,   max: 70 },
-    co2:              { label: "CO2",       unit: "ppm", min: 400, max: 2500 },
-    heart_rate_radar: { label: "RADAR HR",  unit: "bpm", min: 0,   max: 110 },
-    rgb_camera:       { label: "RGB CAM",   unit: "",    min: 0,   max: 1 },
-    imu_tilt:       { label: "KIT TILT",  unit: "°",  min: 0,    max: 20 },
-    imu_vibration:  { label: "KIT VIBE",  unit: "g",  min: 0,    max: 1  },
+    thermal_imaging:     { label: "THERMAL",   unit: "°C",   min: -5,  max: 35 },
+    pir_motion:          { label: "MOTION",    unit: "",     min: 0,   max: 1 },
+    acoustic:            { label: "ACOUSTIC",  unit: "dB",   min: 0,   max: 70 },
+    co2:                 { label: "CO2",       unit: "ppm",  min: 400, max: 2500 },
+    heart_rate_radar:    { label: "RADAR HR",  unit: "bpm",  min: 0,   max: 110 },
+    rgb_camera:          { label: "RGB CAM",   unit: "",     min: 0,   max: 1 },
+    imu_tilt:            { label: "KIT TILT",  unit: "°",   min: 0,   max: 20 },
+    imu_vibration:       { label: "KIT VIBE",  unit: "g",   min: 0,   max: 1 },
+    water_level:         { label: "WATER LVL", unit: "cm",  min: 0,   max: 200 },
+    water_flow:          { label: "FLOW SPD",  unit: "m/s", min: 0,   max: 3.0 },
+    gas_concentration:   { label: "GAS LEVEL", unit: "ppm", min: 0,   max: 500 },
+    smoke_density:       { label: "SMOKE DENS",unit: "%",   min: 0,   max: 100 },
+    barometric_pressure: { label: "BARO PRESS",unit: "hPa", min: 900, max: 1050 },
+    rainfall_intensity:  { label: "RAINFALL",  unit: "mm/h",min: 0,   max: 100 },
+    soil_moisture:       { label: "SOIL MOIST",unit: "%",   min: 0,   max: 100 },
   };
-  const SENSOR_ORDER = ["heart_rate_radar", "thermal_imaging", "acoustic", "co2", "pir_motion", "rgb_camera", "imu_tilt", "imu_vibration"];
+  const SENSOR_ORDER = [
+    "heart_rate_radar", "thermal_imaging", "acoustic", "co2", "pir_motion", "rgb_camera",
+    "imu_tilt", "imu_vibration", "water_level", "water_flow", "gas_concentration",
+    "smoke_density", "barometric_pressure", "rainfall_intensity", "soil_moisture"
+  ];
 
   const TRIAGE_COLORS = {
     HIGH: "#ff4438",
@@ -328,41 +339,58 @@
     }
   }
 
-  // Populate the scenario dropdown from GET /scenarios so new disaster
-  // configs (backend/scenarios/*.json) show up automatically with no
-  // frontend changes needed.
+  // Populate the scenario dropdown from GET /scenarios, dynamically filtering
+  // only ACTIVE scenarios from the Scenarios Ledger (single source of truth).
   async function loadScenarioList() {
     try {
       const res = await apiGet("/scenarios");
-      const scenarios = res.scenarios || [];
-      state.availableScenarioCount = scenarios.length;
-      if (!scenarios.length) {
+      const allScenarios = res.scenarios || [];
+      const activeScenarios = allScenarios.filter(
+        (s) => (s.status || "Active").toLowerCase() === "active"
+      );
+      state.availableScenarioCount = activeScenarios.length;
+
+      el.scenarioSelect.innerHTML = "";
+
+      if (activeScenarios.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No active scenarios available.";
+        opt.disabled = true;
+        opt.selected = true;
+        el.scenarioSelect.appendChild(opt);
+        el.scenarioSelect.disabled = true;
+        if (el.startBtn && !state.scenarioRunning) el.startBtn.disabled = true;
         renderStatCards();
         return;
       }
 
+      el.scenarioSelect.disabled = false;
+      if (el.startBtn && !state.scenarioRunning) el.startBtn.disabled = false;
+
       const previouslySelected = el.scenarioSelect.value;
-      el.scenarioSelect.innerHTML = "";
-      for (const s of scenarios) {
+      for (const s of activeScenarios) {
         const opt = document.createElement("option");
-        opt.value = s.scenario_id;
+        opt.value = s.scenario_id || s.id;
         opt.textContent = `${s.name} (${s.victim_count})`;
         opt.title = s.description || "";
         el.scenarioSelect.appendChild(opt);
       }
-      // keep the previous selection if it still exists, else keep default
-      if (scenarios.some((s) => s.scenario_id === previouslySelected)) {
+      // keep the previous selection if it still exists and is active, else keep default
+      if (activeScenarios.some((s) => (s.scenario_id || s.id) === previouslySelected)) {
         el.scenarioSelect.value = previouslySelected;
       }
       renderStatCards();
     } catch (err) {
-      // Non-fatal - the dropdown just falls back to its static default
-      // option (himalaya_avalanche) baked into index.html.
       pushAlert("warn", `Could not load scenario list: ${err.message}`);
     }
   }
 
   el.startBtn.addEventListener("click", async () => {
+    if (!el.scenarioSelect.value || el.scenarioSelect.disabled) {
+      pushAlert("warn", "No active scenario available to start.");
+      return;
+    }
     if (!audioUnlocked) {
       ensureAudioContext();
       audioUnlocked = true;
@@ -372,7 +400,7 @@
     el.scenarioSelect.disabled = true;
     if (el.solarChargingToggle) el.solarChargingToggle.disabled = true;
     try {
-      const scenarioId = el.scenarioSelect.value || "himalaya_avalanche";
+      const scenarioId = el.scenarioSelect.value;
       const res = await apiPost("/scenario/start", {
         scenario: scenarioId,
         enable_degradation: true,
@@ -437,13 +465,12 @@
         el.scenarioEnv.textContent = "🌡️ -- °C · -- % RH";
       }
       state.prevAftershockActive = false;
-      el.scenarioSelect.disabled = false;
       if (el.solarChargingToggle) el.solarChargingToggle.disabled = false;
       renderMap();
       renderReadout(null);
       renderQueue();
       renderTeamMembers(state.teamMembers);
-      renderStatCards();
+      await loadScenarioList();
       pushAlert("warn", "Scenario reset.");
     } catch (err) {
       pushAlert("critical", `Failed to reset scenario: ${err.message}`);
@@ -1230,6 +1257,15 @@
       }
       setStatusMessage("Connected to backend. Press Start Scenario to begin.");
     }
+
+    window.addEventListener("focus", () => {
+      if (!state.scenarioRunning) loadScenarioList();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && !state.scenarioRunning) {
+        loadScenarioList();
+      }
+    });
   }
 
   boot();

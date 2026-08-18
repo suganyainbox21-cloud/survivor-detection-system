@@ -27,6 +27,7 @@
       <a href="testing-persons.html" class="sidebar-link">👤 <span>Persons</span></a>
       <a href="testing-scenarios.html" class="sidebar-link is-active">🗺️ <span>Scenarios</span></a>
       <a href="testing-teams.html" class="sidebar-link">👥 <span>Rescue Teams</span></a>
+      <a href="victims.html" class="sidebar-link">🩹 <span>Live Victims</span></a>
 
       <div class="sidebar-section-title">OPERATIONS</div>
       <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
@@ -54,7 +55,7 @@
   <header class="topbar">
     <div class="site-tag">
       <span class="site-tag-label">TESTING CONSOLE</span>
-      <span class="site-tag-value">Scenarios Ledger (View-Only)</span>
+      <span class="site-tag-value">Scenarios Ledger</span>
     </div>
     <div class="topbar-right">
       <input type="text" class="topbar-search" id="scenariosSearchInput" placeholder="Filter scenarios…">
@@ -74,10 +75,10 @@
       </div>
     </div>
 
-    <!-- VIEW-ONLY NOTICE BANNER -->
+    <!-- NOTICE BANNER -->
     <div class="ledger-info-banner">
       <span class="info-icon">ℹ️</span>
-      <span><strong>This is a view-only ledger.</strong> To create a new scenario, use <a href="testing.html" style="color: var(--accent-ice); font-weight: 600; text-decoration: underline;">Add Scenario</a> from the Testing Console.</span>
+      <span><strong>This is the ledger of custom scenario templates.</strong> To create one, use <a href="testing.html" style="color: var(--accent-ice); font-weight: 600; text-decoration: underline;">Add Scenario</a> from the Testing Console. Click a scenario's status pill to toggle it Active/Inactive — only <strong>Active</strong> scenarios appear in the Dashboard's "Start Scenario" picker. Starting a built-in scenario from the <a href="scenarios.html" style="color: var(--accent-ice); font-weight: 600; text-decoration: underline;">Scenarios</a> page runs it live but won't add a row here — check Commander or Dashboard for that instead.</span>
     </div>
 
     <!-- LEDGER DATA TABLE -->
@@ -91,13 +92,14 @@
             <th>Victims</th>
             <th>Incident Location (Lat, Long)</th>
             <th>Status</th>
+            <th>Action</th>
             <th>Created Date</th>
             <th>Created Time</th>
           </tr>
         </thead>
         <tbody id="scenariosTableBody">
           <tr>
-            <td colspan="8" style="text-align: center; color: var(--ink-faint); padding: 32px;">
+            <td colspan="9" style="text-align: center; color: var(--ink-faint); padding: 32px;">
               Loading scenario history records…
             </td>
           </tr>

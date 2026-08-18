@@ -45,6 +45,7 @@ SCOPED_PREFIXES = (
     "/queue",
     "/commander",
     "/watch",
+    "/staff",
     "/battery",
     "/power",
     "/rain",

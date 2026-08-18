@@ -55,6 +55,49 @@
   }
 
   // ------------------------------------------------------------------ //
+  // Inline recovery: no scenario running yet
+  // Rather than dead-ending the user on a 400 with no next step, offer a
+  // one-click way to start the default scenario without leaving the page.
+  // ------------------------------------------------------------------ //
+
+  function isNoScenarioError(message) {
+    return typeof message === "string" && /scenario is not running/i.test(message);
+  }
+
+  function showNoScenarioRecovery(el, onStarted) {
+    if (!el) return;
+    el.className = "admin-msg-box is-error";
+    el.innerHTML = `
+      <span>⚠️</span>
+      <span style="display:flex; flex-direction:column; gap:8px; align-items:flex-start;">
+        <span>No scenario is running yet, so there's nothing to add this person to.</span>
+        <button type="button" id="quickStartScenarioBtn" class="btn btn-secondary" style="padding:6px 12px;">
+          ▶️ Start Default Scenario Now
+        </button>
+      </span>
+    `;
+    el.style.display = "flex";
+
+    const btn = document.getElementById("quickStartScenarioBtn");
+    if (btn) {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Starting…";
+        try {
+          await TestingCommon.testingFetch("/scenario/start", {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          showMessage(el, "Scenario started. Retrying your submission…");
+          if (typeof onStarted === "function") await onStarted();
+        } catch (startErr) {
+          showMessage(el, `Could not start a scenario: ${startErr.message}`, true);
+        }
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------ //
   // Toggle workflow view (Victim vs Staff)
   // ------------------------------------------------------------------ //
 
@@ -129,6 +172,54 @@
   // Form submission handler
   // ------------------------------------------------------------------ //
 
+  // Extracted so the "start scenario" recovery button can retry the exact
+  // same submission after fixing the underlying "no scenario running" cause.
+  async function submitVictim(fullName) {
+    const lat = parseFloat(victimLat.value);
+    const lon = parseFloat(victimLon.value);
+    const alt = victimAlt.value ? parseFloat(victimAlt.value) : null;
+    const burialDepth = victimBurialDepth.value ? parseFloat(victimBurialDepth.value) : null;
+    const status = victimStatus.value;
+    const consciousness = victimConsciousness.value;
+    const mobility = victimMobility.value;
+    const age = victimAge.value ? parseInt(victimAge.value, 10) : null;
+    const gender = victimGender.value || null;
+    const injuryNotes = victimInjuryNotes.value.trim() || null;
+
+    if (isNaN(lat) || isNaN(lon)) {
+      throw new Error("Please enter valid numeric coordinates for Latitude and Longitude.");
+    }
+
+    const payload = {
+      label: fullName,
+      status,
+      latitude: lat,
+      longitude: lon,
+      altitude_m: alt,
+      burial_depth_m: burialDepth,
+      consciousness,
+      mobility,
+      injury_notes: injuryNotes,
+      age,
+      gender,
+    };
+
+    const res = await TestingCommon.testingFetch("/admin/victims/add", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    showMessage(
+      addPersonMsg,
+      `Victim ${res.victim_id} (${fullName}) added to live operation! View it on the <a href="victims.html" style="color: var(--accent-ice); font-weight: 600; text-decoration: underline;">Live Victims</a> page, Dashboard, Commander, or Hardware. (It will not appear on the Persons ledger — that tracks Rescue Staff only.)`
+    );
+
+    addPersonForm.reset();
+    personTypeVictim.checked = true;
+    updateWorkflowView();
+    prefillActiveOrigin();
+  }
+
   if (addPersonForm) {
     addPersonForm.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -147,49 +238,15 @@
       try {
         if (isVictim) {
           // --- VICTIM FLOW ---
-          const lat = parseFloat(victimLat.value);
-          const lon = parseFloat(victimLon.value);
-          const alt = victimAlt.value ? parseFloat(victimAlt.value) : null;
-          const burialDepth = victimBurialDepth.value ? parseFloat(victimBurialDepth.value) : null;
-          const status = victimStatus.value;
-          const consciousness = victimConsciousness.value;
-          const mobility = victimMobility.value;
-          const age = victimAge.value ? parseInt(victimAge.value, 10) : null;
-          const gender = victimGender.value || null;
-          const injuryNotes = victimInjuryNotes.value.trim() || null;
-
-          if (isNaN(lat) || isNaN(lon)) {
-            throw new Error("Please enter valid numeric coordinates for Latitude and Longitude.");
+          try {
+            await submitVictim(fullName);
+          } catch (victimErr) {
+            if (isNoScenarioError(victimErr.message)) {
+              showNoScenarioRecovery(addPersonMsg, () => submitVictim(fullName));
+            } else {
+              throw victimErr;
+            }
           }
-
-          const payload = {
-            label: fullName,
-            status,
-            latitude: lat,
-            longitude: lon,
-            altitude_m: alt,
-            burial_depth_m: burialDepth,
-            consciousness,
-            mobility,
-            injury_notes: injuryNotes,
-            age,
-            gender,
-          };
-
-          const res = await TestingCommon.testingFetch("/admin/victims/add", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
-
-          showMessage(
-            addPersonMsg,
-            `Victim ${res.victim_id} (${fullName}) added to live operation! Now visible on Dashboard, Commander, and Hardware.`
-          );
-
-          addPersonForm.reset();
-          personTypeVictim.checked = true;
-          updateWorkflowView();
-          prefillActiveOrigin();
 
         } else {
           // --- STAFF FLOW ---
