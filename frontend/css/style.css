@@ -4379,4 +4379,139 @@ body.modal-open {
   }
 }
 
+/* ==========================================================================
+   DYNAMIC "ADD PERSON" PERSON TYPE SELECTOR & SECTION STYLES
+   ========================================================================== */
+
+.person-type-container {
+  margin-bottom: 24px;
+  background: var(--bg-panel-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+
+.person-type-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.person-type-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.person-type-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 680px) {
+  .person-type-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.person-type-option {
+  position: relative;
+  border: 2px solid var(--border);
+  background: #ffffff;
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
+}
+
+.person-type-option:hover {
+  border-color: var(--accent-ice);
+  background: #fbfdff;
+  transform: translateY(-1px);
+}
+
+.person-type-option input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.person-type-option.is-selected {
+  border-color: var(--accent-ice);
+  background: color-mix(in srgb, var(--accent-ice) 6%, white);
+  box-shadow: 0 0 0 1px var(--accent-ice), 0 4px 12px rgba(37, 99, 235, 0.08);
+}
+
+.person-type-option.is-victim.is-selected {
+  border-color: var(--tri-high);
+  background: #fff5f5;
+  box-shadow: 0 0 0 1px var(--tri-high), 0 4px 12px rgba(239, 68, 68, 0.1);
+}
+
+.person-type-icon {
+  font-size: 22px;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.person-type-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.person-type-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.person-type-desc {
+  font-size: 11.5px;
+  color: var(--ink-dim);
+  line-height: 1.35;
+}
+
+.form-section-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  margin-bottom: 18px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.form-section-banner.victim-banner {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.form-section-banner.staff-banner {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+}
+
+.status-pill-unassigned {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+  border: 1px solid #fde68a !important;
+}
+
+
 

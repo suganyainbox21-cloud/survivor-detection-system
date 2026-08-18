@@ -208,6 +208,18 @@ def create_session(
         )
 
 
+def update_session_victim_count(
+    session_id: str,
+    victim_count: int,
+    db_path: Optional[str] = None,
+) -> None:
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE sessions SET victim_count = ? WHERE session_id = ?",
+            (victim_count, session_id),
+        )
+
+
 # --------------------------------------------------------------------------- #
 # Writes - detection cycle (sensor readings + fused results)
 # --------------------------------------------------------------------------- #

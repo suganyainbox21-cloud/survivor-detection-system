@@ -140,6 +140,7 @@ class ScenarioState:
         self.dispatch_agent: RescueDispatchAgent = RescueDispatchAgent()
         self.alert_dispatcher: NetworkAlertDispatcher = NetworkAlertDispatcher()
         self.session_id: Optional[str] = None
+        self.custom_operational_events: list = []
         self.lock = asyncio.Lock()
 
     def _default_teams(self, config: ScenarioConfig) -> list:
@@ -308,6 +309,7 @@ class ScenarioState:
         self.dispatch_agent = RescueDispatchAgent()
         self.alert_dispatcher = NetworkAlertDispatcher()
         self.session_id = None
+        self.custom_operational_events = []
 
     def tick(self):
         if not self.running or self.simulator is None:
@@ -428,6 +430,9 @@ class ScenarioState:
 
         def add_event(ev):
             events.append(ev)
+
+        for ev in self.custom_operational_events:
+            add_event(ev)
 
         fusion_results = self.fuse_current()
         ranked = rank_victims(fusion_results.values())
@@ -750,19 +755,36 @@ class _StateProxy:
 state = _StateProxy()
 
 
-def _get_operation(operation_id: str, not_running_status: int = 409) -> ScenarioState:
-    op = operations.get(operation_id)
-    if op is None:
+def _get_operation(operation_id: Optional[str] = None, not_running_status: int = 409) -> ScenarioState:
+    if operation_id is not None:
+        op = operations.get(operation_id)
+        if op is None:
+            if not operations:
+                raise HTTPException(
+                    status_code=not_running_status,
+                    detail="Scenario is not running. Call POST /scenario/start first.",
+                )
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown operation_id: {operation_id}",
+            )
+        return op
+    else:
         if not operations:
             raise HTTPException(
                 status_code=not_running_status,
                 detail="Scenario is not running. Call POST /scenario/start first.",
             )
-        raise HTTPException(
-            status_code=404,
-            detail=f"Unknown operation_id: {operation_id}",
-        )
-    return op
+        return list(operations.values())[-1]
+
+
+def _op_id(op: ScenarioState, operation_id: Optional[str] = None) -> str:
+    if operation_id:
+        return operation_id
+    for k, v in operations.items():
+        if v is op:
+            return k
+    return "default"
 
 
 def _require_running(op: ScenarioState):
@@ -831,12 +853,32 @@ class ManualMoveRequest(BaseModel):
 
 
 class AddVictimRequest(BaseModel):
-    victim_id: str
+    victim_id: Optional[str] = None
     label: str
     status: str
     latitude: float
     longitude: float
     altitude_m: Optional[float] = None
+    burial_depth_m: Optional[float] = None
+    consciousness: Optional[str] = None
+    mobility: Optional[str] = None
+    injury_notes: Optional[str] = None
+    notes: Optional[str] = None
+    age: Optional[int] = None
+    gender: Optional[str] = None
+
+
+class AddUnassignedMemberRequest(BaseModel):
+    person_id: str
+    full_name: str
+    role: Optional[str] = "Rescuer"
+    badge_id: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    dob: Optional[str] = None
+    gender: Optional[str] = None
+    status: Optional[str] = "Active"
+    address: Optional[str] = None
 
 
 class ResizeRosterRequest(BaseModel):
@@ -846,6 +888,12 @@ class ResizeRosterRequest(BaseModel):
 class AssignMemberRequest(BaseModel):
     member_id: str
     victim_id: str
+
+
+class AssignTeamMemberRequest(BaseModel):
+    member_id: str
+    target_team_id: str
+    role: Optional[str] = None
 
 
 class CreateScenarioRequest(BaseModel):
@@ -1037,11 +1085,12 @@ def admin_list_teams():
 
 
 # --------------------------------------------------------------------------- #
-# Operation-Scoped Live Scenario Endpoints (/operations/{operation_id}/...)
+# Operation-Scoped and Root Live Scenario Endpoints
 # --------------------------------------------------------------------------- #
 
+@app.post("/admin/victims/add")
 @app.post("/operations/{operation_id}/admin/victims/add")
-def admin_add_victim(operation_id: str, req: AddVictimRequest):
+def admin_add_victim(req: AddVictimRequest, operation_id: Optional[str] = None):
     op = _get_operation(operation_id, not_running_status=400)
     if not op.running or op.simulator is None or op.config is None:
         raise HTTPException(status_code=400, detail="No scenario is running in this operation.")
@@ -1053,17 +1102,48 @@ def admin_add_victim(operation_id: str, req: AddVictimRequest):
             detail=f"status must be one of {list(ADMIN_PRIORITY_TEMPLATES.keys())}, got {req.status!r}",
         )
 
-    if req.victim_id in op.simulator.nodes:
-        raise HTTPException(status_code=409, detail=f"Victim id '{req.victim_id}' already exists in this operation")
+    victim_id = req.victim_id.strip() if req.victim_id and req.victim_id.strip() else None
+    if not victim_id:
+        idx = len(op.config.victims) + 1
+        while f"V{idx}" in op.simulator.nodes:
+            idx += 1
+        victim_id = f"V{idx}"
+
+    if victim_id in op.simulator.nodes:
+        raise HTTPException(status_code=409, detail=f"Victim id '{victim_id}' already exists in this operation")
+
+    burial_depth = float(req.burial_depth_m) if req.burial_depth_m is not None else float(template["burial_depth_m"])
+
+    note_parts = []
+    if template.get("notes"):
+        note_parts.append(template["notes"])
+    if req.notes and req.notes != template.get("notes"):
+        note_parts.append(req.notes)
+    if req.injury_notes:
+        note_parts.append(f"Injuries: {req.injury_notes}")
+    if req.consciousness:
+        note_parts.append(f"Consciousness: {req.consciousness}")
+    if req.mobility:
+        note_parts.append(f"Mobility: {req.mobility}")
+    if req.age is not None:
+        note_parts.append(f"Age: {req.age}")
+    if req.gender:
+        note_parts.append(f"Gender: {req.gender}")
+    formatted_notes = " | ".join(note_parts) if note_parts else template["notes"]
 
     victim = VictimProfile(
-        victim_id=req.victim_id,
+        victim_id=victim_id,
         label=req.label,
         status=template["status"],
         location=GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m),
-        burial_depth_m=template["burial_depth_m"],
+        burial_depth_m=burial_depth,
         signature_range=template["signature_range"],
-        notes=template["notes"],
+        notes=formatted_notes,
+        age=req.age,
+        gender=req.gender,
+        consciousness=req.consciousness,
+        mobility=req.mobility,
+        injury_notes=req.injury_notes,
     )
 
     try:
@@ -1071,13 +1151,162 @@ def admin_add_victim(operation_id: str, req: AddVictimRequest):
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
-    op.config.hazards[victim.victim_id] = HazardContext(burial_depth_m=template["burial_depth_m"])
+    if victim not in op.config.victims:
+        op.config.victims.append(victim)
 
-    return {"added": True, "victim_id": victim.victim_id, "status": req.status.upper(), "victim_count": op.config.victim_count}
+    op.config.hazards[victim.victim_id] = HazardContext(burial_depth_m=burial_depth)
+
+    if op.session_id:
+        db.log_rescue_status_event(
+            session_id=op.session_id,
+            event_type="victim_added",
+            victim_id=victim.victim_id,
+            notes=f"🆕 New victim {victim.victim_id} ({victim.label}) registered with status {req.status.upper()}.",
+        )
+        db.update_session_victim_count(op.session_id, len(op.config.victims))
+
+    op.custom_operational_events.append({
+        "id": f"reg_victim:{op.session_id}:{victim.victim_id}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "time": datetime.now(timezone.utc).isoformat(),
+        "severity": "CRITICAL" if req.status.upper() == "HIGH" else ("WARNING" if req.status.upper() == "MEDIUM" else "INFO"),
+        "type": "Victim Detected",
+        "message": f"🆕 New victim {victim.victim_id} ({victim.label}) registered in operation",
+        "source": "Triage Entry",
+        "target": "Commander",
+        "victim_id": victim.victim_id,
+        "action_type": "view_victim",
+        "action_label": "View Victim",
+        "action_url": f"victims.html?victim_id={victim.victim_id}",
+        "category": "system",
+    })
+
+    return {
+        "added": True,
+        "victim_id": victim.victim_id,
+        "status": req.status.upper(),
+        "victim_count": len(op.config.victims),
+        "victim": victim.to_dict(),
+    }
 
 
+@app.post("/admin/team-members/add-unassigned")
+@app.post("/operations/{operation_id}/admin/team-members/add-unassigned")
+def admin_add_unassigned_member(req: AddUnassignedMemberRequest, operation_id: Optional[str] = None):
+    op = _get_operation(operation_id, not_running_status=400)
+    if not op.running or op.config is None:
+        raise HTTPException(status_code=400, detail="No scenario is running in this operation.")
+
+    member_id = f"UN-{req.person_id}" if not req.person_id.startswith("UN-") else req.person_id
+
+    existing_members = [m for members in op.team_members.values() for m in members]
+    if any(m.member_id == member_id or (m.personnel_id and m.personnel_id == req.person_id) for m in existing_members):
+        raise HTTPException(status_code=409, detail=f"Team member '{member_id}' or personnel '{req.person_id}' is already registered in this operation.")
+
+    origin = op.config.site_origin
+    member = TeamMember(
+        member_id=member_id,
+        callsign=f"{req.full_name} ({req.role or 'Staff'})",
+        team_id="UNASSIGNED",
+        location=GPSCoordinate(latitude=origin.latitude, longitude=origin.longitude, altitude_m=origin.altitude_m),
+        full_name=req.full_name,
+        role=req.role or "Rescuer",
+        status=MemberStatus.HOLD,
+        assigned_victim_id=None,
+        assigned_at=None,
+        personnel_id=req.person_id,
+    )
+
+    op.team_members.setdefault("UNASSIGNED", []).append(member)
+
+    if op.session_id:
+        db.log_rescue_status_event(
+            session_id=op.session_id,
+            event_type="member_registered",
+            team_id="UNASSIGNED",
+            notes=f"🆕 New team member registered: {member.full_name} (unassigned pool).",
+        )
+
+    op.custom_operational_events.append({
+        "id": f"reg_member:{op.session_id}:{member.member_id}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "time": datetime.now(timezone.utc).isoformat(),
+        "severity": "INFO",
+        "type": "Personnel Registered",
+        "message": f"🆕 New team member registered: {member.full_name} (unassigned)",
+        "source": "Roster Management",
+        "target": "Commander",
+        "member_id": member.member_id,
+        "callsign": member.callsign,
+        "team_id": "UNASSIGNED",
+        "action_type": "view_team",
+        "action_label": "View Team",
+        "action_url": "commander.html",
+        "category": "dispatch",
+    })
+
+    return {
+        "added": True,
+        "operation_id": _op_id(op, operation_id),
+        "member": member.to_dict(),
+    }
+
+
+@app.post("/commander/team/assign-member")
+@app.post("/operations/{operation_id}/commander/team/assign-member")
+def commander_assign_member_to_team(req: AssignTeamMemberRequest, operation_id: Optional[str] = None):
+    op = _get_operation(operation_id)
+    _require_running(op)
+
+    target_team = next((t for t in op.rescue_teams if t.team_id == req.target_team_id), None)
+    if target_team is None:
+        raise HTTPException(status_code=404, detail=f"Unknown team '{req.target_team_id}'")
+
+    found_member: Optional[TeamMember] = None
+    old_team_id: Optional[str] = None
+    for tid, members in list(op.team_members.items()):
+        for m in members:
+            if m.member_id == req.member_id:
+                found_member = m
+                old_team_id = tid
+                break
+        if found_member:
+            break
+
+    if found_member is None:
+        raise HTTPException(status_code=404, detail=f"Unknown team member '{req.member_id}'")
+
+    if old_team_id != req.target_team_id:
+        if old_team_id in op.team_members and found_member in op.team_members[old_team_id]:
+            op.team_members[old_team_id].remove(found_member)
+        op.team_members.setdefault(req.target_team_id, []).append(found_member)
+
+    found_member.team_id = req.target_team_id
+    if req.role:
+        found_member.role = req.role
+    found_member.callsign = f"{target_team.team_name} - {found_member.full_name or found_member.member_id}"
+    found_member.last_updated = datetime.now(timezone.utc).isoformat()
+    target_team.members = max(target_team.members, len(op.team_members[req.target_team_id]))
+
+    if op.session_id:
+        db.log_rescue_status_event(
+            session_id=op.session_id,
+            event_type="member_reassigned",
+            team_id=req.target_team_id,
+            notes=f"Member {found_member.full_name or found_member.member_id} assigned to team {target_team.team_name}.",
+        )
+
+    return {
+        "assigned": True,
+        "operation_id": _op_id(op, operation_id),
+        "team_id": req.target_team_id,
+        "member": found_member.to_dict(),
+    }
+
+
+@app.post("/admin/teams/{team_id}/roster")
 @app.post("/operations/{operation_id}/admin/teams/{team_id}/roster")
-def admin_resize_roster(operation_id: str, team_id: str, req: ResizeRosterRequest):
+def admin_resize_roster(team_id: str, req: ResizeRosterRequest, operation_id: Optional[str] = None):
     op = _get_operation(operation_id, not_running_status=400)
     if not op.running:
         raise HTTPException(status_code=400, detail="No scenario is running in this operation.")
@@ -1091,8 +1320,9 @@ def admin_resize_roster(operation_id: str, team_id: str, req: ResizeRosterReques
     }
 
 
+@app.get("/victims")
 @app.get("/operations/{operation_id}/victims")
-def get_victims(operation_id: str):
+def get_victims(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     op.tick()
@@ -1144,19 +1374,20 @@ def get_victims(operation_id: str):
         })
 
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "victims": victims_payload,
     }
 
 
+@app.get("/battery")
 @app.get("/operations/{operation_id}/battery")
-def get_battery(operation_id: str):
+def get_battery(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     report = op.simulator.battery_report()
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "battery": [
             {"victim_id": vid, "battery_pct": pct, "low_battery": pct < LOW_BATTERY_WARNING_PCT}
@@ -1165,36 +1396,40 @@ def get_battery(operation_id: str):
     }
 
 
+@app.get("/rain")
 @app.get("/operations/{operation_id}/rain")
-def get_rain(operation_id: str):
+def get_rain(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     report = op.simulator.rain_report()
-    return {"operation_id": operation_id, "scenario": op.scenario_meta(), **report}
+    return {"operation_id": _op_id(op, operation_id), "scenario": op.scenario_meta(), **report}
 
 
+@app.get("/soil")
 @app.get("/operations/{operation_id}/soil")
-def get_soil(operation_id: str):
+def get_soil(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     report = op.simulator.soil_report()
-    return {"operation_id": operation_id, "scenario": op.scenario_meta(), **report}
+    return {"operation_id": _op_id(op, operation_id), "scenario": op.scenario_meta(), **report}
 
 
+@app.get("/seismic")
 @app.get("/operations/{operation_id}/seismic")
-def get_seismic(operation_id: str):
+def get_seismic(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     report = op.simulator.seismic_report()
-    return {"operation_id": operation_id, "scenario": op.scenario_meta(), **report}
+    return {"operation_id": _op_id(op, operation_id), "scenario": op.scenario_meta(), **report}
 
 
+@app.get("/tilt")
 @app.get("/operations/{operation_id}/tilt")
-def get_tilt(operation_id: str):
+def get_tilt(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     report = op.simulator.tilt_report()
-    return {"operation_id": operation_id, "scenario": op.scenario_meta(), **report}
+    return {"operation_id": _op_id(op, operation_id), "scenario": op.scenario_meta(), **report}
 
 
 @app.get("/fusion-config")
@@ -1214,24 +1449,26 @@ def get_fusion_config(operation_id: Optional[str] = None):
     }
 
 
+@app.get("/environment")
 @app.get("/operations/{operation_id}/environment")
-def get_environment(operation_id: str):
+def get_environment(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     report = {
         **op.simulator.temperature_report(),
         **op.simulator.humidity_report(),
     }
-    return {"operation_id": operation_id, "scenario": op.scenario_meta(), **report}
+    return {"operation_id": _op_id(op, operation_id), "scenario": op.scenario_meta(), **report}
 
 
+@app.get("/power")
 @app.get("/operations/{operation_id}/power")
-def get_power(operation_id: str):
+def get_power(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     report = op.simulator.power_report()
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "daylight": op.simulator.is_daylight(),
         "power": [
@@ -1241,8 +1478,9 @@ def get_power(operation_id: str):
     }
 
 
+@app.get("/queue")
 @app.get("/operations/{operation_id}/queue")
-def get_queue(operation_id: str):
+def get_queue(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     op.tick()
@@ -1271,15 +1509,16 @@ def get_queue(operation_id: str):
     ]
 
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "queue": queue_payload,
         "new_alerts": [a.to_dict() for a in new_alerts],
     }
 
 
+@app.get("/commander/overview")
 @app.get("/operations/{operation_id}/commander/overview")
-def commander_overview(operation_id: str):
+def commander_overview(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     op.tick()
@@ -1318,7 +1557,7 @@ def commander_overview(operation_id: str):
     ]
 
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "victims": victims_payload,
         "team_members": members_payload,
@@ -1326,8 +1565,9 @@ def commander_overview(operation_id: str):
     }
 
 
+@app.get("/commander/nearest/{member_id}")
 @app.get("/operations/{operation_id}/commander/nearest/{member_id}")
-def commander_nearest_victims(operation_id: str, member_id: str):
+def commander_nearest_victims(member_id: str, operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
 
@@ -1358,14 +1598,15 @@ def commander_nearest_victims(operation_id: str, member_id: str):
     candidates.sort(key=lambda c: c["distance_m"])
 
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "member": member.to_dict(),
         "suggestions": candidates[:NEAREST_SUGGESTION_COUNT],
     }
 
 
+@app.post("/commander/assign")
 @app.post("/operations/{operation_id}/commander/assign")
-def commander_assign(operation_id: str, req: AssignMemberRequest):
+def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
 
@@ -1392,8 +1633,9 @@ def commander_assign(operation_id: str, req: AssignMemberRequest):
     return member.to_dict()
 
 
+@app.get("/watch/{member_id}")
 @app.get("/operations/{operation_id}/watch/{member_id}")
-def watch_view(operation_id: str, member_id: str):
+def watch_view(member_id: str, operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
 
@@ -1432,13 +1674,14 @@ def watch_view(operation_id: str, member_id: str):
     }
 
 
+@app.get("/alerts")
 @app.get("/operations/{operation_id}/alerts")
-def get_alerts(operation_id: str):
+def get_alerts(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     op_events = op.get_operational_events()
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "alerts": [a.to_dict() for a in op.alert_dispatcher.history()],
         "events": op_events["events"],
@@ -1480,8 +1723,9 @@ def analytics_summary(operation_id: Optional[str] = None):
     }
 
 
+@app.get("/rescue-team/status")
 @app.get("/operations/{operation_id}/rescue-team/status")
-def get_rescue_team_status(operation_id: str):
+def get_rescue_team_status(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
 
@@ -1491,37 +1735,40 @@ def get_rescue_team_status(operation_id: str):
     op.dispatch_agent.load_queue(ranked)
 
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "teams": [t.to_dict() for t in op.rescue_teams],
         "dispatch_sim": op.dispatch_agent.status_dict(),
     }
 
 
+@app.get("/rescue-team/member-arrivals")
 @app.get("/operations/{operation_id}/rescue-team/member-arrivals")
-def rescue_team_member_arrivals(operation_id: str, since: Optional[str] = None):
+def rescue_team_member_arrivals(since: Optional[str] = None, operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     arrivals = op.recent_member_arrivals
     if since:
         arrivals = [a for a in arrivals if a["arrived_at"] > since]
-    return {"operation_id": operation_id, "arrivals": arrivals}
+    return {"operation_id": _op_id(op, operation_id), "arrivals": arrivals}
 
 
+@app.get("/rescue-team/members-status")
 @app.get("/operations/{operation_id}/rescue-team/members-status")
-def rescue_team_members_status(operation_id: str):
+def rescue_team_members_status(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     all_members = [m for members in op.team_members.values() for m in members]
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "members": [m.to_dict() for m in all_members],
         "recent_arrivals": op.recent_member_arrivals[-5:],
     }
 
 
+@app.post("/rescue-team/advance")
 @app.post("/operations/{operation_id}/rescue-team/advance")
-def advance_rescue_team(operation_id: str, req: RescueAdvanceRequest = RescueAdvanceRequest()):
+def advance_rescue_team(req: RescueAdvanceRequest = RescueAdvanceRequest(), operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
 
@@ -1552,15 +1799,16 @@ def advance_rescue_team(operation_id: str, req: RescueAdvanceRequest = RescueAdv
             break
 
     return {
-        "operation_id": operation_id,
+        "operation_id": _op_id(op, operation_id),
         "scenario": op.scenario_meta(),
         "arrivals": arrivals,
         "dispatch_sim": op.dispatch_agent.status_dict(),
     }
 
 
+@app.post("/rescue-team/set-target")
 @app.post("/operations/{operation_id}/rescue-team/set-target")
-def rescue_team_set_target(operation_id: str, req: SetTargetRequest):
+def rescue_team_set_target(req: SetTargetRequest, operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     ok = op.dispatch_agent.set_target(req.victim_id)
@@ -1569,16 +1817,18 @@ def rescue_team_set_target(operation_id: str, req: SetTargetRequest):
     return op.dispatch_agent.status_dict()
 
 
+@app.post("/rescue-team/clear-target")
 @app.post("/operations/{operation_id}/rescue-team/clear-target")
-def rescue_team_clear_target(operation_id: str):
+def rescue_team_clear_target(operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     op.dispatch_agent.clear_override()
     return op.dispatch_agent.status_dict()
 
 
+@app.post("/rescue-team/move")
 @app.post("/operations/{operation_id}/rescue-team/move")
-def rescue_team_move(operation_id: str, req: ManualMoveRequest):
+def rescue_team_move(req: ManualMoveRequest, operation_id: Optional[str] = None):
     op = _get_operation(operation_id)
     _require_running(op)
     op.dispatch_agent.move_manual(req.bearing_deg, req.distance_m)

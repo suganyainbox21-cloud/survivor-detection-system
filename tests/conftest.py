@@ -55,6 +55,8 @@ SCOPED_PREFIXES = (
     "/alerts",
     "/rescue-team",
     "/admin/victims/add",
+    "/admin/team-members/add-unassigned",
+    "/commander/team/assign-member",
 )
 
 

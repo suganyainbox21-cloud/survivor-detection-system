@@ -64,8 +64,10 @@ def test_multi_operation_lifecycle():
     assert victims_b["scenario"]["scenario_id"] == "flood_urban"
     vids_b = {v["victim_id"] for v in victims_b["victims"]}
 
-    # Verify independent victim sets
-    assert vids_a != vids_b
+    # Verify independent victim locations/data
+    locs_a = {(v["location"]["latitude"], v["location"]["longitude"]) for v in victims_a["victims"]}
+    locs_b = {(v["location"]["latitude"], v["location"]["longitude"]) for v in victims_b["victims"]}
+    assert locs_a != locs_b
 
     # Verify queue independence
     queue_a = client.get("/operations/op-avalanche-01/queue").json()["queue"]

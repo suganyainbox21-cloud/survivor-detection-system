@@ -184,6 +184,7 @@
       <div class="cmd-member-row" data-member-id="${m.member_id}">
         <span>${m.callsign}</span>
         <span class="cmd-member-status status-${m.status} status-pill status-pill-${m.status}">${m.status.toUpperCase()}</span>
+        ${m.team_id === "UNASSIGNED" ? `<span class="status-pill status-pill-unassigned" style="font-size:10.5px; padding:1px 7px; font-weight:700;">Unassigned - Pool</span>` : ""}
         ${m.assigned_victim_id ? `<span>→ ${m.assigned_victim_id}</span>` : ""}
       </div>
     `).join("") || "<div class='dim'>No tracked members yet — increase roster count in Testing Console.</div>";
@@ -202,7 +203,7 @@
     const teamIds = [...new Set(members.map(m => m.team_id))];
     const prev = el.formTeam.value;
     el.formTeam.innerHTML = `<option value="">Select team…</option>` +
-      teamIds.map(t => `<option value="${t}">${t}</option>`).join("");
+      teamIds.map(t => `<option value="${t}">${t === "UNASSIGNED" ? "Unassigned - Pool" : t}</option>`).join("");
     if (teamIds.includes(prev)) el.formTeam.value = prev;
     el.formScenario.value = scenarioName || "—";
   }

@@ -127,6 +127,11 @@ class VictimProfile:
     water_rising_rate_cm_per_cycle: float = 0.0
     initial_water_flow_ms: float = 0.0
     water_flow_volatility_ms: float = 0.3   # how choppy/turbulent the current is at this location
+    age: Optional[int] = None
+    gender: Optional[str] = None
+    consciousness: Optional[str] = None
+    mobility: Optional[str] = None
+    injury_notes: Optional[str] = None
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -215,6 +220,7 @@ class TeamMember:
     assigned_victim_id: Optional[str] = None
     assigned_at: Optional[str] = None
     last_updated: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    personnel_id: Optional[str] = None  # Link back to persistent DB personnel ledger
 
     def to_dict(self) -> dict:
         d = asdict(self)
