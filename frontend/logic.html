@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RIDGEWATCH — Simulation Logic Explainability</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="app-shell">
+
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark" aria-hidden="true">▲</span>
+      <div class="brand-text">
+        <span class="brand-name">RIDGEWATCH</span>
+        <span class="brand-sub">Survivor Detection &amp; Rescue</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <a href="index.html" class="sidebar-link">📡 <span>Dashboard</span></a>
+      <a href="hardware.html" class="sidebar-link">🔧 <span>Hardware</span></a>
+      <a href="logic.html" class="sidebar-link is-active">🧠 <span>Logic</span></a>
+      <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
+      <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
+      <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
+      <a href="analytics.html" class="sidebar-link">📊 <span>Analytics</span></a>
+      <a href="scenarios.html" class="sidebar-link">🗺️ <span>Scenarios</span></a>
+      <a href="victims.html" class="sidebar-link">🧍 <span>Victims</span></a>
+      <a href="teams.html" class="sidebar-link">🚁 <span>Teams</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="sidebar-foot-avatar" aria-hidden="true">R</span>
+      <div class="sidebar-foot-text">
+        <span class="sidebar-foot-name">RidgeWatch Ops</span>
+        <span class="sidebar-foot-role">Demo build · v1.0</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-content logic-console">
+
+  <!-- ============================================================ -->
+  <!-- HEADER / CONTROL BAR                                          -->
+  <!-- ============================================================ -->
+  <header class="topbar">
+    <div class="site-tag">
+      <span class="site-tag-label">VIEW</span>
+      <span class="site-tag-value">Simulation Logic · Live Formula Walkthrough</span>
+    </div>
+    <div class="topbar-right">
+      <input type="text" class="topbar-search" placeholder="Search…" disabled>
+      <span class="topbar-bell" aria-hidden="true">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></span>
+      <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
+    </div>
+  </header>
+
+  <!-- ============================================================ -->
+  <!-- MAIN LAYOUT                                                   -->
+  <!-- ============================================================ -->
+  <main class="logic-layout">
+
+    <section class="panel logic-victim-select">
+      <div class="panel-head">
+        <h2>Select Victim</h2>
+        <span class="panel-head-sub" id="logicStatusSub">— WAITING FOR SCENARIO —</span>
+      </div>
+      <div id="logicVictimTabs" class="hw-victim-tabs">
+        <p class="empty-note">No victim nodes online yet.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Step 1 — Confidence % (weighted sensor fusion)</h2>
+      </div>
+      <div id="logicConfidenceSteps" class="logic-formula">
+        <p class="empty-note">No data yet.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Step 2 — Triage Classification</h2>
+      </div>
+      <div id="logicTriageBar" class="logic-triage-bar">
+        <p class="empty-note">No data yet.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Step 3 — Hazard Multiplier Breakdown</h2>
+      </div>
+      <div id="logicHazardBars" class="logic-hazard-bars">
+        <p class="empty-note">No data yet.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Step 4 — Final Survivor Priority Score (SPS)</h2>
+      </div>
+      <div id="logicFinalSps" class="logic-final-sps">
+        <p class="empty-note">No data yet.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="statusbar">
+    <span id="logicStatusMessage">Idle.</span>
+    <span class="statusbar-right" id="logicStatusPoll">poll: —</span>
+  </footer>
+
+  </div>
+
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/logic.js"></script>
+</body>
+</html>

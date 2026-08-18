@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RIDGEWATCH — Testing Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="app-shell">
+
+  <!-- SIDEBAR NAVIGATION -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark" aria-hidden="true">▲</span>
+      <div class="brand-text">
+        <span class="brand-name">RIDGEWATCH</span>
+        <span class="brand-sub">Survivor Detection &amp; Rescue</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="sidebar-section-title">TESTING</div>
+      <a href="testing.html" class="sidebar-link is-active">📊 <span>Testing Console</span></a>
+      <a href="testing-persons.html" class="sidebar-link">👤 <span>Persons</span></a>
+      <a href="testing-scenarios.html" class="sidebar-link">🗺️ <span>Scenarios</span></a>
+      <a href="testing-teams.html" class="sidebar-link">👥 <span>Rescue Teams</span></a>
+
+      <div class="sidebar-section-title">OPERATIONS</div>
+      <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
+      <a href="index.html" class="sidebar-link">📡 <span>Dashboard</span></a>
+      <a href="hardware.html" class="sidebar-link">🔧 <span>Hardware</span></a>
+
+      <div class="sidebar-section-title">SYSTEM</div>
+      <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
+      <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
+      <a href="analytics.html" class="sidebar-link">📈 <span>Analytics</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="sidebar-foot-avatar" aria-hidden="true">T</span>
+      <div class="sidebar-foot-text">
+        <span class="sidebar-foot-name">Testing Controls</span>
+        <span class="sidebar-foot-role">Direct Access · No Login</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-content testing-console">
+
+  <!-- TOPBAR HEADER -->
+  <header class="topbar">
+    <div class="site-tag">
+      <span class="site-tag-label">TESTING CONSOLE</span>
+      <span class="site-tag-value">Simulation, Control &amp; Data Hub</span>
+    </div>
+    <div class="topbar-right">
+      <input type="text" class="topbar-search" placeholder="Search records…" disabled>
+      <span class="topbar-bell" aria-hidden="true">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></span>
+      <span class="topbar-avatar" title="Testing Operations" style="background: var(--accent-ice);">T</span>
+    </div>
+  </header>
+
+  <!-- MAIN VIEW CONTENT -->
+  <main class="page-content" style="padding: 24px;">
+
+    <!-- HERO BANNER -->
+    <section class="admin-hero">
+      <div>
+        <h1 class="admin-hero-title">Testing Console &amp; Control Hub</h1>
+        <p class="admin-hero-subtitle">Direct access to create test entities, initiate disaster scenarios, and test live rescue simulation controls.</p>
+      </div>
+      <div class="admin-hero-stats">
+        <div class="admin-hero-stat-pill">
+          <span>👤 Personnel:</span> <b id="statPersonnelCount">—</b>
+        </div>
+        <div class="admin-hero-stat-pill">
+          <span>🗺️ Scenarios:</span> <b id="statScenariosCount">—</b>
+        </div>
+        <div class="admin-hero-stat-pill">
+          <span>👥 Rescue Teams:</span> <b id="statTeamsCount">—</b>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 LARGE CREATION CARDS -->
+    <section class="create-hub-section">
+      <h2 class="create-hub-heading">
+        <span>⚡ Creation Hub</span>
+        <span style="font-size: 12px; font-weight: 500; color: var(--ink-dim);">(Select an action to create new records)</span>
+      </h2>
+
+      <div class="create-cards-grid">
+        
+        <!-- CARD 1: ADD PERSON -->
+        <a href="testing-add-person.html" class="create-card" id="cardAddPerson">
+          <div class="create-card-icon">👤</div>
+          <h3 class="create-card-title">Add Person</h3>
+          <p class="create-card-desc">Register a new rescue personnel member in the system with roles, badges, and contact information.</p>
+          <span class="create-card-btn">Add Person &rarr;</span>
+        </a>
+
+        <!-- CARD 2: ADD SCENARIO -->
+        <a href="testing-add-scenario.html" class="create-card" id="cardAddScenario">
+          <div class="create-card-icon">🗺️</div>
+          <h3 class="create-card-title">Add Scenario</h3>
+          <p class="create-card-desc">Create a new disaster scenario with hazard, location coordinates, and victim count information.</p>
+          <span class="create-card-btn">Add Scenario &rarr;</span>
+        </a>
+
+        <!-- CARD 3: ADD RESCUE TEAM -->
+        <a href="testing-add-team.html" class="create-card" id="cardAddTeam">
+          <div class="create-card-icon">👥</div>
+          <h3 class="create-card-title">Add Rescue Team</h3>
+          <p class="create-card-desc">Create a rescue team and assign registered personnel staff as team members with dedicated team roles.</p>
+          <span class="create-card-btn">Create Team &rarr;</span>
+        </a>
+
+      </div>
+    </section>
+
+    <!-- LIVE SIMULATION & MOVEMENT TESTING CONTROLS -->
+    <div class="form-grid-2" style="margin-top: 10px;">
+      
+      <!-- RESCUE TEAM LIVE CONTROL -->
+      <section class="admin-card">
+        <div class="admin-card-head">
+          <h3 class="admin-card-title">🚁 Rescue Team Simulation Control</h3>
+          <p class="admin-card-subtitle">Test redirecting rescue units and testing manual compass movement nudges.</p>
+        </div>
+
+        <div class="rescue-live-status" style="margin-bottom: 14px; background: var(--bg-panel-raised); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 12px;">
+          <div class="rescue-stat"><span>Current Target:</span><b id="rcCurrentTarget">—</b></div>
+          <div class="rescue-stat"><span>Distance Remaining:</span><b id="rcDistance">—</b></div>
+          <div class="rescue-stat"><span>ETA:</span><b id="rcEta">—</b></div>
+          <div class="rescue-stat"><span>Mode:</span><b id="rcMode">Auto</b></div>
+        </div>
+
+        <form id="setTargetForm" style="margin-bottom: 16px;">
+          <div class="form-group">
+            <label class="form-label" for="rcTargetSelect">Redirect Team Target To:</label>
+            <div style="display: flex; gap: 8px;">
+              <select id="rcTargetSelect" class="form-select"></select>
+              <button type="submit" class="btn btn-primary" style="white-space: nowrap;">🎯 Redirect</button>
+              <button type="button" id="rcClearOverrideBtn" class="btn btn-secondary" style="white-space: nowrap;">↩️ Resume Auto</button>
+            </div>
+          </div>
+          <div id="setTargetMsg" class="admin-msg-box"></div>
+        </form>
+
+        <form id="manualMoveForm">
+          <label class="form-label" style="margin-bottom: 6px;">Manual Movement Simulation (Bearing &amp; Distance):</label>
+          <div class="form-grid-2" style="margin-bottom: 8px;">
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label" for="rcBearing" style="font-size: 11px; color: var(--ink-dim);">Bearing (0°=N, 90°=E, 180°=S, 270°=W)</label>
+              <input type="number" id="rcBearing" class="form-input" min="0" max="359" step="1" value="0" required>
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label" for="rcDistanceInput" style="font-size: 11px; color: var(--ink-dim);">Distance (meters)</label>
+              <input type="number" id="rcDistanceInput" class="form-input" min="1" step="1" value="10" required>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-secondary" style="width: 100%;">🧭 Move Team Manually</button>
+          <div id="manualMoveMsg" class="admin-msg-box"></div>
+        </form>
+      </section>
+
+      <!-- LIVE ROSTER & VICTIM INJECTION CONTROLS -->
+      <section class="admin-card">
+        <div class="admin-card-head">
+          <h3 class="admin-card-title">➕ Live Injection &amp; Roster Testing</h3>
+          <p class="admin-card-subtitle">Inject live persons/victims into running scenarios and adjust live team rosters.</p>
+        </div>
+
+        <!-- Add Victim to Running Scenario Form -->
+        <form id="addVictimForm" style="margin-bottom: 20px;">
+          <h4 style="margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--ink);">Inject Person into Active Scenario</h4>
+          <div class="form-grid-3">
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="avVictimId" style="font-size: 11px;">Victim ID</label>
+              <input type="text" id="avVictimId" class="form-input" placeholder="V5" required>
+            </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="avLabel" style="font-size: 11px;">Label</label>
+              <input type="text" id="avLabel" class="form-input" placeholder="East Wall" required>
+            </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="avStatus" style="font-size: 11px;">Triage Priority</label>
+              <select id="avStatus" class="form-select">
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="LOW">LOW</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="avLat" style="font-size: 11px;">Latitude</label>
+              <input type="number" step="any" id="avLat" class="form-input" placeholder="32.37" required>
+            </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="avLng" style="font-size: 11px;">Longitude</label>
+              <input type="number" step="any" id="avLng" class="form-input" placeholder="77.24" required>
+            </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="avAlt" style="font-size: 11px;">Altitude (m)</label>
+              <input type="number" step="any" id="avAlt" class="form-input" placeholder="3950">
+            </div>
+          </div>
+          <button type="submit" class="btn btn-secondary" style="width: 100%;">➕ Inject Person</button>
+          <div id="addVictimMsg" class="admin-msg-box"></div>
+        </form>
+
+        <!-- Roster Size Adjustment Form -->
+        <form id="rosterForm">
+          <h4 style="margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--ink);">Test Live Team Roster Size</h4>
+          <div class="form-grid-2">
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="rosterTeamSelect" style="font-size: 11px;">Select Team</label>
+              <select id="rosterTeamSelect" class="form-select"></select>
+            </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+              <label class="form-label" for="rosterMemberCount" style="font-size: 11px;">New Member Count</label>
+              <input type="number" id="rosterMemberCount" class="form-input" min="0" max="2000" placeholder="e.g. 12" required>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-secondary" style="width: 100%;">👥 Update Team Roster Size</button>
+          <div id="rosterResult" class="admin-msg-box"></div>
+        </form>
+
+      </section>
+
+    </div>
+
+    <!-- LEDGER QUICK LINKS -->
+    <section class="admin-card" style="margin-top: 24px;">
+      <div class="admin-card-head" style="margin-bottom: 12px;">
+        <h3 class="admin-card-title">📋 View-Only Testing Ledgers</h3>
+        <p class="admin-card-subtitle">Inspect registered test records. Creation is conducted via the Create Hub cards above.</p>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 14px;">
+        <a href="testing-persons.html" class="btn btn-secondary" style="display: flex; align-items: center; justify-content: space-between; padding: 12px 16px;">
+          <span>👤 Persons Ledger</span>
+          <span style="color: var(--accent-ice); font-weight: bold;">&rarr;</span>
+        </a>
+        <a href="testing-scenarios.html" class="btn btn-secondary" style="display: flex; align-items: center; justify-content: space-between; padding: 12px 16px;">
+          <span>🗺️ Scenarios Ledger</span>
+          <span style="color: var(--accent-ice); font-weight: bold;">&rarr;</span>
+        </a>
+        <a href="testing-teams.html" class="btn btn-secondary" style="display: flex; align-items: center; justify-content: space-between; padding: 12px 16px;">
+          <span>👥 Rescue Teams Ledger</span>
+          <span style="color: var(--accent-ice); font-weight: bold;">&rarr;</span>
+        </a>
+      </div>
+    </section>
+
+  </main>
+  </div>
+
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/testing-common.js"></script>
+<script src="js/testing.js"></script>
+</body>
+</html>
