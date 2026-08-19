@@ -118,6 +118,12 @@
 
       state.scenarioRunning = true;
 
+      const selected = state.victims.find(v => v.victim_id === state.selectedVictimId);
+      const f = selected ? selected.fused_detection : null;
+
+      const landslideRisk = await apiGet("/hazards/landslide/risk").catch(() => null);
+      const corrRes = state.selectedVictimId ? await apiGet(`/sensors/camera-thermal/correlation?victim_id=${encodeURIComponent(state.selectedVictimId)}`).catch(() => null) : null;
+
       if (!state.selectedVictimId || !state.victims.some(v => v.victim_id === state.selectedVictimId)) {
         state.selectedVictimId = state.victims.length ? state.victims[0].victim_id : null;
       }
@@ -125,7 +131,22 @@
       el.statusSub.textContent = `${state.victims.length} node${state.victims.length === 1 ? "" : "s"} online`;
       el.statusMessage.textContent = "Connected — live data.";
       renderVictimTabs();
-      renderAll();
+      if (f) {
+        renderConfidenceSteps(f);
+        renderTriageBar(f);
+        renderHazardBars(f);
+        renderFinalSps(f);
+      }
+      if (landslideRisk) {
+        renderLandslideLogic(landslideRisk);
+      }
+      if (corrRes) {
+        renderCameraThermalLogic(corrRes);
+      }
+      const rainRes = await apiGet("/sensors/rainfall/current").catch(() => null);
+      if (rainRes) {
+        renderRainfallLogic(rainRes, f);
+      }
     } catch (e) {
       state.scenarioRunning = false;
       renderIdleState(e);
@@ -247,6 +268,155 @@
     el.finalSps.innerHTML = `
       <div class="logic-line logic-total">SPS = Confidence % × Hazard Multiplier</div>
       <div class="logic-line logic-total">SPS = ${f.confidence_pct.toFixed(1)}% × ${f.hazard_multiplier.toFixed(3)} = <b>${f.sps.toFixed(2)}</b></div>
+    `;
+  }
+
+  function renderLandslideLogic(data) {
+    const elFormula = document.getElementById("logicLandslideFormula");
+    if (!elFormula) return;
+    const bd = data.score_breakdown || {};
+    const riskLevel = data.risk_level || "LOW";
+    const riskColor = riskLevel === "CRITICAL" ? "#ef4444" : (riskLevel === "HIGH" ? "#f97316" : (riskLevel === "MODERATE" ? "#eab308" : "#22c55e"));
+
+    elFormula.innerHTML = `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 14px;">
+        <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">1. Soil Moisture Subscore (0–25 pts)</div>
+          <div style="font-size: 16px; font-weight: 700; color: #38bdf8;">+${(bd.moisture_subscore || 0).toFixed(1)} pts</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">2. Moisture Trend Bonus (0–15 pts)</div>
+          <div style="font-size: 16px; font-weight: 700; color: #38bdf8;">+${(bd.moisture_trend_bonus || 0).toFixed(1)} pts</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">3. Inclinometer Tilt Subscore (0–25 pts)</div>
+          <div style="font-size: 16px; font-weight: 700; color: #fbbf24;">+${(bd.tilt_subscore || 0).toFixed(1)} pts</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">4. Tilt Trend Bonus (0–25 pts)</div>
+          <div style="font-size: 16px; font-weight: 700; color: #fbbf24;">+${(bd.tilt_trend_bonus || 0).toFixed(1)} pts</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">5. Compound / Persistence (0–10 pts)</div>
+          <div style="font-size: 16px; font-weight: 700; color: #a855f7;">+${(bd.persistence_score || 0).toFixed(1)} pts</div>
+        </div>
+      </div>
+      <div class="logic-line logic-total" style="font-size: 15px; border-left: 4px solid ${riskColor}; padding-left: 10px;">
+        Final Landslide Risk Score = <b>${(data.risk_score || 0).toFixed(1)} / 100</b> &rarr; <span style="color: ${riskColor}; font-weight: 800;">${escapeHtml(riskLevel)}</span> (${escapeHtml(data.event_state || 'NORMAL')})
+      </div>
+      <div class="logic-line dim" style="margin-top: 8px;">
+        Contributing Factors: <b>${(data.contributing_factors || []).join('; ') || 'Nominal stable equilibrium'}</b>
+      </div>
+      <div class="logic-line dim">
+        Recommended Action: <b>${escapeHtml(data.recommended_action || 'Routine monitoring')}</b>
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Step 6 Optical & Thermal AI Explainability
+  // ------------------------------------------------------------------ //
+
+  function renderCameraThermalLogic(data) {
+    const elFormula = document.getElementById("logicCameraThermalFormula");
+    if (!elFormula) return;
+    if (!data || !data.correlation) {
+      elFormula.innerHTML = '<p class="empty-note">Awaiting optical &amp; thermal cross-modal telemetry…</p>';
+      return;
+    }
+    const c = data.correlation;
+    const caseColor = c.correlation_case === "CASE_4_QUAD_SENSOR_CORROBORATED" ? "#22c55e" :
+                      c.correlation_case === "CASE_1_STRONG_SURVIVOR" ? "#38bdf8" :
+                      c.correlation_case === "CASE_2_POSSIBLE_FALSE_POSITIVE" ? "#f97316" :
+                      c.correlation_case === "CASE_3_HIDDEN_OBSCURED_SURVIVOR" ? "#a855f7" : "#64748b";
+
+    elFormula.innerHTML = `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Optical Camera State</div>
+          <div style="font-size: 14px; font-weight: 700; color: #38bdf8;">${escapeHtml(c.camera_state)}</div>
+          <div style="font-size: 11px; color: var(--ink-dim);">Conf: ${Math.round((c.camera_confidence || 0) * 100)}% · Occ: ${Math.round((c.camera_occlusion || 0) * 100)}%</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Thermal Infrared State</div>
+          <div style="font-size: 14px; font-weight: 700; color: #f43f5e;">${escapeHtml(c.thermal_detection)}</div>
+          <div style="font-size: 11px; color: var(--ink-dim);">Temp: ${c.thermal_temperature ? c.thermal_temperature.toFixed(1) : '20'}°C (Δ${c.thermal_delta ? c.thermal_delta.toFixed(1) : '0'}°C)</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Cross-Modal Synergy / Penalties</div>
+          <div style="font-size: 14px; font-weight: 700; color: ${c.synergy_bonus > 0 ? '#22c55e' : (c.penalties_applied && c.penalties_applied.length ? '#f97316' : '#94a3b8')};">
+            ${c.synergy_bonus > 0 ? `+${Math.round(c.synergy_bonus * 100)}% Synergy Bonus` : (c.penalties_applied && c.penalties_applied.length ? 'Discount / Penalties Applied' : 'Baseline Fusion')}
+          </div>
+          <div style="font-size: 11px; color: var(--ink-dim);">Single-Sensor Clamped: ${c.single_modality_clamped ? 'YES (≤35%)' : 'NO'}</div>
+        </div>
+      </div>
+      <div class="logic-line logic-total" style="font-size: 15px; border-left: 4px solid ${caseColor}; padding-left: 10px;">
+        Cross-Modal Correlation Classification: <b style="color: ${caseColor};">${escapeHtml(c.correlation_case)}</b> &rarr; <span style="font-weight: 800; color: #38bdf8;">${Math.round((c.combined_confidence || 0) * 100)}% Combined Modality Score</span>
+      </div>
+      <div class="logic-line dim" style="margin-top: 8px;">
+        Explainable AI Narrative: <b>${escapeHtml(c.explainable_summary)}</b>
+      </div>
+      <div style="margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap;">
+        ${(c.evidence_tokens || []).map(t => `<span style="font-size: 11px; background: rgba(56,189,248,0.15); color: #38bdf8; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🏷️ ${escapeHtml(t)}</span>`).join("")}
+        ${(c.penalties_applied || []).map(p => `<span style="font-size: 11px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⚠️ ${escapeHtml(p)}</span>`).join("")}
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Rainfall & Meteorological Hazard Logic (Step 7)
+  // ------------------------------------------------------------------ //
+
+  function renderRainfallLogic(rainData, fusedDetection) {
+    const elFormula = document.getElementById("logicRainfallFormula");
+    if (!elFormula) return;
+
+    const r = (rainData && rainData.rainfall) ? rainData.rainfall : null;
+    if (!r) {
+      elFormula.innerHTML = '<p class="empty-note">Awaiting rainfall &amp; meteorological telemetry…</p>';
+      return;
+    }
+
+    const rate = r.rainfall_rate_mm_h != null ? r.rainfall_rate_mm_h : 0.0;
+    const cumul = r.cumulative_rainfall_mm != null ? r.cumulative_rainfall_mm : 0.0;
+    const cls = r.classification || "NO_RAIN";
+    const sev = r.severity || "LOW";
+
+    const clsColor = cls === "EXTREME" ? "#ef4444" :
+                     cls === "VERY_HEAVY" ? "#f43f5e" :
+                     cls === "HEAVY" ? "#f97316" :
+                     cls === "MODERATE" ? "#eab308" :
+                     cls === "LIGHT" ? "#38bdf8" : "#94a3b8";
+
+    // Rainfall hazard contribution in Hazard Multiplier
+    const rainMultiplierContribution = Math.min(0.40, (rate / 100.0) * 0.40);
+
+    elFormula.innerHTML = `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Precipitation Intensity Rate</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${clsColor};">${rate.toFixed(1)} mm/h</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Class: <b>${escapeHtml(cls)}</b> (${escapeHtml(sev)})</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Cumulative Precipitation Exposure</div>
+          <div style="font-size: 18px; font-weight: 800; color: #38bdf8;">${cumul.toFixed(1)} mm</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Critical Threshold: 100.0 mm</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Hazard Multiplier Share</div>
+          <div style="font-size: 18px; font-weight: 800; color: #f97316;">+${(rainMultiplierContribution).toFixed(2)}x</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Scaling: min(0.40, rate/100 * 0.40)</div>
+        </div>
+      </div>
+      <div class="logic-line logic-total" style="font-size: 14px; border-left: 4px solid ${clsColor}; padding-left: 10px;">
+        Meteorological Hazard State: <b style="color: ${clsColor};">${escapeHtml(cls)}</b> &rarr; <span style="font-weight: 700; color: var(--ink);">Environmental Threat Factor Active in Triage Multiplier</span>
+      </div>
+      <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+        ${rate >= 30.0 ? '<span style="font-size: 11px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🌊 COMPOUND FLASH FLOOD HAZARD ACTIVE (Rain &gt; 30 mm/h + Water Level)</span>' : ''}
+        ${rate >= 25.0 ? '<span style="font-size: 11px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⛰️ COMPOUND LANDSLIDE HAZARD ACTIVE (Rain &gt; 25 mm/h + Saturated Soil)</span>' : ''}
+        ${cumul >= 100.0 ? '<span style="font-size: 11px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 EXTREME PRECIPITATION ACCUMULATION THRESHOLD BREACHED</span>' : ''}
+      </div>
     `;
   }
 

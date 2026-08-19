@@ -234,6 +234,106 @@
             </div>
           </section>
 
+          <!-- 3. GEOTECHNICAL & LANDSLIDE TELEMETRY TREND -->
+          <section class="analytics-card">
+            <div class="analytics-card-head">
+              <div>
+                <h2 class="analytics-card-title">🌱 Geotechnical &amp; Landslide Risk Timeline</h2>
+                <div class="analytics-card-sub">Soil moisture saturation (%) vs inclinometer tilt (°) and hazard progression</div>
+              </div>
+            </div>
+
+            <div style="padding: 16px;">
+              <svg id="landslideChartSvg" viewBox="0 0 600 180" style="width: 100%; height: 180px;"></svg>
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 11px; color: var(--ink-dim);">
+                <div style="display: flex; gap: 14px;">
+                  <span><b style="color: #38bdf8;">—</b> Soil Moisture (%)</span>
+                  <span><b style="color: #fbbf24;">—</b> Tilt Angle (°)</span>
+                  <span><b style="color: #ef4444;">—</b> Risk Score (0-100)</span>
+                </div>
+                <div id="landslideAnalyticsStatus">Latest Assessment: Normal</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. OPTICAL & THERMAL SENSOR AUDIT & KPI SUMMARY -->
+          <section class="analytics-card" style="margin-top: 18px;">
+            <div class="analytics-card-head">
+              <div>
+                <h2 class="analytics-card-title">📷 Multi-Spectral Optical &amp; Thermal IR Analytics</h2>
+                <div class="analytics-card-sub">AI vision classifications, thermal heat signature corroboration, and false-positive filtering</div>
+              </div>
+            </div>
+
+            <div style="padding: 16px;">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 12px;">
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Camera Frames</div>
+                  <div id="analyticsCamTotal" style="font-size: 20px; font-weight: 700; color: #38bdf8;">--</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Humans Detected</div>
+                  <div id="analyticsCamHuman" style="font-size: 20px; font-weight: 700; color: #22c55e;">--</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Thermal Signatures</div>
+                  <div id="analyticsThmTotal" style="font-size: 20px; font-weight: 700; color: #f43f5e;">--</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Fire Hotspots</div>
+                  <div id="analyticsThmFire" style="font-size: 20px; font-weight: 700; color: #ef4444;">--</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Avg Human Temp</div>
+                  <div id="analyticsThmAvgTemp" style="font-size: 20px; font-weight: 700; color: #fbbf24;">--°C</div>
+                </div>
+              </div>
+              <div style="font-size: 11px; color: var(--ink-dim); display: flex; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 8px;">
+                <span>AI Vision Modality: <b>YOLOv8 + FLIR LWIR</b></span>
+                <span id="analyticsCamHealthStatus">Health Status: Nominal</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 5. METEOROLOGICAL RAINFALL & PRECIPITATION KPI SUMMARY -->
+          <section class="analytics-card" style="margin-top: 18px;">
+            <div class="analytics-card-head">
+              <div>
+                <h2 class="analytics-card-title">🌧️ Meteorological Precipitation &amp; Rainfall Analytics</h2>
+                <div class="analytics-card-sub">Precipitation telemetry, intensity peak rates, cumulative volume, and compound flood/landslide triggers</div>
+              </div>
+            </div>
+
+            <div style="padding: 16px;">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 12px;">
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Rainfall Readings</div>
+                  <div id="analyticsRainTotal" style="font-size: 20px; font-weight: 700; color: #38bdf8;">--</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Peak Intensity</div>
+                  <div id="analyticsRainMaxRate" style="font-size: 20px; font-weight: 700; color: #ef4444;">-- mm/h</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Average Rate</div>
+                  <div id="analyticsRainAvgRate" style="font-size: 20px; font-weight: 700; color: #f97316;">-- mm/h</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Cumulative Volume</div>
+                  <div id="analyticsRainCumul" style="font-size: 20px; font-weight: 700; color: #38bdf8;">-- mm</div>
+                </div>
+                <div style="background: rgba(0,0,0,0.2); padding: 10px; border-radius: 8px; text-align: center;">
+                  <div style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase;">Sensor Uptime</div>
+                  <div id="analyticsRainUptime" style="font-size: 20px; font-weight: 700; color: #22c55e;">--%</div>
+                </div>
+              </div>
+              <div style="font-size: 11px; color: var(--ink-dim); display: flex; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 8px;">
+                <span>Instrument: <b>Optical Rain Gauge (ENV-RAIN-01)</b></span>
+                <span id="analyticsRainHealthStatus">Health Status: Nominal</span>
+              </div>
+            </div>
+          </section>
+
         </div>
 
         <!-- RIGHT COLUMN: HAZARD DONUT + VICTIM STATUS DONUT + TOP TEAMS -->

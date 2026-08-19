@@ -150,6 +150,11 @@
       state.latestQueue = queueRes.queue || [];
 
       state.latestTeamMembers = (await apiGet("/rescue-team/members-status")).members || [];
+      const slopeNodesRes = await apiGet("/hazards/landslide/nodes").catch(() => null);
+      const camRes = await apiGet("/sensors/cameras").catch(() => null);
+      const thmRes = await apiGet("/sensors/thermal").catch(() => null);
+      const rainRes = await apiGet("/sensors/rainfall/current").catch(() => null);
+      const corrRes = state.selectedVictimId ? await apiGet(`/sensors/camera-thermal/correlation?victim_id=${encodeURIComponent(state.selectedVictimId)}`).catch(() => null) : null;
       state.scenarioRunning = true;
 
       if (!state.selectedVictimId || !state.latestVictims.some(v => v.victim_id === state.selectedVictimId)) {
@@ -162,6 +167,13 @@
       renderVictimTabs();
       renderPipeline();
       renderDispatchStrip();
+      if (slopeNodesRes) {
+        renderSlopeNodes(slopeNodesRes);
+      }
+      renderCameraThermal(camRes, thmRes, corrRes);
+      if (rainRes) {
+        renderRainfallStation(rainRes);
+      }
     } catch (e) {
       state.scenarioRunning = false;
       renderIdleState(e);
@@ -310,6 +322,218 @@
           <div class="hw-team-status">${escapeHtml(status)}${m.assigned_victim_id ? " → " + escapeHtml(m.assigned_victim_id) : ""}</div>
         </div>`;
     }).join("");
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Geotechnical Slope Monitoring Nodes
+  // ------------------------------------------------------------------ //
+
+  function renderSlopeNodes(nodesData) {
+    const container = document.getElementById("hwSlopeNodesGrid");
+    if (!container) return;
+    if (!nodesData || !nodesData.nodes) {
+      container.innerHTML = '<p class="empty-note">Awaiting slope node telemetry…</p>';
+      return;
+    }
+    const nodes = Object.values(nodesData.nodes);
+    container.innerHTML = nodes.map(n => {
+      const riskClass = (n.risk_level || "LOW").toLowerCase();
+      const riskColor = n.risk_level === "CRITICAL" ? "#ef4444" : (n.risk_level === "HIGH" ? "#f97316" : (n.risk_level === "MODERATE" ? "#eab308" : "#22c55e"));
+      return `
+        <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 14px; position: relative; overflow: hidden;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div style="font-weight: 700; font-size: 14px; color: var(--ink);">${escapeHtml(n.node_id)}</div>
+            <span class="badge" style="background: ${riskColor}22; color: ${riskColor}; border: 1px solid ${riskColor}55; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px;">${escapeHtml(n.risk_level)} (${n.landslide_risk_score})</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+            <div style="background: rgba(0,0,0,0.25); padding: 8px 10px; border-radius: 6px;">
+              <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Soil Moisture</div>
+              <div style="font-size: 18px; font-weight: 700; color: #38bdf8;">${n.soil_moisture_pct.toFixed(1)}%</div>
+              <div style="font-size: 10px; color: ${n.moisture_trend && n.moisture_trend.includes('RISING') ? '#f97316' : 'var(--ink-dim)'};">${escapeHtml(n.moisture_trend)} (${n.moisture_rate > 0 ? '+' : ''}${n.moisture_rate.toFixed(1)}%/cyc)</div>
+            </div>
+            <div style="background: rgba(0,0,0,0.25); padding: 8px 10px; border-radius: 6px;">
+              <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Tilt Angle</div>
+              <div style="font-size: 18px; font-weight: 700; color: #fbbf24;">${n.tilt_angle_deg.toFixed(2)}°</div>
+              <div style="font-size: 10px; color: ${n.tilt_trend && n.tilt_trend.includes('RISING') ? '#ef4444' : 'var(--ink-dim)'};">${escapeHtml(n.tilt_trend)} (${n.tilt_rate > 0 ? '+' : ''}${n.tilt_rate.toFixed(2)}°/cyc)</div>
+            </div>
+          </div>
+          <div style="font-size: 11px; color: var(--ink-dim); display: flex; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 6px;">
+            <span>Probe: <b style="color: ${n.status === 'ONLINE' ? '#22c55e' : '#ef4444'};">${escapeHtml(n.status)}</b></span>
+            <span>Persistence: <b>${n.persistence_cycles || 0} cyc</b></span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Optical & Thermal Camera Telemetry Station
+  // ------------------------------------------------------------------ //
+
+  function renderCameraThermal(camData, thmData, corrData) {
+    const container = document.getElementById("hwCameraThermalGrid");
+    if (!container) return;
+
+    const cameras = (camData && camData.cameras) ? Object.values(camData.cameras) : [];
+    const thermal = (thmData && thmData.thermal_cameras) ? Object.values(thmData.thermal_cameras) : [];
+
+    if (!cameras.length && !thermal.length) {
+      container.innerHTML = '<div class="empty-note">Awaiting camera and thermal telemetry…</div>';
+      return;
+    }
+
+    let cardsHtml = "";
+
+    // Render correlation badge if present
+    if (corrData && corrData.correlation) {
+      const c = corrData.correlation;
+      const caseColor = c.correlation_case === "CASE_4_QUAD_SENSOR_CORROBORATED" ? "#22c55e" :
+                        c.correlation_case === "CASE_1_STRONG_SURVIVOR" ? "#38bdf8" :
+                        c.correlation_case === "CASE_2_POSSIBLE_FALSE_POSITIVE" ? "#f97316" :
+                        c.correlation_case === "CASE_3_HIDDEN_OBSCURED_SURVIVOR" ? "#a855f7" : "#64748b";
+      cardsHtml += `
+        <div class="stat-card" style="grid-column: 1 / -1; background: var(--surface-card, #121826); border: 1px solid ${caseColor}55; border-radius: 10px; padding: 12px 16px; margin-bottom: 4px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-weight: 700; color: ${caseColor}; font-size: 13px;">🎯 Cross-Modal AI Correlation (${escapeHtml(c.victim_id || state.selectedVictimId)})</span>
+            <span class="badge" style="background: ${caseColor}22; color: ${caseColor}; font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 4px;">${escapeHtml(c.correlation_case)} (${Math.round((c.combined_confidence || 0) * 100)}% Conf)</span>
+          </div>
+          <div style="font-size: 12px; color: var(--ink); margin-top: 6px;">${escapeHtml(c.explainable_summary)}</div>
+          <div style="margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap;">
+            ${(c.evidence_tokens || []).map(t => `<span style="font-size: 10px; background: rgba(56,189,248,0.15); color: #38bdf8; padding: 2px 6px; border-radius: 4px;">${escapeHtml(t)}</span>`).join("")}
+            ${(c.penalties_applied || []).map(p => `<span style="font-size: 10px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 2px 6px; border-radius: 4px;">⚠️ ${escapeHtml(p)}</span>`).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    // Optical Camera Cards
+    cameras.forEach(cam => {
+      const isOnline = cam.status === "ONLINE";
+      const statusColor = isOnline ? "#22c55e" : "#ef4444";
+      const humanDet = cam.detection_state === "PERSON_DETECTED" || cam.detection_state === "MULTIPLE_PERSONS";
+      const detColor = humanDet ? "#22c55e" : (cam.detection_state === "DEBRIS" ? "#eab308" : "#94a3b8");
+      cardsHtml += `
+        <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div style="font-weight: 700; font-size: 14px; color: var(--ink);">📷 ${escapeHtml(cam.camera_id)} <span style="font-size: 11px; color: var(--ink-dim);">(${escapeHtml(cam.victim_id || "WIDE-AREA")})</span></div>
+            <span class="badge" style="background: ${detColor}22; color: ${detColor}; border: 1px solid ${detColor}55; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px;">${escapeHtml(cam.detection_state)}</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;">
+            <div style="background: rgba(0,0,0,0.25); padding: 8px; border-radius: 6px;">
+              <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Confidence / People</div>
+              <div style="font-size: 16px; font-weight: 700; color: #38bdf8;">${Math.round((cam.confidence || 0) * 100)}% <span style="font-size: 12px; color: var(--ink); font-weight: 500;">(${cam.person_count} pers)</span></div>
+            </div>
+            <div style="background: rgba(0,0,0,0.25); padding: 8px; border-radius: 6px;">
+              <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Visibility / Occl</div>
+              <div style="font-size: 16px; font-weight: 700; color: #fbbf24;">${Math.round((cam.visibility || 1) * 100)}% <span style="font-size: 12px; color: #ef4444; font-weight: 500;">(${Math.round((cam.occlusion || 0) * 100)}% occ)</span></div>
+            </div>
+          </div>
+          <div style="font-size: 11px; color: var(--ink-dim); display: flex; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 6px;">
+            <span>Channel: <b style="color: ${statusColor};">${escapeHtml(cam.status)}</b></span>
+            <span>Class: <b>${escapeHtml(cam.classification)} (${Math.round((cam.classification_confidence || 0) * 100)}%)</b></span>
+          </div>
+        </div>
+      `;
+    });
+
+    // Thermal Camera Cards
+    thermal.forEach(thm => {
+      const isOnline = thm.status === "ONLINE";
+      const statusColor = isOnline ? "#22c55e" : "#ef4444";
+      const isHeat = thm.human_signature;
+      const isFire = thm.fire_hotspot;
+      const thmColor = isFire ? "#ef4444" : (isHeat ? "#22c55e" : (thm.hot_debris ? "#f97316" : "#94a3b8"));
+      cardsHtml += `
+        <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div style="font-weight: 700; font-size: 14px; color: var(--ink);">🌡️ ${escapeHtml(thm.camera_id)} <span style="font-size: 11px; color: var(--ink-dim);">(${escapeHtml(thm.victim_id || "LWIR-WIDE")})</span></div>
+            <span class="badge" style="background: ${thmColor}22; color: ${thmColor}; border: 1px solid ${thmColor}55; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px;">${escapeHtml(thm.detection_type)}</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;">
+            <div style="background: rgba(0,0,0,0.25); padding: 8px; border-radius: 6px;">
+              <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Est Temp / ΔT</div>
+              <div style="font-size: 16px; font-weight: 700; color: #f43f5e;">${thm.estimated_temperature ? thm.estimated_temperature.toFixed(1) : 20}°C <span style="font-size: 12px; color: var(--ink); font-weight: 500;">(Δ${thm.temperature_delta ? thm.temperature_delta.toFixed(1) : 0}°C)</span></div>
+            </div>
+            <div style="background: rgba(0,0,0,0.25); padding: 8px; border-radius: 6px;">
+              <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Thermal Conf / Sigs</div>
+              <div style="font-size: 16px; font-weight: 700; color: #38bdf8;">${Math.round((thm.thermal_confidence || 0) * 100)}% <span style="font-size: 12px; color: var(--ink); font-weight: 500;">(${thm.heat_signature_count || 0} sigs)</span></div>
+            </div>
+          </div>
+          <div style="font-size: 11px; color: var(--ink-dim); display: flex; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 6px;">
+            <span>Sensor: <b style="color: ${statusColor};">${escapeHtml(thm.status)}</b></span>
+            <span>Contrast: <b>${thm.thermal_contrast ? thm.thermal_contrast.toFixed(1) : '1.0'}x</b></span>
+          </div>
+        </div>
+      `;
+    });
+
+    container.innerHTML = cardsHtml;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Meteorological Rainfall Precipitation Station
+  // ------------------------------------------------------------------ //
+
+  function renderRainfallStation(rainData) {
+    const container = document.getElementById("hwRainfallGrid");
+    if (!container) return;
+
+    const r = (rainData && rainData.rainfall) ? rainData.rainfall : null;
+    if (!r) {
+      container.innerHTML = '<div class="empty-note">Awaiting rainfall precipitation telemetry…</div>';
+      return;
+    }
+
+    const isOnline = r.status === "ONLINE";
+    const statusColor = isOnline ? "#22c55e" : "#ef4444";
+    const rate = r.rainfall_rate_mm_h != null ? r.rainfall_rate_mm_h : 0.0;
+    const cumul = r.cumulative_rainfall_mm != null ? r.cumulative_rainfall_mm : 0.0;
+    const cls = r.classification || "NO_RAIN";
+    const sev = r.severity || "LOW";
+
+    const clsColor = cls === "EXTREME" ? "#ef4444" :
+                     cls === "VERY_HEAVY" ? "#f43f5e" :
+                     cls === "HEAVY" ? "#f97316" :
+                     cls === "MODERATE" ? "#eab308" :
+                     cls === "LIGHT" ? "#38bdf8" : "#94a3b8";
+
+    const trendIcon = (r.trend || "").includes("INCREASING") ? "↗️" :
+                      (r.trend || "").includes("DECREASING") ? "↘️" : "➡️";
+
+    container.innerHTML = `
+      <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="font-weight: 700; font-size: 15px; color: var(--ink);">
+            🌧️ ${escapeHtml(r.sensor_id || "ENV-RAIN-01")} <span style="font-size: 11px; color: var(--ink-dim);">(${escapeHtml(r.device_id || "DEV-RAIN-01")})</span>
+          </div>
+          <span class="badge" style="background: ${clsColor}22; color: ${clsColor}; border: 1px solid ${clsColor}55; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 6px;">
+            ${escapeHtml(cls)} (${escapeHtml(sev)})
+          </span>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Precipitation Rate</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${clsColor};">${rate.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">mm/h</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Trend: ${trendIcon} ${escapeHtml(r.trend || "STABLE")}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Cumulative Volume</div>
+            <div style="font-size: 20px; font-weight: 800; color: #38bdf8;">${cumul.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">mm</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Δ Rate: ${r.rate_of_change > 0 ? '+' : ''}${(r.rate_of_change || 0).toFixed(1)} mm/h/cyc</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Confidence &amp; Probe</div>
+            <div style="font-size: 20px; font-weight: 800; color: #a855f7;">${Math.round((r.confidence || 0.98) * 100)}%</div>
+            <div style="font-size: 10px; color: ${statusColor}; font-weight: 600; margin-top: 2px;">Status: ${escapeHtml(r.status || "ONLINE")}</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          ${rate >= 30.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⚠️ FLOOD TRIGGER ACTIVE</span>' : ''}
+          ${rate >= 25.0 ? '<span style="font-size: 10px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⛰️ LANDSLIDE SATURATION RISK</span>' : ''}
+          ${cumul >= 100.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 CRITICAL ACCUMULATION THRESHOLD</span>' : ''}
+        </div>
+      </div>
+    `;
   }
 
   // ------------------------------------------------------------------ //

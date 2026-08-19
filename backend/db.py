@@ -282,6 +282,153 @@ CREATE INDEX IF NOT EXISTS idx_baro_sensor_id
     ON barometric_readings(sensor_id);
 CREATE INDEX IF NOT EXISTS idx_baro_timestamp
     ON barometric_readings(timestamp);
+
+CREATE TABLE IF NOT EXISTS landslide_readings (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    reading_id                 TEXT UNIQUE NOT NULL,
+    session_id                 TEXT NOT NULL,
+    node_id                    TEXT NOT NULL,
+    soil_moisture_pct          REAL NOT NULL,
+    moisture_trend             TEXT NOT NULL DEFAULT 'STABLE',
+    moisture_rate              REAL NOT NULL DEFAULT 0.0,
+    tilt_x                     REAL,
+    tilt_y                     REAL,
+    tilt_z                     REAL,
+    tilt_angle_deg             REAL NOT NULL,
+    tilt_rate                  REAL NOT NULL DEFAULT 0.0,
+    tilt_trend                 TEXT NOT NULL DEFAULT 'STABLE',
+    risk_score                 REAL NOT NULL,
+    risk_level                 TEXT NOT NULL,
+    confidence                 REAL NOT NULL DEFAULT 0.95,
+    event_state                TEXT NOT NULL DEFAULT 'NORMAL',
+    status                     TEXT NOT NULL DEFAULT 'ONLINE',
+    quality                    REAL NOT NULL DEFAULT 0.95,
+    latitude                   REAL,
+    longitude                  REAL,
+    contributing_factors_json  TEXT,
+    raw_data_json              TEXT,
+    metadata_json              TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_landslide_session
+    ON landslide_readings(session_id);
+CREATE INDEX IF NOT EXISTS idx_landslide_node
+    ON landslide_readings(node_id);
+CREATE INDEX IF NOT EXISTS idx_landslide_timestamp
+    ON landslide_readings(timestamp);
+
+CREATE TABLE IF NOT EXISTS camera_readings (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    reading_id                 TEXT UNIQUE NOT NULL,
+    session_id                 TEXT NOT NULL,
+    camera_id                  TEXT NOT NULL,
+    device_id                  TEXT NOT NULL,
+    victim_id                  TEXT,
+    detection_state            TEXT NOT NULL DEFAULT 'NO_DETECTION',
+    detection_type             TEXT NOT NULL DEFAULT 'none',
+    classification             TEXT NOT NULL DEFAULT 'UNKNOWN',
+    classification_confidence  REAL NOT NULL DEFAULT 0.0,
+    person_count               INTEGER NOT NULL DEFAULT 0,
+    confidence                 REAL NOT NULL DEFAULT 0.0,
+    visibility                 REAL NOT NULL DEFAULT 1.0,
+    occlusion                  REAL NOT NULL DEFAULT 0.0,
+    image_quality              REAL NOT NULL DEFAULT 1.0,
+    motion_detected            INTEGER NOT NULL DEFAULT 0,
+    smoke_present              INTEGER NOT NULL DEFAULT 0,
+    fire_visible               INTEGER NOT NULL DEFAULT 0,
+    debris_present             INTEGER NOT NULL DEFAULT 0,
+    orientation                TEXT NOT NULL DEFAULT '0° NADIR',
+    field_of_view_deg          REAL NOT NULL DEFAULT 85.0,
+    range_m                    REAL NOT NULL DEFAULT 30.0,
+    status                     TEXT NOT NULL DEFAULT 'ONLINE',
+    health_score               REAL NOT NULL DEFAULT 100.0,
+    latitude                   REAL,
+    longitude                  REAL,
+    raw_data_json              TEXT,
+    metadata_json              TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_camera_session
+    ON camera_readings(session_id);
+CREATE INDEX IF NOT EXISTS idx_camera_id
+    ON camera_readings(camera_id);
+CREATE INDEX IF NOT EXISTS idx_camera_victim
+    ON camera_readings(victim_id);
+CREATE INDEX IF NOT EXISTS idx_camera_timestamp
+    ON camera_readings(timestamp);
+
+CREATE TABLE IF NOT EXISTS thermal_readings (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    reading_id                 TEXT UNIQUE NOT NULL,
+    session_id                 TEXT NOT NULL,
+    camera_id                  TEXT NOT NULL,
+    device_id                  TEXT NOT NULL,
+    victim_id                  TEXT,
+    detection_type             TEXT NOT NULL DEFAULT 'NO_HEAT',
+    classification             TEXT NOT NULL DEFAULT 'NO_SIGNATURE',
+    classification_confidence  REAL NOT NULL DEFAULT 0.0,
+    heat_signature_detected    INTEGER NOT NULL DEFAULT 0,
+    human_signature            INTEGER NOT NULL DEFAULT 0,
+    heat_signature_count       INTEGER NOT NULL DEFAULT 0,
+    thermal_confidence         REAL NOT NULL DEFAULT 0.0,
+    estimated_temperature      REAL NOT NULL DEFAULT 20.0,
+    background_temperature     REAL NOT NULL DEFAULT 18.0,
+    temperature_delta          REAL NOT NULL DEFAULT 2.0,
+    thermal_visibility         REAL NOT NULL DEFAULT 1.0,
+    thermal_contrast           REAL NOT NULL DEFAULT 1.0,
+    occlusion                  REAL NOT NULL DEFAULT 0.0,
+    fire_hotspot               INTEGER NOT NULL DEFAULT 0,
+    hot_debris                 INTEGER NOT NULL DEFAULT 0,
+    orientation                TEXT NOT NULL DEFAULT '0° NADIR',
+    field_of_view_deg          REAL NOT NULL DEFAULT 60.0,
+    range_m                    REAL NOT NULL DEFAULT 40.0,
+    status                     TEXT NOT NULL DEFAULT 'ONLINE',
+    health_score               REAL NOT NULL DEFAULT 100.0,
+    latitude                   REAL,
+    longitude                  REAL,
+    raw_data_json              TEXT,
+    metadata_json              TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_thermal_session
+    ON thermal_readings(session_id);
+CREATE INDEX IF NOT EXISTS idx_thermal_id
+    ON thermal_readings(camera_id);
+CREATE INDEX IF NOT EXISTS idx_thermal_victim
+    ON thermal_readings(victim_id);
+CREATE INDEX IF NOT EXISTS idx_thermal_timestamp
+    ON thermal_readings(timestamp);
+
+CREATE TABLE IF NOT EXISTS rainfall_readings (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    reading_id                 TEXT UNIQUE NOT NULL,
+    session_id                 TEXT NOT NULL,
+    cycle                      INTEGER NOT NULL DEFAULT 0,
+    sensor_id                  TEXT NOT NULL DEFAULT 'ENV-RAIN-01',
+    device_id                  TEXT NOT NULL DEFAULT 'DEV-RAIN-01',
+    rainfall_rate_mm_h         REAL NOT NULL DEFAULT 0.0,
+    cumulative_rainfall_mm     REAL NOT NULL DEFAULT 0.0,
+    unit                       TEXT NOT NULL DEFAULT 'mm/h',
+    rate_of_change             REAL NOT NULL DEFAULT 0.0,
+    trend                      TEXT NOT NULL DEFAULT 'STABLE',
+    classification             TEXT NOT NULL DEFAULT 'NO_RAIN',
+    severity                   TEXT NOT NULL DEFAULT 'LOW',
+    latitude                   REAL,
+    longitude                  REAL,
+    altitude_m                 REAL,
+    status                     TEXT NOT NULL DEFAULT 'ONLINE',
+    confidence                 REAL NOT NULL DEFAULT 0.98,
+    quality                    REAL NOT NULL DEFAULT 0.98,
+    raw_data_json              TEXT,
+    metadata_json              TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rainfall_session
+    ON rainfall_readings(session_id);
+CREATE INDEX IF NOT EXISTS idx_rainfall_sensor_id
+    ON rainfall_readings(sensor_id);
+CREATE INDEX IF NOT EXISTS idx_rainfall_timestamp
+    ON rainfall_readings(timestamp);
 """
 
 
@@ -1853,6 +2000,621 @@ def _fetch_unified_rows(conn: sqlite3.Connection, session_id: str) -> list:
     # analysis-ready timeline (e.g. for a testing/evaluation chapter).
     rows.sort(key=lambda d: (d.get("timestamp") or "", d.get("record_type") or ""))
     return rows
+
+
+# --------------------------------------------------------------------------- #
+# Landslide Hazard & Soil Moisture / Tilt Persistence
+# --------------------------------------------------------------------------- #
+
+def log_landslide_reading(
+    reading: Any,
+    session_id: str = "default",
+    db_path: Optional[str] = None,
+) -> int:
+    """Insert a single Landslide / Soil Moisture / Tilt reading."""
+    import json
+    import uuid
+    from datetime import datetime, timezone
+    with _connect(db_path) as conn:
+        r_dict = reading.to_dict() if hasattr(reading, "to_dict") else dict(reading)
+        rid = r_dict.get("reading_id") or f"LSR-{uuid.uuid4().hex[:8]}"
+        nid = r_dict.get("node_id") or "SLOPE-NODE-01"
+        sm = float(r_dict.get("soil_moisture_pct", 38.0))
+        m_trend = str(r_dict.get("moisture_trend", "STABLE"))
+        m_rate = float(r_dict.get("moisture_rate", r_dict.get("rate_of_change", 0.0)))
+        tx = r_dict.get("tilt_x")
+        ty = r_dict.get("tilt_y")
+        tz = r_dict.get("tilt_z")
+        t_ang = float(r_dict.get("tilt_angle_deg", 0.5))
+        t_rate = float(r_dict.get("tilt_rate", 0.0))
+        t_trend = str(r_dict.get("tilt_trend", "STABLE"))
+        r_score = float(r_dict.get("landslide_risk_score", r_dict.get("risk_score", 10.0)))
+        r_level = str(r_dict.get("risk_level", "LOW"))
+        conf = float(r_dict.get("confidence", 0.95))
+        ev_state = str(r_dict.get("event_state", "NORMAL"))
+        stat = str(r_dict.get("status", "ONLINE"))
+        qual = float(r_dict.get("quality", 0.95))
+        loc = r_dict.get("location")
+        lat = loc[0] if isinstance(loc, (list, tuple)) and len(loc) >= 2 else (loc.get("latitude") if isinstance(loc, dict) else None)
+        lng = loc[1] if isinstance(loc, (list, tuple)) and len(loc) >= 2 else (loc.get("longitude") if isinstance(loc, dict) else None)
+        factors = json.dumps(r_dict.get("contributing_factors", []))
+        raw_json = json.dumps(r_dict.get("raw_data", {}))
+        meta_json = json.dumps(r_dict.get("metadata", {}))
+        ts = r_dict.get("timestamp") or datetime.now(timezone.utc).isoformat()
+
+        cur = conn.execute(
+            """
+            INSERT OR REPLACE INTO landslide_readings (
+                reading_id, session_id, node_id, soil_moisture_pct, moisture_trend,
+                moisture_rate, tilt_x, tilt_y, tilt_z, tilt_angle_deg, tilt_rate,
+                tilt_trend, risk_score, risk_level, confidence, event_state,
+                status, quality, latitude, longitude, contributing_factors_json,
+                raw_data_json, metadata_json, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rid, session_id, nid, sm, m_trend,
+                m_rate, tx, ty, tz, t_ang, t_rate,
+                t_trend, r_score, r_level, conf, ev_state,
+                stat, qual, lat, lng, factors,
+                raw_json, meta_json, ts
+            )
+        )
+        return cur.lastrowid
+
+
+def log_landslide_readings_batch(
+    readings: List[Any],
+    session_id: str = "default",
+    db_path: Optional[str] = None,
+) -> int:
+    count = 0
+    for r in readings:
+        log_landslide_reading(r, session_id=session_id, db_path=db_path)
+        count += 1
+    return count
+
+
+def get_latest_landslide_reading(
+    session_id: Optional[str] = None,
+    node_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    import json
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM landslide_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if node_id:
+            query += " AND node_id = ?"
+            params.append(node_id)
+        query += " ORDER BY id DESC LIMIT 1"
+
+        row = conn.execute(query, params).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        if d.get("contributing_factors_json"):
+            try:
+                d["contributing_factors"] = json.loads(d["contributing_factors_json"])
+            except Exception:
+                d["contributing_factors"] = []
+        return d
+
+
+def get_landslide_history(
+    session_id: Optional[str] = None,
+    node_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[str] = None,
+) -> List[dict]:
+    import json
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM landslide_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if node_id:
+            query += " AND node_id = ?"
+            params.append(node_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+
+        rows = conn.execute(query, params).fetchall()
+        results = []
+        for row in reversed(rows):
+            d = dict(row)
+            if d.get("contributing_factors_json"):
+                try:
+                    d["contributing_factors"] = json.loads(d["contributing_factors_json"])
+                except Exception:
+                    d["contributing_factors"] = []
+            results.append(d)
+        return results
+
+
+def log_camera_reading(
+    reading: Any,
+    session_id: str = "default",
+    db_path: Optional[str] = None,
+) -> int:
+    """Persist a single CameraReading to the camera_readings audit table."""
+    import json
+    if hasattr(reading, "to_dict"):
+        d = reading.to_dict()
+    elif isinstance(reading, dict):
+        d = reading
+    else:
+        d = vars(reading)
+
+    rid = d.get("reading_id") or f"CAMR-{uuid.uuid4().hex[:8]}"
+    cid = d.get("camera_id", "CAM-001")
+    dev_id = d.get("device_id", "DEV-CAM-01")
+    vid = d.get("victim_id")
+    det_state = d.get("detection_state", "NO_DETECTION")
+    det_type = d.get("detection_type", "none")
+    cls_type = d.get("classification", "UNKNOWN")
+    cls_conf = float(d.get("classification_confidence", 0.0))
+    p_cnt = int(d.get("person_count", 0))
+    conf = float(d.get("confidence", 0.0))
+    vis = float(d.get("visibility", 1.0))
+    occ = float(d.get("occlusion", 0.0))
+    img_q = float(d.get("image_quality", 1.0))
+    mot = 1 if d.get("motion_detected") else 0
+    smk = 1 if d.get("smoke_present") else 0
+    fir = 1 if d.get("fire_visible") else 0
+    deb = 1 if d.get("debris_present") else 0
+    orient = d.get("orientation", "0° NADIR")
+    fov = float(d.get("field_of_view_deg", 85.0))
+    rng_m = float(d.get("range_m", 30.0))
+    stat = d.get("status", "ONLINE")
+    h_score = float(d.get("health_score", 100.0))
+    
+    loc = d.get("location")
+    lat, lng = None, None
+    if isinstance(loc, (list, tuple)) and len(loc) >= 2:
+        lat, lng = loc[0], loc[1]
+    elif isinstance(loc, dict):
+        lat, lng = loc.get("latitude"), loc.get("longitude")
+
+    raw_json = json.dumps(d.get("raw_data", {}))
+    meta_json = json.dumps(d.get("metadata", {}))
+    ts = d.get("timestamp") or datetime.now(timezone.utc).isoformat()
+
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO camera_readings (
+                reading_id, session_id, camera_id, device_id, victim_id,
+                detection_state, detection_type, classification, classification_confidence,
+                person_count, confidence, visibility, occlusion, image_quality,
+                motion_detected, smoke_present, fire_visible, debris_present,
+                orientation, field_of_view_deg, range_m, status, health_score,
+                latitude, longitude, raw_data_json, metadata_json, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rid, session_id, cid, dev_id, vid,
+                det_state, det_type, cls_type, cls_conf,
+                p_cnt, conf, vis, occ, img_q,
+                mot, smk, fir, deb,
+                orient, fov, rng_m, stat, h_score,
+                lat, lng, raw_json, meta_json, ts
+            )
+        )
+        return cur.lastrowid
+
+
+def log_camera_readings_batch(
+    readings: List[Any],
+    session_id: str = "default",
+    db_path: Optional[str] = None,
+) -> int:
+    count = 0
+    for r in readings:
+        log_camera_reading(r, session_id=session_id, db_path=db_path)
+        count += 1
+    return count
+
+
+def get_latest_camera_reading(
+    session_id: Optional[str] = None,
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM camera_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if camera_id:
+            query += " AND camera_id = ?"
+            params.append(camera_id)
+        if victim_id:
+            query += " AND victim_id = ?"
+            params.append(victim_id)
+        query += " ORDER BY id DESC LIMIT 1"
+
+        row = conn.execute(query, params).fetchone()
+        if not row:
+            return None
+        return dict(row)
+
+
+def get_camera_history(
+    session_id: Optional[str] = None,
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[str] = None,
+) -> List[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM camera_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if camera_id:
+            query += " AND camera_id = ?"
+            params.append(camera_id)
+        if victim_id:
+            query += " AND victim_id = ?"
+            params.append(victim_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+
+def log_thermal_reading(
+    reading: Any,
+    session_id: str = "default",
+    db_path: Optional[str] = None,
+) -> int:
+    """Persist a single ThermalCameraReading to the thermal_readings audit table."""
+    import json
+    if hasattr(reading, "to_dict"):
+        d = reading.to_dict()
+    elif isinstance(reading, dict):
+        d = reading
+    else:
+        d = vars(reading)
+
+    rid = d.get("reading_id") or f"THMR-{uuid.uuid4().hex[:8]}"
+    cid = d.get("camera_id", "THERMAL-001")
+    dev_id = d.get("device_id", "DEV-THM-01")
+    vid = d.get("victim_id")
+    det_type = d.get("detection_type", "NO_HEAT")
+    cls_type = d.get("classification", "NO_SIGNATURE")
+    cls_conf = float(d.get("classification_confidence", 0.0))
+    heat_det = 1 if d.get("heat_signature_detected") else 0
+    hum_sig = 1 if d.get("human_signature") else 0
+    h_cnt = int(d.get("heat_signature_count", 0))
+    t_conf = float(d.get("thermal_confidence", 0.0))
+    est_temp = float(d.get("estimated_temperature", 20.0))
+    bg_temp = float(d.get("background_temperature", 18.0))
+    d_temp = float(d.get("temperature_delta", 2.0))
+    t_vis = float(d.get("thermal_visibility", 1.0))
+    t_cntr = float(d.get("thermal_contrast", 1.0))
+    occ = float(d.get("occlusion", 0.0))
+    fire_hs = 1 if d.get("fire_hotspot") else 0
+    hot_deb = 1 if d.get("hot_debris") else 0
+    orient = d.get("orientation", "0° NADIR")
+    fov = float(d.get("field_of_view_deg", 60.0))
+    rng_m = float(d.get("range_m", 40.0))
+    stat = d.get("status", "ONLINE")
+    h_score = float(d.get("health_score", 100.0))
+    
+    loc = d.get("location")
+    lat, lng = None, None
+    if isinstance(loc, (list, tuple)) and len(loc) >= 2:
+        lat, lng = loc[0], loc[1]
+    elif isinstance(loc, dict):
+        lat, lng = loc.get("latitude"), loc.get("longitude")
+
+    raw_json = json.dumps(d.get("raw_data", {}))
+    meta_json = json.dumps(d.get("metadata", {}))
+    ts = d.get("timestamp") or datetime.now(timezone.utc).isoformat()
+
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO thermal_readings (
+                reading_id, session_id, camera_id, device_id, victim_id,
+                detection_type, classification, classification_confidence,
+                heat_signature_detected, human_signature, heat_signature_count,
+                thermal_confidence, estimated_temperature, background_temperature,
+                temperature_delta, thermal_visibility, thermal_contrast, occlusion,
+                fire_hotspot, hot_debris, orientation, field_of_view_deg, range_m,
+                status, health_score, latitude, longitude, raw_data_json, metadata_json, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rid, session_id, cid, dev_id, vid,
+                det_type, cls_type, cls_conf,
+                heat_det, hum_sig, h_cnt,
+                t_conf, est_temp, bg_temp,
+                d_temp, t_vis, t_cntr, occ,
+                fire_hs, hot_deb, orient, fov, rng_m,
+                stat, h_score, lat, lng, raw_json, meta_json, ts
+            )
+        )
+        return cur.lastrowid
+
+
+def log_thermal_readings_batch(
+    readings: List[Any],
+    session_id: str = "default",
+    db_path: Optional[str] = None,
+) -> int:
+    count = 0
+    for r in readings:
+        log_thermal_reading(r, session_id=session_id, db_path=db_path)
+        count += 1
+    return count
+
+
+def get_latest_thermal_reading(
+    session_id: Optional[str] = None,
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM thermal_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if camera_id:
+            query += " AND camera_id = ?"
+            params.append(camera_id)
+        if victim_id:
+            query += " AND victim_id = ?"
+            params.append(victim_id)
+        query += " ORDER BY id DESC LIMIT 1"
+
+        row = conn.execute(query, params).fetchone()
+        if not row:
+            return None
+        return dict(row)
+
+
+def get_thermal_history(
+    session_id: Optional[str] = None,
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[str] = None,
+) -> List[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM thermal_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if camera_id:
+            query += " AND camera_id = ?"
+            params.append(camera_id)
+        if victim_id:
+            query += " AND victim_id = ?"
+            params.append(victim_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+
+def get_camera_thermal_analytics(
+    session_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> dict:
+    """Compute aggregate analytics for optical and thermal cameras from audit logs."""
+    with _connect(db_path) as conn:
+        cam_q = "SELECT * FROM camera_readings WHERE 1=1"
+        thm_q = "SELECT * FROM thermal_readings WHERE 1=1"
+        params = []
+        if session_id:
+            cam_q += " AND session_id = ?"
+            thm_q += " AND session_id = ?"
+            params.append(session_id)
+        
+        cam_rows = [dict(r) for r in conn.execute(cam_q, params).fetchall()]
+        thm_rows = [dict(r) for r in conn.execute(thm_q, params).fetchall()]
+
+        total_cam_readings = len(cam_rows)
+        cam_person_detections = sum(1 for r in cam_rows if r.get("person_count", 0) > 0 or r.get("detection_state") in ("PERSON_DETECTED", "MULTIPLE_PERSONS", "PARTIAL_PERSON", "OCCLUDED_PERSON"))
+        cam_smoke_detections = sum(1 for r in cam_rows if r.get("smoke_present") or r.get("detection_state") == "SMOKE")
+        cam_fire_detections = sum(1 for r in cam_rows if r.get("fire_visible") or r.get("detection_state") == "FIRE")
+        cam_online_count = sum(1 for r in cam_rows if r.get("status") == "ONLINE")
+        cam_avg_confidence = (sum(r.get("confidence", 0.0) for r in cam_rows) / total_cam_readings) if total_cam_readings > 0 else 0.0
+        cam_uptime_pct = round((cam_online_count / total_cam_readings * 100.0) if total_cam_readings > 0 else 100.0, 1)
+
+        total_thm_readings = len(thm_rows)
+        thm_human_signatures = sum(1 for r in thm_rows if r.get("human_signature") or r.get("detection_type") in ("HUMAN_HEAT_SIGNATURE", "STRONG_HUMAN_HEAT", "MULTIPLE_HUMAN_HEAT"))
+        thm_fire_hotspots = sum(1 for r in thm_rows if r.get("fire_hotspot") or r.get("detection_type") == "FIRE_HOTSPOT")
+        thm_hot_debris = sum(1 for r in thm_rows if r.get("hot_debris") or r.get("detection_type") == "HOT_DEBRIS")
+        thm_online_count = sum(1 for r in thm_rows if r.get("status") == "ONLINE")
+        thm_avg_confidence = (sum(r.get("thermal_confidence", 0.0) for r in thm_rows) / total_thm_readings) if total_thm_readings > 0 else 0.0
+        thm_uptime_pct = round((thm_online_count / total_thm_readings * 100.0) if total_thm_readings > 0 else 100.0, 1)
+
+        # Corroboration & false-positive stats
+        multi_sensor_confirmations = min(cam_person_detections, thm_human_signatures)
+        potential_false_positives = max(0, cam_person_detections - thm_human_signatures)
+
+        return {
+            "total_camera_readings": total_cam_readings,
+            "camera_person_detections": cam_person_detections,
+            "camera_smoke_detections": cam_smoke_detections,
+            "camera_fire_detections": cam_fire_detections,
+            "camera_avg_confidence": round(cam_avg_confidence, 2),
+            "camera_uptime_pct": cam_uptime_pct,
+            "total_thermal_readings": total_thm_readings,
+            "thermal_human_signatures": thm_human_signatures,
+            "thermal_fire_hotspots": thm_fire_hotspots,
+            "thermal_hot_debris": thm_hot_debris,
+            "thermal_avg_confidence": round(thm_avg_confidence, 2),
+            "thermal_uptime_pct": thm_uptime_pct,
+            "multi_sensor_confirmations": multi_sensor_confirmations,
+            "potential_false_positives_mitigated": potential_false_positives,
+        }
+
+
+def log_rainfall_reading(
+    reading: Any,
+    session_id: str = "default",
+    cycle: int = 0,
+    db_path: Optional[str] = None,
+) -> int:
+    d = reading.to_dict() if hasattr(reading, "to_dict") else (reading if isinstance(reading, dict) else {})
+    rid = d.get("reading_id") or f"RNF-{uuid.uuid4().hex[:8]}"
+    sid = d.get("sensor_id", "ENV-RAIN-01")
+    dev_id = d.get("device_id", "DEV-RAIN-01")
+    rate = float(d.get("rainfall_rate_mm_h", d.get("rainfall_mm_hr", 0.0)))
+    cumul = float(d.get("cumulative_rainfall_mm", 0.0))
+    unit = d.get("unit", "mm/h")
+    roc = float(d.get("rate_of_change", 0.0))
+    trend = d.get("trend", "STABLE")
+    cls_name = d.get("classification", "NO_RAIN")
+    sev = d.get("severity", "LOW")
+    stat = d.get("status", "ONLINE")
+    conf = float(d.get("confidence", 0.98))
+    qual = float(d.get("quality", 0.98))
+
+    loc = d.get("location")
+    lat, lng, alt = None, None, None
+    if isinstance(loc, (list, tuple)) and len(loc) >= 2:
+        lat, lng = loc[0], loc[1]
+        alt = loc[2] if len(loc) >= 3 else None
+    elif isinstance(loc, dict):
+        lat, lng, alt = loc.get("latitude"), loc.get("longitude"), loc.get("altitude_m")
+
+    raw_json = json.dumps(d.get("raw_data", {}))
+    meta_json = json.dumps(d.get("metadata", {}))
+    ts = d.get("timestamp") or datetime.now(timezone.utc).isoformat()
+
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO rainfall_readings (
+                reading_id, session_id, cycle, sensor_id, device_id,
+                rainfall_rate_mm_h, cumulative_rainfall_mm, unit, rate_of_change,
+                trend, classification, severity, status, confidence, quality,
+                latitude, longitude, altitude_m, raw_data_json, metadata_json, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rid, session_id, cycle, sid, dev_id,
+                rate, cumul, unit, roc,
+                trend, cls_name, sev, stat, conf, qual,
+                lat, lng, alt, raw_json, meta_json, ts
+            )
+        )
+        return cur.lastrowid
+
+
+def log_rainfall_readings_batch(
+    readings: List[Any],
+    session_id: str = "default",
+    cycle: int = 0,
+    db_path: Optional[str] = None,
+) -> int:
+    count = 0
+    for r in readings:
+        log_rainfall_reading(r, session_id=session_id, cycle=cycle, db_path=db_path)
+        count += 1
+    return count
+
+
+def get_latest_rainfall_reading(
+    session_id: Optional[str] = None,
+    sensor_id: str = "ENV-RAIN-01",
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM rainfall_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if sensor_id:
+            query += " AND sensor_id = ?"
+            params.append(sensor_id)
+        query += " ORDER BY id DESC LIMIT 1"
+
+        row = conn.execute(query, params).fetchone()
+        if not row:
+            return None
+        return dict(row)
+
+
+def get_rainfall_history(
+    session_id: Optional[str] = None,
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[str] = None,
+) -> List[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM rainfall_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if sensor_id:
+            query += " AND sensor_id = ?"
+            params.append(sensor_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+
+def get_rainfall_analytics(
+    session_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> dict:
+    """Compute aggregate analytics for rainfall / precipitation from audit logs."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM rainfall_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+        total_readings = len(rows)
+        rates = [r.get("rainfall_rate_mm_h", 0.0) for r in rows]
+        max_rate = max(rates) if rates else 0.0
+        avg_rate = (sum(rates) / total_readings) if total_readings > 0 else 0.0
+        latest_cumul = rows[-1].get("cumulative_rainfall_mm", 0.0) if rows else 0.0
+        online_count = sum(1 for r in rows if r.get("status") == "ONLINE")
+        uptime_pct = round((online_count / total_readings * 100.0) if total_readings > 0 else 100.0, 1)
+
+        cls_counts = {
+            "NO_RAIN": sum(1 for r in rows if r.get("classification") == "NO_RAIN"),
+            "LIGHT": sum(1 for r in rows if r.get("classification") == "LIGHT"),
+            "MODERATE": sum(1 for r in rows if r.get("classification") == "MODERATE"),
+            "HEAVY": sum(1 for r in rows if r.get("classification") == "HEAVY"),
+            "VERY_HEAVY": sum(1 for r in rows if r.get("classification") == "VERY_HEAVY"),
+            "EXTREME": sum(1 for r in rows if r.get("classification") == "EXTREME"),
+        }
+
+        return {
+            "total_readings": total_readings,
+            "max_rainfall_rate_mm_h": round(max_rate, 2),
+            "average_rainfall_rate_mm_h": round(avg_rate, 2),
+            "cumulative_rainfall_mm": round(latest_cumul, 2),
+            "uptime_pct": uptime_pct,
+            "classification_distribution": cls_counts,
+        }
 
 
 def export_session_csv(session_id: str, db_path: Optional[str] = None) -> str:

@@ -757,6 +757,15 @@
 
     // Bottom Strip
     renderBottomStrip(kpis);
+
+    // Geotechnical & Landslide Timeline Chart
+    renderLandslideAnalytics();
+
+    // Multi-Spectral Optical & Thermal IR Analytics
+    renderCameraThermalAnalytics();
+
+    // Meteorological Rainfall & Precipitation Analytics
+    renderRainfallAnalytics();
   }
 
   async function refresh(isManual = false) {
@@ -774,6 +783,144 @@
     } finally {
       state.isRefreshing = false;
       if (refreshBtn) refreshBtn.classList.remove("is-spinning");
+    }
+  }
+
+  async function renderLandslideAnalytics() {
+    const svg = document.getElementById("landslideChartSvg");
+    const statusEl = document.getElementById("landslideAnalyticsStatus");
+    if (!svg) return;
+
+    try {
+      const res = await fetch(`${apiBase}/hazards/landslide/history?limit=30`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const history = data.history || [];
+
+      svg.innerHTML = "";
+      if (history.length === 0) {
+        svg.innerHTML = `<text x="300" y="90" text-anchor="middle" fill="#64748b" font-size="12">Awaiting landslide telemetry history...</text>`;
+        return;
+      }
+
+      const latest = history[history.length - 1];
+      if (statusEl && latest) {
+        statusEl.innerHTML = `Latest: <b style="color:${latest.risk_level === 'CRITICAL' ? '#ef4444' : (latest.risk_level === 'HIGH' ? '#f97316' : '#22c55e')}">${escapeHtml(latest.risk_level)} (${latest.risk_score})</b> · Moist: ${latest.soil_moisture_pct.toFixed(1)}% · Tilt: ${latest.tilt_angle_deg.toFixed(2)}°`;
+      }
+
+      const W = 600, H = 180;
+      const padL = 40, padR = 20, padT = 20, padB = 25;
+      const chartW = W - padL - padR;
+      const chartH = H - padT - padB;
+
+      // Draw Grid
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (i / 4) * chartH;
+        const val = 100 - i * 25;
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("x1", padL);
+        line.setAttribute("y1", y);
+        line.setAttribute("x2", padL + chartW);
+        line.setAttribute("y2", y);
+        line.setAttribute("stroke", "rgba(255,255,255,0.06)");
+        line.setAttribute("stroke-dasharray", "3 3");
+        svg.appendChild(line);
+
+        const txt = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        txt.setAttribute("x", padL - 6);
+        txt.setAttribute("y", y + 4);
+        txt.setAttribute("text-anchor", "end");
+        txt.setAttribute("fill", "#64748b");
+        txt.setAttribute("font-size", "10");
+        txt.textContent = val;
+        svg.appendChild(txt);
+      }
+
+      // Points calculation
+      const ptsMoist = history.map((h, i) => ({
+        x: padL + (i / Math.max(history.length - 1, 1)) * chartW,
+        y: padT + chartH - (Math.max(0, Math.min(100, h.soil_moisture_pct)) / 100) * chartH,
+      }));
+
+      const ptsTilt = history.map((h, i) => ({
+        x: padL + (i / Math.max(history.length - 1, 1)) * chartW,
+        y: padT + chartH - (Math.max(0, Math.min(10, h.tilt_angle_deg)) / 10) * chartH,
+      }));
+
+      const ptsRisk = history.map((h, i) => ({
+        x: padL + (i / Math.max(history.length - 1, 1)) * chartW,
+        y: padT + chartH - (Math.max(0, Math.min(100, h.risk_score)) / 100) * chartH,
+      }));
+
+      function drawLine(pts, color, width) {
+        if (pts.length === 0) return;
+        const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(" ");
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", d);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", color);
+        path.setAttribute("stroke-width", String(width));
+        path.setAttribute("stroke-linejoin", "round");
+        svg.appendChild(path);
+      }
+
+      drawLine(ptsMoist, "#38bdf8", 2.2);
+      drawLine(ptsTilt, "#fbbf24", 2.2);
+      drawLine(ptsRisk, "#ef4444", 2.8);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  async function renderCameraThermalAnalytics() {
+    try {
+      const res = await fetch(`${apiBase}/analytics/camera-thermal`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const a = data.analytics || {};
+      const cam = a.camera || {};
+      const thm = a.thermal || {};
+
+      const elCamTotal = document.getElementById("analyticsCamTotal");
+      const elCamHuman = document.getElementById("analyticsCamHuman");
+      const elThmTotal = document.getElementById("analyticsThmTotal");
+      const elThmFire = document.getElementById("analyticsThmFire");
+      const elThmAvgTemp = document.getElementById("analyticsThmAvgTemp");
+      const elHealth = document.getElementById("analyticsCamHealthStatus");
+
+      if (elCamTotal) elCamTotal.textContent = cam.total_readings != null ? String(cam.total_readings) : "0";
+      if (elCamHuman) elCamHuman.textContent = cam.human_detections != null ? String(cam.human_detections) : "0";
+      if (elThmTotal) elThmTotal.textContent = thm.total_readings != null ? String(thm.total_readings) : "0";
+      if (elThmFire) elThmFire.textContent = thm.fire_hotspots != null ? String(thm.fire_hotspots) : "0";
+      if (elThmAvgTemp) elThmAvgTemp.textContent = thm.average_human_temp != null ? `${thm.average_human_temp.toFixed(1)}°C` : "34.5°C";
+      if (elHealth) elHealth.innerHTML = `Health: <b style="color: #22c55e;">${cam.active_cameras || 4} CAM</b> · <b style="color: #22c55e;">${thm.active_cameras || 4} LWIR</b>`;
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  async function renderRainfallAnalytics() {
+    try {
+      const res = await fetch(`${apiBase}/analytics/rainfall`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const a = data.analytics || {};
+
+      const elTotal = document.getElementById("analyticsRainTotal");
+      const elMax = document.getElementById("analyticsRainMaxRate");
+      const elAvg = document.getElementById("analyticsRainAvgRate");
+      const elCumul = document.getElementById("analyticsRainCumul");
+      const elUptime = document.getElementById("analyticsRainUptime");
+      const elHealth = document.getElementById("analyticsRainHealthStatus");
+
+      if (elTotal) elTotal.textContent = a.total_readings != null ? String(a.total_readings) : "0";
+      if (elMax) elMax.textContent = a.max_rainfall_rate_mm_h != null ? `${a.max_rainfall_rate_mm_h.toFixed(1)} mm/h` : "0.0 mm/h";
+      if (elAvg) elAvg.textContent = a.average_rainfall_rate_mm_h != null ? `${a.average_rainfall_rate_mm_h.toFixed(1)} mm/h` : "0.0 mm/h";
+      if (elCumul) elCumul.textContent = a.cumulative_rainfall_mm != null ? `${a.cumulative_rainfall_mm.toFixed(1)} mm` : "0.0 mm";
+      if (elUptime) elUptime.textContent = a.uptime_pct != null ? `${a.uptime_pct.toFixed(0)}%` : "100%";
+      if (elHealth) elHealth.innerHTML = `Sensor Status: <b style="color: #22c55e;">${a.uptime_pct >= 95 ? "Nominal Operational" : "Degraded"}</b> · Peak: ${a.max_rainfall_rate_mm_h ? a.max_rainfall_rate_mm_h.toFixed(1) : 0} mm/h`;
+    } catch (e) {
+      /* ignore */
     }
   }
 

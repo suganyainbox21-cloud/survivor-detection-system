@@ -104,6 +104,85 @@ class PressureAnomalyLevel(str, Enum):
     CRITICAL = "CRITICAL"
 
 
+class MoistureTrend(str, Enum):
+    STABLE = "STABLE"
+    RISING = "RISING"
+    RAPIDLY_RISING = "RAPIDLY_RISING"
+    FALLING = "FALLING"
+    RAPIDLY_FALLING = "RAPIDLY_FALLING"
+    UNKNOWN = "UNKNOWN"
+
+
+class TiltTrend(str, Enum):
+    STABLE = "STABLE"
+    RISING = "RISING"
+    RAPIDLY_RISING = "RAPIDLY_RISING"
+    FALLING = "FALLING"
+    RAPIDLY_FALLING = "RAPIDLY_FALLING"
+    UNKNOWN = "UNKNOWN"
+
+
+class LandslideRiskLevel(str, Enum):
+    LOW = "LOW"
+    MODERATE = "MODERATE"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class LandslideEventState(str, Enum):
+    NORMAL = "NORMAL"
+    WATCH = "WATCH"
+    ELEVATED = "ELEVATED"
+    HIGH_RISK = "HIGH_RISK"
+    CRITICAL = "CRITICAL"
+    RECOVERY = "RECOVERY"
+
+
+@dataclass(frozen=True)
+class LandslideConfig:
+    """
+    Centralized configurable simulation and decision-support thresholds for
+    Soil Moisture + Tilt multi-sensor fusion, trend analysis, and Landslide Risk scoring.
+    Note: These are decision-support and simulation parameters, not universal scientific constants.
+    """
+    min_moisture_pct: float = 0.0
+    max_moisture_pct: float = 100.0
+    nominal_baseline_moisture_pct: float = 38.0
+    moisture_elevated_threshold_pct: float = 50.0
+    moisture_high_threshold_pct: float = 70.0
+    moisture_critical_threshold_pct: float = 80.0
+    moisture_rising_rate_threshold: float = 1.5
+    moisture_rapid_rising_rate_threshold: float = 3.5
+
+    min_tilt_deg: float = 0.0
+    max_tilt_deg: float = 90.0
+    nominal_baseline_tilt_deg: float = 0.5
+    tilt_elevated_threshold_deg: float = 1.5
+    tilt_high_threshold_deg: float = 3.0
+    tilt_critical_threshold_deg: float = 4.5
+    tilt_rising_rate_threshold: float = 0.3
+    tilt_rapid_rising_rate_threshold: float = 0.8
+
+    weight_moisture: float = 0.25
+    weight_moisture_trend: float = 0.15
+    weight_tilt: float = 0.25
+    weight_tilt_trend: float = 0.25
+    weight_persistence: float = 0.10
+
+    risk_low_max: float = 24.0
+    risk_moderate_max: float = 49.0
+    risk_high_max: float = 74.0
+    risk_critical_min: float = 75.0
+
+    history_window_size: int = 60
+    persistence_cycles_required: int = 2
+    recovery_cycles_required: int = 2
+    sampling_interval_seconds: float = 4.0
+
+
+LANDSLIDE_CONFIG = LandslideConfig()
+
+
 @dataclass(frozen=True)
 class PressureConfig:
     """
@@ -129,6 +208,47 @@ class PressureConfig:
 
 
 PRESSURE_CONFIG = PressureConfig()
+
+
+class RainfallClassification(str, Enum):
+    NO_RAIN = "NO_RAIN"
+    LIGHT = "LIGHT"
+    MODERATE = "MODERATE"
+    HEAVY = "HEAVY"
+    VERY_HEAVY = "VERY_HEAVY"
+    EXTREME = "EXTREME"
+
+
+class RainfallTrend(str, Enum):
+    STABLE = "STABLE"
+    INCREASING = "INCREASING"
+    RAPIDLY_INCREASING = "RAPIDLY_INCREASING"
+    DECREASING = "DECREASING"
+    UNKNOWN = "UNKNOWN"
+
+
+@dataclass(frozen=True)
+class RainfallConfig:
+    """
+    Centralized configurable simulation, classification, and decision-support thresholds
+    for Rainfall / Precipitation Rate (mm/h) and Cumulative Precipitation (mm).
+    """
+    min_rainfall_rate_mm_h: float = 0.0
+    max_rainfall_rate_mm_h: float = 500.0   # physical sensor ceiling for spike protection
+    no_rain_threshold: float = 0.0
+    light_threshold_mm_h: float = 5.0
+    moderate_threshold_mm_h: float = 20.0
+    heavy_threshold_mm_h: float = 50.0
+    very_heavy_threshold_mm_h: float = 100.0
+    extreme_threshold_mm_h: float = 100.0
+    flash_flood_trigger_mm_h: float = 30.0
+    landslide_trigger_mm_h: float = 25.0
+    critical_accumulation_mm: float = 100.0
+    weight_rainfall: float = 0.15
+    sampling_interval_seconds: float = 4.0
+
+
+RAINFALL_CONFIG = RainfallConfig()
 
 
 class VictimStatus(str, Enum):
@@ -475,6 +595,699 @@ class BarometricPressureInterface(ABC):
     @abstractmethod
     def set_sampling_interval(self, seconds: float) -> None:
         """Configure sampling cadence."""
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# Dedicated Rainfall Sensor Models & Hardware Interface
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class RainfallReading:
+    """
+    Dedicated structured reading from a Rainfall / Precipitation telemetry module (Tipping Bucket, Optical, Sim).
+    Enforces normalized rate (mm/h), cumulative accumulation (mm), strict bounds validation, and classification.
+    """
+    reading_id: str = field(default_factory=lambda: f"RNF-{uuid.uuid4().hex[:8]}")
+    sensor_id: str = "ENV-RAIN-01"
+    device_id: str = "DEV-RAIN-01"
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    rainfall_rate_mm_h: float = 0.0
+    rainfall_mm_hr: float = 0.0          # backwards-compatible alias
+    cumulative_rainfall_mm: float = 0.0  # total precipitation accumulated over active mission
+    unit: str = "mm/h"
+    rate_of_change: float = 0.0          # mm/h delta per cycle
+    trend: RainfallTrend = RainfallTrend.STABLE
+    classification: RainfallClassification = RainfallClassification.NO_RAIN
+    severity: RiskLevel = RiskLevel.LOW
+    location: Optional[GPSCoordinate] = None
+    status: SensorHealthStatus = SensorHealthStatus.ONLINE
+    confidence: float = 0.98             # 0.0 - 1.0
+    quality: float = 0.98                # 0.0 - 1.0
+    raw_data: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        # Synchronize rainfall_rate_mm_h and rainfall_mm_hr
+        if self.rainfall_rate_mm_h != 0.0 and self.rainfall_mm_hr == 0.0:
+            self.rainfall_mm_hr = self.rainfall_rate_mm_h
+        elif self.rainfall_mm_hr != 0.0 and self.rainfall_rate_mm_h == 0.0:
+            self.rainfall_rate_mm_h = self.rainfall_mm_hr
+
+        # Auto classify if default
+        if self.classification == RainfallClassification.NO_RAIN and self.rainfall_rate_mm_h > 0.0:
+            rate = self.rainfall_rate_mm_h
+            if rate <= RAINFALL_CONFIG.light_threshold_mm_h:
+                self.classification = RainfallClassification.LIGHT
+                self.severity = RiskLevel.LOW
+            elif rate <= RAINFALL_CONFIG.moderate_threshold_mm_h:
+                self.classification = RainfallClassification.MODERATE
+                self.severity = RiskLevel.MEDIUM
+            elif rate <= RAINFALL_CONFIG.heavy_threshold_mm_h:
+                self.classification = RainfallClassification.HEAVY
+                self.severity = RiskLevel.HIGH
+            elif rate <= RAINFALL_CONFIG.very_heavy_threshold_mm_h:
+                self.classification = RainfallClassification.VERY_HEAVY
+                self.severity = RiskLevel.HIGH
+            else:
+                self.classification = RainfallClassification.EXTREME
+                self.severity = RiskLevel.CRITICAL
+
+    def validate(self) -> bool:
+        """
+        Strict validation rejecting null, NaN, Infinity, negative values,
+        out-of-range (>500 mm/h), invalid sensor ID, missing timestamp, and malformed types.
+        """
+        import math
+        if not self.sensor_id or not isinstance(self.sensor_id, str) or not self.sensor_id.strip():
+            return False
+        if not self.timestamp or not isinstance(self.timestamp, str) or not self.timestamp.strip():
+            return False
+        floats_to_check = [
+            self.rainfall_rate_mm_h, self.rainfall_mm_hr,
+            self.cumulative_rainfall_mm, self.rate_of_change,
+            self.confidence, self.quality
+        ]
+        if any(not isinstance(x, (int, float)) or math.isnan(x) or math.isinf(x) for x in floats_to_check):
+            return False
+        if self.rainfall_rate_mm_h < RAINFALL_CONFIG.min_rainfall_rate_mm_h or self.rainfall_rate_mm_h > RAINFALL_CONFIG.max_rainfall_rate_mm_h:
+            return False
+        if self.cumulative_rainfall_mm < 0.0:
+            return False
+        if self.confidence < 0.0 or self.confidence > 1.0 or self.quality < 0.0 or self.quality > 1.0:
+            return False
+        return True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "reading_id": self.reading_id,
+            "sensor_id": self.sensor_id,
+            "device_id": self.device_id,
+            "timestamp": self.timestamp,
+            "rainfall_rate_mm_h": round(self.rainfall_rate_mm_h, 2),
+            "rainfall_mm_hr": round(self.rainfall_mm_hr, 2),
+            "cumulative_rainfall_mm": round(self.cumulative_rainfall_mm, 2),
+            "unit": self.unit,
+            "rate_of_change": round(self.rate_of_change, 3),
+            "trend": self.trend.value if hasattr(self.trend, "value") else str(self.trend),
+            "classification": self.classification.value if hasattr(self.classification, "value") else str(self.classification),
+            "severity": self.severity.value if hasattr(self.severity, "value") else str(self.severity),
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "confidence": round(self.confidence, 2),
+            "quality": round(self.quality, 2),
+            "raw_data": self.raw_data,
+            "metadata": self.metadata,
+        }
+
+
+class RainfallSensorInterface(ABC):
+    """
+    Abstract Hardware / Simulator Interface for Rainfall & Precipitation monitoring sensors.
+    Enables plug-and-play swapping between physical optical rain gauges, tipping buckets, and simulated weather models.
+    """
+    @abstractmethod
+    def read_sensor(self) -> RainfallReading:
+        """Poll and return the latest validated RainfallReading."""
+        pass
+
+    @abstractmethod
+    def get_health(self) -> SensorHealth:
+        """Return diagnostic health record for the rainfall sensor probe."""
+        pass
+
+    @abstractmethod
+    def set_simulation_profile(self, profile_name: str) -> None:
+        """Configure simulation weather profile (NO_RAIN, LIGHT, MODERATE, HEAVY, VERY_HEAVY, EXTREME)."""
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# Soil Moisture & Tilt Sensor Data Classes & Interfaces
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class SoilMoistureReading:
+    """
+    Structured volumetric Soil Moisture reading from FDR/capacitive probes or simulation.
+    Enforces percentage bounds (0-100%), rate of change, trend classification, and metadata.
+    """
+    reading_id: str = field(default_factory=lambda: f"SMR-{uuid.uuid4().hex[:8]}")
+    sensor_id: str = "SLOPE-SOIL-01"
+    node_id: str = "SLOPE-NODE-01"
+    device_id: str = "DEV-SOIL-01"
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    soil_moisture_pct: float = 38.0
+    unit: str = "%"
+    rate_of_change: float = 0.0          # % per cycle
+    trend: MoistureTrend = MoistureTrend.STABLE
+    location: Optional[GPSCoordinate] = None
+    scenario_id: Optional[str] = None
+    status: SensorHealthStatus = SensorHealthStatus.ONLINE
+    confidence: float = 0.95             # 0.0 - 1.0
+    quality: float = 0.95                # 0.0 - 1.0
+    raw_data: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> bool:
+        """Strict validation rejecting null, NaN, Inf, out-of-range, and empty identifiers."""
+        import math
+        if not self.sensor_id or not isinstance(self.sensor_id, str) or not self.sensor_id.strip():
+            return False
+        if not self.timestamp or not isinstance(self.timestamp, str) or not self.timestamp.strip():
+            return False
+        if any(math.isnan(x) or math.isinf(x) for x in [self.soil_moisture_pct, self.rate_of_change, self.confidence, self.quality]):
+            return False
+        if self.soil_moisture_pct < LANDSLIDE_CONFIG.min_moisture_pct or self.soil_moisture_pct > LANDSLIDE_CONFIG.max_moisture_pct:
+            return False
+        if self.confidence < 0.0 or self.confidence > 1.0 or self.quality < 0.0 or self.quality > 1.0:
+            return False
+        return True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "reading_id": self.reading_id,
+            "sensor_id": self.sensor_id,
+            "node_id": self.node_id,
+            "device_id": self.device_id,
+            "timestamp": self.timestamp,
+            "soil_moisture_pct": round(self.soil_moisture_pct, 2),
+            "unit": self.unit,
+            "rate_of_change": round(self.rate_of_change, 3),
+            "trend": self.trend.value if hasattr(self.trend, "value") else str(self.trend),
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "scenario_id": self.scenario_id,
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "confidence": round(self.confidence, 2),
+            "quality": round(self.quality, 2),
+            "raw_data": self.raw_data,
+            "metadata": self.metadata,
+        }
+
+
+@dataclass
+class TiltReading:
+    """
+    Structured 3-axis inclinometer / IMU Tilt reading.
+    Tracks 3-axis gravity vector (x, y, z), resultant tilt angle in degrees, tilt rate, and trend.
+    """
+    reading_id: str = field(default_factory=lambda: f"TLT-{uuid.uuid4().hex[:8]}")
+    sensor_id: str = "SLOPE-TILT-01"
+    node_id: str = "SLOPE-NODE-01"
+    device_id: str = "DEV-TILT-01"
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    tilt_x: float = 0.0
+    tilt_y: float = 0.0
+    tilt_z: float = 1.0
+    tilt_angle_deg: float = 0.5
+    tilt_rate: float = 0.0               # deg per cycle
+    trend: TiltTrend = TiltTrend.STABLE
+    unit: str = "deg"
+    location: Optional[GPSCoordinate] = None
+    scenario_id: Optional[str] = None
+    status: SensorHealthStatus = SensorHealthStatus.ONLINE
+    confidence: float = 0.95
+    quality: float = 0.95
+    raw_data: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> bool:
+        """Strict validation rejecting null, NaN, Inf, out-of-range, and empty identifiers."""
+        import math
+        if not self.sensor_id or not isinstance(self.sensor_id, str) or not self.sensor_id.strip():
+            return False
+        if not self.timestamp or not isinstance(self.timestamp, str) or not self.timestamp.strip():
+            return False
+        if any(math.isnan(x) or math.isinf(x) for x in [self.tilt_angle_deg, self.tilt_rate, self.confidence, self.quality, self.tilt_x, self.tilt_y, self.tilt_z]):
+            return False
+        if self.tilt_angle_deg < LANDSLIDE_CONFIG.min_tilt_deg or self.tilt_angle_deg > LANDSLIDE_CONFIG.max_tilt_deg:
+            return False
+        if self.confidence < 0.0 or self.confidence > 1.0 or self.quality < 0.0 or self.quality > 1.0:
+            return False
+        return True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "reading_id": self.reading_id,
+            "sensor_id": self.sensor_id,
+            "node_id": self.node_id,
+            "device_id": self.device_id,
+            "timestamp": self.timestamp,
+            "tilt_x": round(self.tilt_x, 3),
+            "tilt_y": round(self.tilt_y, 3),
+            "tilt_z": round(self.tilt_z, 3),
+            "tilt_angle_deg": round(self.tilt_angle_deg, 2),
+            "tilt_deg": round(self.tilt_angle_deg, 2),
+            "tilt_rate": round(self.tilt_rate, 3),
+            "trend": self.trend.value if hasattr(self.trend, "value") else str(self.trend),
+            "unit": self.unit,
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "scenario_id": self.scenario_id,
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "confidence": round(self.confidence, 2),
+            "quality": round(self.quality, 2),
+            "raw_data": self.raw_data,
+            "metadata": self.metadata,
+        }
+
+
+@dataclass
+class LandslideRiskAssessment:
+    """
+    Fused multi-sensor Landslide Risk Assessment.
+    Combines Soil Moisture, Tilt Angle, rates of change, persistence, and compound context.
+    """
+    node_id: str = "SLOPE-NODE-01"
+    location: Optional[GPSCoordinate] = None
+    soil_moisture_pct: float = 38.0
+    moisture_trend: MoistureTrend = MoistureTrend.STABLE
+    moisture_rate: float = 0.0
+    tilt_angle_deg: float = 0.5
+    tilt_trend: TiltTrend = TiltTrend.STABLE
+    tilt_rate: float = 0.0
+    persistence_cycles: int = 0
+    landslide_risk_score: float = 10.0   # 0.0 - 100.0
+    risk_level: LandslideRiskLevel = LandslideRiskLevel.LOW
+    confidence: float = 0.95             # 0.0 - 1.0
+    event_state: LandslideEventState = LandslideEventState.NORMAL
+    contributing_factors: List[str] = field(default_factory=list)
+    recommended_action: str = "Routine slope monitoring active."
+    status: SensorHealthStatus = SensorHealthStatus.ONLINE
+    quality: float = 0.95
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "node_id": self.node_id,
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "soil_moisture_pct": round(self.soil_moisture_pct, 2),
+            "moisture_trend": self.moisture_trend.value if hasattr(self.moisture_trend, "value") else str(self.moisture_trend),
+            "moisture_rate": round(self.moisture_rate, 3),
+            "tilt_angle_deg": round(self.tilt_angle_deg, 2),
+            "tilt_trend": self.tilt_trend.value if hasattr(self.tilt_trend, "value") else str(self.tilt_trend),
+            "tilt_rate": round(self.tilt_rate, 3),
+            "persistence_cycles": self.persistence_cycles,
+            "landslide_risk_score": round(self.landslide_risk_score, 1),
+            "risk_level": self.risk_level.value if hasattr(self.risk_level, "value") else str(self.risk_level),
+            "confidence": round(self.confidence, 2),
+            "event_state": self.event_state.value if hasattr(self.event_state, "value") else str(self.event_state),
+            "contributing_factors": list(self.contributing_factors),
+            "recommended_action": self.recommended_action,
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "quality": round(self.quality, 2),
+            "timestamp": self.timestamp,
+        }
+
+
+class SoilMoistureSensorInterface(ABC):
+    """Abstract Hardware / Simulator Interface for Soil Moisture sensors."""
+    @abstractmethod
+    def read_soil_moisture(self, node_id: Optional[str] = None) -> SoilMoistureReading:
+        pass
+
+    @abstractmethod
+    def get_soil_health(self, node_id: Optional[str] = None) -> SensorHealth:
+        pass
+
+
+class TiltSensorInterface(ABC):
+    """Abstract Hardware / Simulator Interface for Tilt / Inclinometer sensors."""
+    @abstractmethod
+    def read_tilt(self, node_id: Optional[str] = None) -> TiltReading:
+        pass
+
+    @abstractmethod
+    def get_tilt_health(self, node_id: Optional[str] = None) -> SensorHealth:
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# Optical Camera & Thermal Camera Data Classes & Interfaces
+# --------------------------------------------------------------------------- #
+
+class CameraDetectionState(str, Enum):
+    NO_DETECTION = "NO_DETECTION"
+    PERSON_DETECTED = "PERSON_DETECTED"
+    MULTIPLE_PERSONS = "MULTIPLE_PERSONS"
+    PARTIAL_PERSON = "PARTIAL_PERSON"
+    OCCLUDED_PERSON = "OCCLUDED_PERSON"
+    DEBRIS = "DEBRIS"
+    SMOKE = "SMOKE"
+    FIRE = "FIRE"
+    UNKNOWN_OBJECT = "UNKNOWN_OBJECT"
+
+
+class CameraClassification(str, Enum):
+    HUMAN = "HUMAN"
+    ANIMAL = "ANIMAL"
+    VEHICLE = "VEHICLE"
+    DEBRIS = "DEBRIS"
+    UNKNOWN = "UNKNOWN"
+
+
+class CameraHealthStatus(str, Enum):
+    ONLINE = "ONLINE"
+    OFFLINE = "OFFLINE"
+    DEGRADED = "DEGRADED"
+    LOW_VISIBILITY = "LOW_VISIBILITY"
+    BLOCKED = "BLOCKED"
+    NO_SIGNAL = "NO_SIGNAL"
+    CALIBRATION_REQUIRED = "CALIBRATION_REQUIRED"
+
+
+class ThermalDetectionType(str, Enum):
+    NO_HEAT = "NO_HEAT"
+    HUMAN_HEAT_SIGNATURE = "HUMAN_HEAT_SIGNATURE"
+    MULTIPLE_HUMAN_HEAT = "MULTIPLE_HUMAN_HEAT"
+    WEAK_HEAT_SIGNATURE = "WEAK_HEAT_SIGNATURE"
+    STRONG_HUMAN_HEAT = "STRONG_HUMAN_HEAT"
+    HOT_DEBRIS = "HOT_DEBRIS"
+    FIRE_HOTSPOT = "FIRE_HOTSPOT"
+    ENVIRONMENTAL_HEAT = "ENVIRONMENTAL_HEAT"
+    THERMAL_OBSTRUCTION = "THERMAL_OBSTRUCTION"
+    THERMAL_NOISE = "THERMAL_NOISE"
+
+
+class ThermalClassification(str, Enum):
+    HUMAN_HEAT_SIGNATURE = "HUMAN_HEAT_SIGNATURE"
+    ANIMAL_HEAT_SIGNATURE = "ANIMAL_HEAT_SIGNATURE"
+    FIRE_HOTSPOT = "FIRE_HOTSPOT"
+    HOT_OBJECT = "HOT_OBJECT"
+    UNKNOWN_HEAT_SOURCE = "UNKNOWN_HEAT_SOURCE"
+    NO_SIGNATURE = "NO_SIGNATURE"
+
+
+class ThermalHealthStatus(str, Enum):
+    ONLINE = "ONLINE"
+    OFFLINE = "OFFLINE"
+    DEGRADED = "DEGRADED"
+    THERMAL_NOISE = "THERMAL_NOISE"
+    LOW_CONTRAST = "LOW_CONTRAST"
+    OBSTRUCTED = "OBSTRUCTED"
+
+
+class CameraCorrelationCase(str, Enum):
+    CASE_1_STRONG_SURVIVOR = "CASE_1_STRONG_SURVIVOR"
+    CASE_2_POSSIBLE_FALSE_POSITIVE = "CASE_2_POSSIBLE_FALSE_POSITIVE"
+    CASE_3_HIDDEN_OBSCURED_SURVIVOR = "CASE_3_HIDDEN_OBSCURED_SURVIVOR"
+    CASE_4_MULTI_SENSOR_CONFIRMED = "CASE_4_MULTI_SENSOR_CONFIRMED"
+    CASE_4_QUAD_SENSOR_CORROBORATED = "CASE_4_QUAD_SENSOR_CORROBORATED"
+    NO_EVIDENCE = "NO_EVIDENCE"
+
+
+@dataclass(frozen=True)
+class CameraConfig:
+    """Configurable simulation and explainability thresholds for Camera & Thermal fusion."""
+    weight_optical: float = 0.05
+    weight_thermal: float = 0.25
+    min_visibility_threshold: float = 0.15
+    heavy_occlusion_threshold: float = 0.60
+    person_confidence_floor: float = 0.20
+    human_thermal_min_c: float = 28.0
+    human_thermal_max_c: float = 38.0
+    fire_hotspot_threshold_c: float = 45.0
+    hot_debris_threshold_c: float = 40.0
+    synergy_bonus_weight: float = 0.15
+    synergy_bonus_case1: float = 0.05
+    synergy_bonus_case4: float = 0.05
+    case2_false_positive_discount: float = 0.50
+    false_positive_penalty_weight: float = 0.40
+    single_sensor_max_confidence: float = 0.35
+
+
+CAMERA_CONFIG = CameraConfig()
+
+
+@dataclass
+class CameraReading:
+    """
+    Structured visual telemetry from a simulated optical / RGB camera probe.
+    Enforces validation on confidence, visibility, occlusion, and detection states.
+    """
+    reading_id: str = field(default_factory=lambda: f"CAMR-{uuid.uuid4().hex[:8]}")
+    sensor_type: str = "camera"
+    camera_id: str = "CAM-001"
+    device_id: str = "DEV-CAM-01"
+    victim_id: Optional[str] = None
+    location: Optional[GPSCoordinate] = None
+    detection_state: CameraDetectionState = CameraDetectionState.NO_DETECTION
+    detection_type: str = "none"
+    classification: CameraClassification = CameraClassification.UNKNOWN
+    classification_confidence: float = 0.0
+    person_count: int = 0
+    confidence: float = 0.0               # 0.0 - 1.0 visual confidence
+    visibility: float = 1.0               # 0.0 - 1.0 optical visibility
+    occlusion: float = 0.0                # 0.0 - 1.0 obstruction fraction
+    image_quality: float = 1.0            # 0.0 - 1.0 signal/image quality
+    motion_detected: bool = False
+    smoke_present: bool = False
+    fire_visible: bool = False
+    debris_present: bool = False
+    orientation: str = "0° NADIR"
+    field_of_view_deg: float = 85.0
+    range_m: float = 30.0
+    status: CameraHealthStatus = CameraHealthStatus.ONLINE
+    health_score: float = 100.0           # 0.0 - 100.0
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    raw_data: Dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> bool:
+        """Strict validation rejecting null, NaN, Inf, out-of-range, and empty identifiers."""
+        import math
+        if not self.camera_id or not isinstance(self.camera_id, str) or not self.camera_id.strip():
+            return False
+        if not self.timestamp or not isinstance(self.timestamp, str) or not self.timestamp.strip():
+            return False
+        floats_to_check = [
+            self.confidence, self.visibility, self.occlusion,
+            self.image_quality, self.classification_confidence, self.health_score,
+            self.field_of_view_deg, self.range_m
+        ]
+        if any(math.isnan(x) or math.isinf(x) for x in floats_to_check):
+            return False
+        if self.confidence < 0.0 or self.confidence > 1.0:
+            return False
+        if self.visibility < 0.0 or self.visibility > 1.0:
+            return False
+        if self.occlusion < 0.0 or self.occlusion > 1.0:
+            return False
+        if self.image_quality < 0.0 or self.image_quality > 1.0:
+            return False
+        if self.classification_confidence < 0.0 or self.classification_confidence > 1.0:
+            return False
+        if self.health_score < 0.0 or self.health_score > 100.0:
+            return False
+        if self.person_count < 0:
+            return False
+        return True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "reading_id": self.reading_id,
+            "sensor_type": self.sensor_type,
+            "camera_id": self.camera_id,
+            "device_id": self.device_id,
+            "victim_id": self.victim_id,
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "detection_state": self.detection_state.value if hasattr(self.detection_state, "value") else str(self.detection_state),
+            "detection_type": self.detection_type,
+            "classification": self.classification.value if hasattr(self.classification, "value") else str(self.classification),
+            "classification_confidence": round(self.classification_confidence, 2),
+            "person_count": self.person_count,
+            "confidence": round(self.confidence, 2),
+            "visibility": round(self.visibility, 2),
+            "occlusion": round(self.occlusion, 2),
+            "image_quality": round(self.image_quality, 2),
+            "motion_detected": bool(self.motion_detected),
+            "smoke_present": bool(self.smoke_present),
+            "fire_visible": bool(self.fire_visible),
+            "debris_present": bool(self.debris_present),
+            "orientation": self.orientation,
+            "field_of_view_deg": round(self.field_of_view_deg, 1),
+            "range_m": round(self.range_m, 1),
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "health_score": round(self.health_score, 1),
+            "timestamp": self.timestamp,
+            "metadata": self.metadata,
+            "raw_data": self.raw_data,
+        }
+
+
+@dataclass
+class ThermalCameraReading:
+    """
+    Structured thermal infrared telemetry from a simulated Long-Wave Infrared (LWIR) camera.
+    Enforces validation on temperature deltas, thermal contrast, human signatures, and hotspots.
+    """
+    reading_id: str = field(default_factory=lambda: f"THMR-{uuid.uuid4().hex[:8]}")
+    sensor_type: str = "thermal_camera"
+    camera_id: str = "THERMAL-001"
+    device_id: str = "DEV-THM-01"
+    victim_id: Optional[str] = None
+    location: Optional[GPSCoordinate] = None
+    detection_type: ThermalDetectionType = ThermalDetectionType.NO_HEAT
+    classification: ThermalClassification = ThermalClassification.NO_SIGNATURE
+    classification_confidence: float = 0.0
+    heat_signature_detected: bool = False
+    human_signature: bool = False
+    heat_signature_count: int = 0
+    thermal_confidence: float = 0.0       # 0.0 - 1.0 confidence in heat signature
+    estimated_temperature: float = 20.0   # °C detected target temperature
+    background_temperature: float = 18.0  # °C ambient background reference
+    temperature_delta: float = 2.0        # °C delta (target - ambient)
+    thermal_visibility: float = 1.0       # 0.0 - 1.0 infrared transmission
+    thermal_contrast: float = 1.0         # contrast ratio
+    occlusion: float = 0.0                # 0.0 - 1.0 thermal blockage
+    fire_hotspot: bool = False
+    hot_debris: bool = False
+    orientation: str = "0° NADIR"
+    field_of_view_deg: float = 60.0
+    range_m: float = 40.0
+    status: ThermalHealthStatus = ThermalHealthStatus.ONLINE
+    health_score: float = 100.0           # 0.0 - 100.0
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    raw_data: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.estimated_temperature is not None and self.background_temperature is not None:
+            self.temperature_delta = round(abs(self.estimated_temperature - self.background_temperature), 1)
+
+    def validate(self) -> bool:
+        """Strict validation rejecting null, NaN, Inf, out-of-range, and empty identifiers."""
+        import math
+        if not self.camera_id or not isinstance(self.camera_id, str) or not self.camera_id.strip():
+            return False
+        if not self.timestamp or not isinstance(self.timestamp, str) or not self.timestamp.strip():
+            return False
+        floats_to_check = [
+            self.thermal_confidence, self.estimated_temperature,
+            self.background_temperature, self.temperature_delta,
+            self.thermal_visibility, self.thermal_contrast, self.occlusion,
+            self.classification_confidence, self.health_score,
+            self.field_of_view_deg, self.range_m
+        ]
+        if any(math.isnan(x) or math.isinf(x) for x in floats_to_check):
+            return False
+        if self.thermal_confidence < 0.0 or self.thermal_confidence > 1.0:
+            return False
+        if self.estimated_temperature < -100.0 or self.estimated_temperature > 500.0:
+            return False
+        if self.background_temperature < -100.0 or self.background_temperature > 500.0:
+            return False
+        if self.temperature_delta < 0.0:
+            return False
+        if self.thermal_visibility < 0.0 or self.thermal_visibility > 1.0:
+            return False
+        if self.occlusion < 0.0 or self.occlusion > 1.0:
+            return False
+        if self.classification_confidence < 0.0 or self.classification_confidence > 1.0:
+            return False
+        if self.health_score < 0.0 or self.health_score > 100.0:
+            return False
+        if self.heat_signature_count < 0:
+            return False
+        return True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "reading_id": self.reading_id,
+            "sensor_type": self.sensor_type,
+            "camera_id": self.camera_id,
+            "device_id": self.device_id,
+            "victim_id": self.victim_id,
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "detection_type": self.detection_type.value if hasattr(self.detection_type, "value") else str(self.detection_type),
+            "classification": self.classification.value if hasattr(self.classification, "value") else str(self.classification),
+            "classification_confidence": round(self.classification_confidence, 2),
+            "heat_signature_detected": bool(self.heat_signature_detected),
+            "human_signature": bool(self.human_signature),
+            "heat_signature_count": self.heat_signature_count,
+            "thermal_confidence": round(self.thermal_confidence, 2),
+            "estimated_temperature": round(self.estimated_temperature, 1),
+            "background_temperature": round(self.background_temperature, 1),
+            "temperature_delta": round(self.temperature_delta, 1),
+            "thermal_visibility": round(self.thermal_visibility, 2),
+            "thermal_contrast": round(self.thermal_contrast, 2),
+            "occlusion": round(self.occlusion, 2),
+            "fire_hotspot": bool(self.fire_hotspot),
+            "hot_debris": bool(self.hot_debris),
+            "orientation": self.orientation,
+            "field_of_view_deg": round(self.field_of_view_deg, 1),
+            "range_m": round(self.range_m, 1),
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "health_score": round(self.health_score, 1),
+            "timestamp": self.timestamp,
+            "metadata": self.metadata,
+            "raw_data": self.raw_data,
+        }
+
+
+@dataclass
+class CameraThermalCorrelation:
+    """Cross-modal correlation analysis between Optical Camera and Thermal Infrared observations."""
+    victim_id: str
+    camera_id: str = "CAM-001"
+    thermal_camera_id: str = "THERMAL-001"
+    thermal_id: str = "THERMAL-001"
+    camera_state: Optional[Any] = None
+    thermal_detection: Optional[Any] = None
+    camera_confidence: float = 0.0
+    camera_occlusion: float = 0.0
+    thermal_temperature: float = 20.0
+    thermal_delta: float = 2.0
+    correlation_case: CameraCorrelationCase = CameraCorrelationCase.NO_EVIDENCE
+    combined_confidence: float = 0.0      # 0.0 - 1.0
+    synergy_bonus: float = 0.0
+    single_modality_clamped: bool = False
+    explainable_summary: str = "No cross-modal sensor data available."
+    evidence_tokens: List[str] = field(default_factory=list)
+    penalties_applied: List[str] = field(default_factory=list)
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "victim_id": self.victim_id,
+            "camera_id": self.camera_id,
+            "thermal_id": self.thermal_id,
+            "thermal_camera_id": self.thermal_camera_id,
+            "camera_state": self.camera_state.value if hasattr(self.camera_state, "value") else str(self.camera_state) if self.camera_state else "NO_DETECTION",
+            "thermal_detection": self.thermal_detection.value if hasattr(self.thermal_detection, "value") else str(self.thermal_detection) if self.thermal_detection else "NO_HEAT",
+            "camera_confidence": round(self.camera_confidence, 2),
+            "camera_occlusion": round(self.camera_occlusion, 2),
+            "thermal_temperature": round(self.thermal_temperature, 1),
+            "thermal_delta": round(self.thermal_delta, 1),
+            "correlation_case": self.correlation_case.value if hasattr(self.correlation_case, "value") else str(self.correlation_case),
+            "combined_confidence": round(self.combined_confidence, 2),
+            "synergy_bonus": round(self.synergy_bonus, 2),
+            "single_modality_clamped": bool(self.single_modality_clamped),
+            "explainable_summary": self.explainable_summary,
+            "evidence_tokens": list(self.evidence_tokens),
+            "penalties_applied": list(self.penalties_applied),
+            "timestamp": self.timestamp,
+        }
+
+
+class CameraSensorInterface(ABC):
+    """Abstract Hardware / Simulator Interface for Optical Camera modules."""
+    @abstractmethod
+    def read_camera(self, camera_id: Optional[str] = None, victim_id: Optional[str] = None) -> CameraReading:
+        pass
+
+    @abstractmethod
+    def get_camera_health(self, camera_id: Optional[str] = None) -> SensorHealth:
+        pass
+
+
+class ThermalCameraSensorInterface(ABC):
+    """Abstract Hardware / Simulator Interface for Thermal Infrared Camera modules."""
+    @abstractmethod
+    def read_thermal(self, camera_id: Optional[str] = None, victim_id: Optional[str] = None) -> ThermalCameraReading:
+        pass
+
+    @abstractmethod
+    def get_thermal_health(self, camera_id: Optional[str] = None) -> SensorHealth:
         pass
 
 

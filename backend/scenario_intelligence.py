@@ -39,6 +39,32 @@ from models import (
     PressureConfig,
     PRESSURE_CONFIG,
     BarometricPressureReading,
+    MoistureTrend,
+    TiltTrend,
+    LandslideRiskLevel,
+    LandslideEventState,
+    LandslideConfig,
+    LANDSLIDE_CONFIG,
+    SoilMoistureReading,
+    TiltReading,
+    LandslideRiskAssessment,
+    CameraDetectionState,
+    CameraClassification,
+    CameraHealthStatus,
+    ThermalDetectionType,
+    ThermalClassification,
+    ThermalHealthStatus,
+    CameraCorrelationCase,
+    CameraConfig,
+    CAMERA_CONFIG,
+    CameraReading,
+    ThermalCameraReading,
+    CameraThermalCorrelation,
+    RainfallClassification,
+    RainfallTrend,
+    RainfallConfig,
+    RAINFALL_CONFIG,
+    RainfallReading,
 )
 from scenarios_master import DISASTER_SCENARIOS, get_scenario_by_id
 import db
@@ -306,6 +332,615 @@ class GasSmokeAnalyzer:
             "smoke_trend": smoke_trend,
             "anomaly_state": anomaly_state,
             "confidence_penalty": 0.0,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# Landslide Hazard & Multi-Sensor Fusion Analyzer
+# --------------------------------------------------------------------------- #
+class LandslideRiskAnalyzer:
+    """
+    Dedicated analyzer for Soil Moisture + Tilt / Inclination multi-sensor fusion,
+    rate of change, trend detection, persistence window, hysteresis filtering,
+    and explainable Landslide Risk scoring (0 - 100).
+    """
+    def __init__(self, window_size: int = LANDSLIDE_CONFIG.history_window_size):
+        self._window_size = window_size
+        self._moisture_history: deque[float] = deque(maxlen=window_size)
+        self._tilt_history: deque[float] = deque(maxlen=window_size)
+        self._persistence_cycles: int = 0
+        self._recovery_cycles: int = 0
+        self._event_state: LandslideEventState = LandslideEventState.NORMAL
+
+    def validate_reading(self, reading: Any) -> bool:
+        if reading is None:
+            return False
+        if hasattr(reading, "validate"):
+            return reading.validate()
+        if isinstance(reading, dict):
+            m = reading.get("soil_moisture_pct") or reading.get("soil_moisture")
+            t = reading.get("tilt_angle_deg") or reading.get("tilt_deg")
+            if m is None and t is None:
+                return False
+            try:
+                if m is not None:
+                    m_f = float(m)
+                    if math.isnan(m_f) or math.isinf(m_f) or m_f < LANDSLIDE_CONFIG.min_moisture_pct or m_f > LANDSLIDE_CONFIG.max_moisture_pct:
+                        return False
+                if t is not None:
+                    t_f = float(t)
+                    if math.isnan(t_f) or math.isinf(t_f) or t_f < LANDSLIDE_CONFIG.min_tilt_deg or t_f > LANDSLIDE_CONFIG.max_tilt_deg:
+                        return False
+                return True
+            except (ValueError, TypeError):
+                return False
+        return False
+
+    def analyze(
+        self,
+        soil_moisture_pct: float,
+        tilt_angle_deg: float,
+        status: SensorHealthStatus = SensorHealthStatus.ONLINE,
+        rainfall_mm_hr: float = 0.0,
+        vibration_mm_s: float = 0.0,
+        elapsed_cycles: float = 1.0,
+        node_id: str = "SLOPE-NODE-01",
+    ) -> Dict[str, Any]:
+        if status in (SensorHealthStatus.OFFLINE, SensorHealthStatus.ERROR):
+            return {
+                "available": False,
+                "node_id": node_id,
+                "status": status.value if hasattr(status, "value") else str(status),
+                "warning": "Landslide telemetry unavailable / Sensor Offline",
+                "soil_moisture_pct": "UNAVAILABLE",
+                "tilt_angle_deg": "UNAVAILABLE",
+                "moisture_trend": "UNAVAILABLE",
+                "tilt_trend": "UNAVAILABLE",
+                "rate_of_change_moisture": 0.0,
+                "rate_of_change_tilt": 0.0,
+                "risk_score": 0.0,
+                "risk_level": "LOW",
+                "event_state": "NORMAL",
+                "confidence": 0.0,
+                "confidence_penalty": 0.5,
+                "contributing_factors": ["Telemetry node offline / probe communication failure"],
+                "recommended_action": "Inspect slope telemetry node; check battery and LoRa link.",
+            }
+
+        prev_m = self._moisture_history[-1] if self._moisture_history else soil_moisture_pct
+        prev_t = self._tilt_history[-1] if self._tilt_history else tilt_angle_deg
+        self._moisture_history.append(soil_moisture_pct)
+        self._tilt_history.append(tilt_angle_deg)
+
+        cycles = max(elapsed_cycles, 0.1)
+        rate_m = (soil_moisture_pct - prev_m) / cycles
+        rate_t = (tilt_angle_deg - prev_t) / cycles
+
+        # Moisture Trend
+        if rate_m >= LANDSLIDE_CONFIG.moisture_rapid_rising_rate_threshold:
+            m_trend = MoistureTrend.RAPIDLY_RISING
+        elif rate_m >= LANDSLIDE_CONFIG.moisture_rising_rate_threshold:
+            m_trend = MoistureTrend.RISING
+        elif rate_m <= -LANDSLIDE_CONFIG.moisture_rapid_rising_rate_threshold:
+            m_trend = MoistureTrend.RAPIDLY_FALLING
+        elif rate_m <= -LANDSLIDE_CONFIG.moisture_rising_rate_threshold:
+            m_trend = MoistureTrend.FALLING
+        else:
+            m_trend = MoistureTrend.STABLE
+
+        # Tilt Trend
+        if rate_t >= LANDSLIDE_CONFIG.tilt_rapid_rising_rate_threshold:
+            t_trend = TiltTrend.RAPIDLY_RISING
+        elif rate_t >= LANDSLIDE_CONFIG.tilt_rising_rate_threshold:
+            t_trend = TiltTrend.RISING
+        elif rate_t <= -LANDSLIDE_CONFIG.tilt_rapid_rising_rate_threshold:
+            t_trend = TiltTrend.RAPIDLY_FALLING
+        elif rate_t <= -LANDSLIDE_CONFIG.tilt_rising_rate_threshold:
+            t_trend = TiltTrend.FALLING
+        else:
+            t_trend = TiltTrend.STABLE
+
+        factors: list[str] = []
+
+        # 1. Moisture Subscore (0 - 25)
+        if soil_moisture_pct <= LANDSLIDE_CONFIG.moisture_elevated_threshold_pct:
+            moisture_score = (soil_moisture_pct / max(LANDSLIDE_CONFIG.moisture_elevated_threshold_pct, 1.0)) * 8.0
+        elif soil_moisture_pct <= LANDSLIDE_CONFIG.moisture_high_threshold_pct:
+            moisture_score = 8.0 + ((soil_moisture_pct - LANDSLIDE_CONFIG.moisture_elevated_threshold_pct) / (LANDSLIDE_CONFIG.moisture_high_threshold_pct - LANDSLIDE_CONFIG.moisture_elevated_threshold_pct)) * 10.0
+            factors.append(f"Elevated soil saturation ({soil_moisture_pct:.1f}%)")
+        else:
+            moisture_score = 18.0 + min(7.0, ((soil_moisture_pct - LANDSLIDE_CONFIG.moisture_high_threshold_pct) / (LANDSLIDE_CONFIG.moisture_critical_threshold_pct - LANDSLIDE_CONFIG.moisture_high_threshold_pct)) * 7.0)
+            factors.append(f"Critical soil water saturation ({soil_moisture_pct:.1f}%)")
+
+        # 2. Moisture Trend Bonus (0 - 15)
+        if m_trend == MoistureTrend.RAPIDLY_RISING:
+            m_bonus = 15.0
+            factors.append(f"Rapid soil saturation rate (+{rate_m:.1f}%/cycle)")
+        elif m_trend == MoistureTrend.RISING:
+            m_bonus = 8.0
+            factors.append(f"Rising soil saturation trend (+{rate_m:.1f}%/cycle)")
+        elif m_trend == MoistureTrend.FALLING:
+            m_bonus = -3.0
+        elif m_trend == MoistureTrend.RAPIDLY_FALLING:
+            m_bonus = -6.0
+        else:
+            m_bonus = 0.0
+
+        # 3. Tilt Subscore (0 - 25)
+        if tilt_angle_deg <= LANDSLIDE_CONFIG.tilt_elevated_threshold_deg:
+            tilt_score = (tilt_angle_deg / max(LANDSLIDE_CONFIG.tilt_elevated_threshold_deg, 0.1)) * 6.0
+        elif tilt_angle_deg <= LANDSLIDE_CONFIG.tilt_high_threshold_deg:
+            tilt_score = 6.0 + ((tilt_angle_deg - LANDSLIDE_CONFIG.tilt_elevated_threshold_deg) / (LANDSLIDE_CONFIG.tilt_high_threshold_deg - LANDSLIDE_CONFIG.tilt_elevated_threshold_deg)) * 11.0
+            factors.append(f"Inclinometer slope angle deviation ({tilt_angle_deg:.1f}°)")
+        else:
+            tilt_score = 17.0 + min(8.0, ((tilt_angle_deg - LANDSLIDE_CONFIG.tilt_high_threshold_deg) / (LANDSLIDE_CONFIG.tilt_critical_threshold_deg - LANDSLIDE_CONFIG.tilt_high_threshold_deg)) * 8.0)
+            factors.append(f"Severe inclinometer slope shear ({tilt_angle_deg:.1f}°)")
+
+        # 4. Tilt Trend Bonus (0 - 25)
+        if t_trend == TiltTrend.RAPIDLY_RISING:
+            t_bonus = 25.0
+            factors.append(f"Rapid slope shear rate (+{rate_t:.2f}°/cycle)")
+        elif t_trend == TiltTrend.RISING:
+            t_bonus = 14.0
+            factors.append(f"Rising tilt shift trend (+{rate_t:.2f}°/cycle)")
+        elif t_trend == TiltTrend.FALLING:
+            t_bonus = -5.0
+        elif t_trend == TiltTrend.RAPIDLY_FALLING:
+            t_bonus = -10.0
+        else:
+            t_bonus = 0.0
+
+        # 5. Persistence & Compound Context (0 - 10)
+        is_abnormal = (soil_moisture_pct >= LANDSLIDE_CONFIG.moisture_elevated_threshold_pct or tilt_angle_deg >= LANDSLIDE_CONFIG.tilt_elevated_threshold_deg)
+        if is_abnormal:
+            self._persistence_cycles += 1
+            self._recovery_cycles = 0
+        else:
+            self._recovery_cycles += 1
+            if self._recovery_cycles >= LANDSLIDE_CONFIG.recovery_cycles_required:
+                self._persistence_cycles = 0
+
+        p_bonus = 0.0
+        if self._persistence_cycles >= 2 and (soil_moisture_pct >= 60.0 or tilt_angle_deg >= 2.0):
+            p_bonus += 5.0
+            factors.append(f"Sustained abnormal condition ({self._persistence_cycles} cycles)")
+        if self._persistence_cycles >= 3 and (soil_moisture_pct >= 75.0 and tilt_angle_deg >= 3.0):
+            p_bonus += 5.0
+
+        if rainfall_mm_hr >= 25.0:
+            p_bonus += 3.0
+            factors.append(f"Torrential precipitation trigger ({rainfall_mm_hr:.1f} mm/hr)")
+        if vibration_mm_s >= 4.0:
+            p_bonus += 3.0
+            factors.append(f"Seismic ground shaking trigger ({vibration_mm_s:.1f} mm/s)")
+
+        p_score = min(10.0, p_bonus)
+
+        raw_score = max(0.0, min(100.0, moisture_score + m_bonus + tilt_score + t_bonus + p_score))
+        if self._persistence_cycles <= 1 and raw_score >= LANDSLIDE_CONFIG.risk_critical_min and not (soil_moisture_pct >= 85.0 and tilt_angle_deg >= 5.0 and len(self._moisture_history) > 1 and self._moisture_history[-2] >= 75.0):
+            raw_score = min(raw_score, 68.0)
+            factors.append("Single spike under persistence filter (unconfirmed)")
+
+        score = round(raw_score, 1)
+
+        if score >= LANDSLIDE_CONFIG.risk_critical_min:
+            risk_level = LandslideRiskLevel.CRITICAL
+            self._event_state = LandslideEventState.CRITICAL
+            action = "Immediate slope evacuation: Deploy geotechnical barriers, halt base operations, and clear downstream zones."
+        elif score >= 50.0:
+            risk_level = LandslideRiskLevel.HIGH
+            self._event_state = LandslideEventState.HIGH_RISK
+            action = "Escalate slope monitoring: Restrict slope-base access and stage geotechnical rescue assets."
+        elif score >= 25.0:
+            risk_level = LandslideRiskLevel.MODERATE
+            self._event_state = LandslideEventState.WATCH if score < 38.0 else LandslideEventState.ELEVATED
+            action = "Maintain heightened surveillance: Track moisture/tilt trajectory and survey drainage paths."
+        else:
+            risk_level = LandslideRiskLevel.LOW
+            if self._event_state in (LandslideEventState.CRITICAL, LandslideEventState.HIGH_RISK) and self._recovery_cycles < LANDSLIDE_CONFIG.recovery_cycles_required:
+                self._event_state = LandslideEventState.RECOVERY
+                action = "Slope stabilization observed; conducting post-event ground verification."
+            else:
+                self._event_state = LandslideEventState.NORMAL
+                action = "Routine slope stability monitoring active."
+
+        if not factors:
+            factors.append("Stable slope equilibrium within nominal thresholds")
+
+        return {
+            "available": True,
+            "node_id": node_id,
+            "status": status.value if hasattr(status, "value") else str(status),
+            "soil_moisture_pct": round(soil_moisture_pct, 2),
+            "tilt_angle_deg": round(tilt_angle_deg, 2),
+            "rate_of_change_moisture": round(rate_m, 3),
+            "rate_of_change_tilt": round(rate_t, 3),
+            "moisture_trend": m_trend.value,
+            "tilt_trend": t_trend.value,
+            "moisture_subscore": round(moisture_score, 1),
+            "moisture_trend_bonus": round(m_bonus, 1),
+            "tilt_subscore": round(tilt_score, 1),
+            "tilt_trend_bonus": round(t_bonus, 1),
+            "persistence_score": round(p_score, 1),
+            "persistence_cycles": self._persistence_cycles,
+            "risk_score": score,
+            "risk_level": risk_level.value,
+            "event_state": self._event_state.value,
+            "contributing_factors": factors,
+            "recommended_action": action,
+            "confidence": 0.96 if status == SensorHealthStatus.ONLINE else 0.5,
+            "confidence_penalty": 0.0,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# Optical & Thermal Camera Dedicated Analyzer
+# --------------------------------------------------------------------------- #
+class CameraThermalAnalyzer:
+    """
+    Dedicated analyzer for optical and thermal infrared camera channels.
+    Performs:
+    - Multi-modal input validation (rejection of corrupted / out-of-range telemetry)
+    - Semantic evidence extraction (person count, human classification, heat signatures, smoke penetration)
+    - Cross-modal correlation & synergy (Cases 1, 2, 3, 4)
+    - Offline & degraded sensor handling (zero false alarms on disconnected units)
+    - Anomaly detection (mannequin/false positives, fire hotspots, hot debris)
+    """
+    def __init__(self, history_window: int = 30):
+        self._cam_history: Dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=history_window))
+        self._thm_history: Dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=history_window))
+
+    def validate_camera_reading(self, reading: Any) -> bool:
+        if reading is None:
+            return False
+        if hasattr(reading, "validate"):
+            return reading.validate()
+        if isinstance(reading, dict):
+            conf = reading.get("confidence")
+            vis = reading.get("visibility", 1.0)
+            occ = reading.get("occlusion", 0.0)
+            if conf is None:
+                return False
+            try:
+                c_f = float(conf)
+                v_f = float(vis)
+                o_f = float(occ)
+                if math.isnan(c_f) or math.isinf(c_f) or c_f < 0.0 or c_f > 1.0:
+                    return False
+                if math.isnan(v_f) or math.isinf(v_f) or v_f < 0.0 or v_f > 1.0:
+                    return False
+                if math.isnan(o_f) or math.isinf(o_f) or o_f < 0.0 or o_f > 1.0:
+                    return False
+                return True
+            except (ValueError, TypeError):
+                return False
+        return False
+
+    def validate_thermal_reading(self, reading: Any) -> bool:
+        if reading is None:
+            return False
+        if hasattr(reading, "validate"):
+            return reading.validate()
+        if isinstance(reading, dict):
+            temp = reading.get("estimated_temperature")
+            conf = reading.get("thermal_confidence", 0.0)
+            if temp is None:
+                return False
+            try:
+                t_f = float(temp)
+                c_f = float(conf)
+                if math.isnan(t_f) or math.isinf(t_f) or t_f < -50.0 or t_f > 200.0:
+                    return False
+                if math.isnan(c_f) or math.isinf(c_f) or c_f < 0.0 or c_f > 1.0:
+                    return False
+                return True
+            except (ValueError, TypeError):
+                return False
+        return False
+
+    def analyze(
+        self,
+        camera_reading: Optional[Any],
+        thermal_reading: Optional[Any],
+        pir_motion: float = 0.0,
+        radar_bpm: float = 0.0,
+        victim_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        cam_dict = camera_reading.to_dict() if hasattr(camera_reading, "to_dict") else (camera_reading if isinstance(camera_reading, dict) else {})
+        thm_dict = thermal_reading.to_dict() if hasattr(thermal_reading, "to_dict") else (thermal_reading if isinstance(thermal_reading, dict) else {})
+
+        cam_status = cam_dict.get("status", "ONLINE")
+        thm_status = thm_dict.get("status", "ONLINE")
+
+        cam_available = cam_status not in ("OFFLINE", "ERROR", CameraHealthStatus.OFFLINE)
+        thm_available = thm_status not in ("OFFLINE", "ERROR", ThermalHealthStatus.OFFLINE)
+
+        cam_conf = float(cam_dict.get("confidence", 0.0)) if cam_available else 0.0
+        cam_det_state = str(cam_dict.get("detection_state", "NO_DETECTION"))
+        cam_class = str(cam_dict.get("classification", "UNKNOWN"))
+        cam_count = int(cam_dict.get("person_count", 0)) if cam_available else 0
+        cam_vis = float(cam_dict.get("visibility", 1.0)) if cam_available else 0.0
+        cam_occ = float(cam_dict.get("occlusion", 0.0)) if cam_available else 0.0
+        smoke_present = bool(cam_dict.get("smoke_present", False))
+        fire_visible = bool(cam_dict.get("fire_visible", False))
+
+        thm_temp = float(thm_dict.get("estimated_temperature", 20.0)) if thm_available else 20.0
+        thm_bg = float(thm_dict.get("background_temperature", 18.0)) if thm_available else 18.0
+        thm_delta = float(thm_dict.get("temperature_delta", abs(thm_temp - thm_bg))) if thm_available else 0.0
+        thm_conf = float(thm_dict.get("thermal_confidence", 0.0)) if thm_available else 0.0
+        thm_human = bool(thm_dict.get("human_signature", False)) if thm_available else False
+        thm_det_type = str(thm_dict.get("detection_type", "NO_HEAT"))
+        thm_fire_hotspot = bool(thm_dict.get("fire_hotspot", False)) if thm_available else False
+        thm_hot_debris = bool(thm_dict.get("hot_debris", False)) if thm_available else False
+
+        evidence_tokens: list[str] = []
+        alerts_to_emit: list[dict] = []
+        penalties: list[str] = []
+
+        # Optical evidence extraction
+        if cam_available:
+            if cam_det_state in ("PERSON_DETECTED", "MULTIPLE_PERSONS", "PARTIAL_PERSON") or (cam_class == "HUMAN" and cam_conf >= 0.35):
+                evidence_tokens.append("CAMERA_HUMAN_CONFIRMED")
+                if cam_count > 1:
+                    evidence_tokens.append("CAMERA_MULTIPLE_PERSONS")
+            elif cam_det_state == "OCCLUDED_PERSON":
+                evidence_tokens.append("CAMERA_OCCLUSION_HEAVY")
+            elif cam_det_state == "DEBRIS":
+                evidence_tokens.append("CAMERA_DEBRIS_CLASSIFIED")
+            
+            if smoke_present:
+                evidence_tokens.append("CAMERA_SMOKE_OBSCURATION")
+            if fire_visible:
+                evidence_tokens.append("CAMERA_FIRE_VISIBLE")
+        else:
+            evidence_tokens.append("CAMERA_OFFLINE_ANOMALY")
+
+        # Thermal evidence extraction
+        if thm_available:
+            if thm_human and thm_conf >= 0.35:
+                evidence_tokens.append("THERMAL_HUMAN_HEAT_CONFIRMED")
+                if thm_dict.get("heat_signature_count", 1) > 1:
+                    evidence_tokens.append("THERMAL_MULTIPLE_HEAT_SIGNATURES")
+            elif thm_det_type == "WEAK_HEAT_SIGNATURE":
+                evidence_tokens.append("THERMAL_WEAK_HEAT_SIGNATURE")
+            elif thm_fire_hotspot or thm_temp >= 55.0:
+                evidence_tokens.append("THERMAL_FIRE_HOTSPOT")
+            elif thm_hot_debris:
+                evidence_tokens.append("THERMAL_HOT_DEBRIS")
+            
+            if smoke_present and thm_human:
+                evidence_tokens.append("THERMAL_SMOKE_PENETRATION")
+        else:
+            evidence_tokens.append("THERMAL_OFFLINE_ANOMALY")
+
+        # Cross-modal correlation
+        has_cam_human = "CAMERA_HUMAN_CONFIRMED" in evidence_tokens
+        has_thm_human = "THERMAL_HUMAN_HEAT_CONFIRMED" in evidence_tokens
+        has_pir = pir_motion >= 0.15
+        has_radar = radar_bpm >= 15.0
+
+        correlation_case = CameraCorrelationCase.NO_EVIDENCE
+        combined_conf = 0.0
+        explanation = "No cross-sensor visual/thermal corroboration."
+
+        if not cam_available and not thm_available:
+            correlation_case = CameraCorrelationCase.NO_EVIDENCE
+            combined_conf = 0.0
+            explanation = "Both optical camera and thermal imager are offline. Relying on radar and acoustic modalities."
+        elif has_cam_human and has_thm_human and has_pir and has_radar:
+            correlation_case = CameraCorrelationCase.CASE_4_QUAD_SENSOR_CORROBORATED
+            combined_conf = min(0.99, max(cam_conf, thm_conf) * 0.90 + 0.12)
+            explanation = f"Quad-sensor corroborated survivor: Optical human ({int(cam_conf*100)}%), Thermal heat ({thm_temp}°C, {int(thm_conf*100)}%), Radar vitals ({int(radar_bpm)} BPM), and PIR motion confirmed."
+            evidence_tokens.append("QUAD_SENSOR_CORROBORATION_CONFIRMED")
+        elif has_cam_human and has_thm_human:
+            correlation_case = CameraCorrelationCase.CASE_1_STRONG_SURVIVOR
+            combined_conf = min(0.98, (cam_conf * 0.5 + thm_conf * 0.5) + CAMERA_CONFIG.synergy_bonus_weight)
+            explanation = f"Strong survivor evidence: Optical human detection confirmed by Thermal body heat ({thm_temp}°C, Δ{thm_delta}°C)."
+            evidence_tokens.append("CROSS_MODAL_SYNERGY_BONUS")
+        elif has_cam_human and not has_thm_human and thm_available:
+            correlation_case = CameraCorrelationCase.CASE_2_POSSIBLE_FALSE_POSITIVE
+            combined_conf = max(0.05, cam_conf * (1.0 - CAMERA_CONFIG.false_positive_penalty_weight))
+            explanation = f"Possible visual false positive: Optical human detected ({int(cam_conf*100)}%) but thermal sensor shows no body heat signature ({thm_temp}°C)."
+            penalties.append("THERMAL_HEAT_ABSENCE_PENALTY")
+            evidence_tokens.append("FALSE_POSITIVE_FLAGGED")
+        elif not has_cam_human and has_thm_human:
+            correlation_case = CameraCorrelationCase.CASE_3_HIDDEN_OBSCURED_SURVIVOR
+            combined_conf = min(0.92, thm_conf * 0.88)
+            explanation = f"Hidden/obscured survivor candidate: Thermal heat signature ({thm_temp}°C, {int(thm_conf*100)}% conf) detected through visual obstruction/rubble (occlusion {int(cam_occ*100)}%)."
+            evidence_tokens.append("HIDDEN_SURVIVOR_CANDIDATE")
+        elif thm_fire_hotspot:
+            combined_conf = 0.0
+            explanation = f"Thermal fire hotspot detected at {thm_temp}°C — environmental combustion hazard, not human survivor."
+        else:
+            combined_conf = max(cam_conf * 0.3, thm_conf * 0.3)
+            explanation = "Background environmental baseline with no distinct human signature."
+
+        return {
+            "available": cam_available or thm_available,
+            "camera_available": cam_available,
+            "thermal_available": thm_available,
+            "camera_id": cam_dict.get("camera_id", "CAM-001"),
+            "thermal_id": thm_dict.get("camera_id", "THERMAL-001"),
+            "victim_id": victim_id,
+            "correlation_case": correlation_case.value,
+            "combined_confidence": round(combined_conf, 3),
+            "explainable_summary": explanation,
+            "evidence_tokens": evidence_tokens,
+            "penalties_applied": penalties,
+            "camera_confidence": round(cam_conf, 3),
+            "thermal_confidence": round(thm_conf, 3),
+            "estimated_temperature": round(thm_temp, 1),
+            "temperature_delta": round(thm_delta, 1),
+            "visibility": round(cam_vis, 2),
+            "occlusion": round(cam_occ, 2),
+            "smoke_present": smoke_present,
+            "fire_hotspot": thm_fire_hotspot,
+        }
+
+    def analyze_cross_modal(
+        self,
+        victim_id: str,
+        cam_rd: Optional[Any] = None,
+        thm_rd: Optional[Any] = None,
+        pir_motion: float = 0.0,
+        radar_bpm: float = 0.0,
+    ) -> CameraThermalCorrelation:
+        result = self.analyze(
+            camera_reading=cam_rd,
+            thermal_reading=thm_rd,
+            pir_motion=pir_motion,
+            radar_bpm=radar_bpm,
+            victim_id=victim_id,
+        )
+        case_enum = CameraCorrelationCase(result["correlation_case"])
+        synergy = CAMERA_CONFIG.synergy_bonus_case1 if case_enum == CameraCorrelationCase.CASE_1_STRONG_SURVIVOR else (CAMERA_CONFIG.synergy_bonus_case4 if case_enum in (CameraCorrelationCase.CASE_4_MULTI_SENSOR_CONFIRMED, CameraCorrelationCase.CASE_4_QUAD_SENSOR_CORROBORATED) else 0.0)
+        return CameraThermalCorrelation(
+            victim_id=victim_id,
+            camera_id=result["camera_id"],
+            thermal_id=result["thermal_id"],
+            thermal_camera_id=result["thermal_id"],
+            correlation_case=case_enum,
+            combined_confidence=result["combined_confidence"],
+            synergy_bonus=synergy,
+            explainable_summary=result["explainable_summary"],
+            evidence_tokens=result["evidence_tokens"],
+            penalties_applied=result["penalties_applied"],
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Dedicated Rainfall & Precipitation Analyzer
+# --------------------------------------------------------------------------- #
+class RainfallAnalyzer:
+    """
+    Dedicated analyzer for Rainfall and Precipitation telemetry.
+    Performs:
+    - Input validation (rejection of corrupted / negative values / NaN / Inf)
+    - Time-series sliding window for rate-of-change, 3-cycle moving average, and trend analysis
+    - Peak intensity detection and cumulative accumulation tracking
+    - Meteorological classification (NO_RAIN, LIGHT, MODERATE, HEAVY, VERY_HEAVY, EXTREME)
+    - Semantic evidence generation (Cloudburst, Downpour, Compound flood driver, Saturated slope driver)
+    - Alert triggers and deduplication
+    """
+    def __init__(self, history_window: int = 60):
+        self._history: deque[float] = deque(maxlen=history_window)
+        self._cumulative_mm: float = 0.0
+        self._prev_rate: float = 0.0
+
+    def validate_reading(self, reading: Any) -> bool:
+        if reading is None:
+            return False
+        if hasattr(reading, "validate"):
+            return reading.validate()
+        if isinstance(reading, dict):
+            rate = reading.get("rainfall_rate_mm_h", reading.get("rainfall_mm_hr"))
+            if rate is None:
+                return False
+            try:
+                r_f = float(rate)
+                if math.isnan(r_f) or math.isinf(r_f) or r_f < 0.0 or r_f > 500.0:
+                    return False
+                return True
+            except (ValueError, TypeError):
+                return False
+        return False
+
+    def analyze(
+        self,
+        rainfall_reading: Optional[Any],
+        soil_moisture_pct: float = 0.0,
+        water_level_cm: float = 0.0,
+        water_rising_rate: float = 0.0,
+        tilt_deg: float = 0.0,
+    ) -> Dict[str, Any]:
+        d = rainfall_reading.to_dict() if hasattr(rainfall_reading, "to_dict") else (rainfall_reading if isinstance(rainfall_reading, dict) else {})
+        status = d.get("status", "ONLINE")
+
+        if status in ("OFFLINE", "ERROR", SensorHealthStatus.OFFLINE):
+            return {
+                "status": "OFFLINE",
+                "rainfall_rate_mm_h": 0.0,
+                "cumulative_rainfall_mm": round(self._cumulative_mm, 2),
+                "classification": RainfallClassification.NO_RAIN.value,
+                "severity": RiskLevel.LOW.value,
+                "trend": RainfallTrend.UNKNOWN.value,
+                "evidence_tokens": ["RAINFALL_SENSOR_OFFLINE_WARNING"],
+                "flood_compound_risk": False,
+                "landslide_compound_risk": False,
+                "description": "Rainfall sensor probe is offline.",
+            }
+
+        rate = float(d.get("rainfall_rate_mm_h", d.get("rainfall_mm_hr", 0.0)))
+        cumul = float(d.get("cumulative_rainfall_mm", self._cumulative_mm))
+        self._cumulative_mm = max(self._cumulative_mm, cumul)
+        self._history.append(rate)
+
+        roc = rate - self._prev_rate
+        self._prev_rate = rate
+
+        if roc >= 5.0:
+            trend = RainfallTrend.RAPIDLY_INCREASING
+        elif roc >= 1.0:
+            trend = RainfallTrend.INCREASING
+        elif roc <= -1.0:
+            trend = RainfallTrend.DECREASING
+        else:
+            trend = RainfallTrend.STABLE
+
+        if rate <= RAINFALL_CONFIG.no_rain_threshold:
+            classification = RainfallClassification.NO_RAIN
+            severity = RiskLevel.LOW
+        elif rate <= RAINFALL_CONFIG.light_threshold_mm_h:
+            classification = RainfallClassification.LIGHT
+            severity = RiskLevel.LOW
+        elif rate <= RAINFALL_CONFIG.moderate_threshold_mm_h:
+            classification = RainfallClassification.MODERATE
+            severity = RiskLevel.MEDIUM
+        elif rate <= RAINFALL_CONFIG.heavy_threshold_mm_h:
+            classification = RainfallClassification.HEAVY
+            severity = RiskLevel.HIGH
+        elif rate <= RAINFALL_CONFIG.very_heavy_threshold_mm_h:
+            classification = RainfallClassification.VERY_HEAVY
+            severity = RiskLevel.HIGH
+        else:
+            classification = RainfallClassification.EXTREME
+            severity = RiskLevel.CRITICAL
+
+        evidence_tokens = []
+        if classification == RainfallClassification.EXTREME:
+            evidence_tokens.append("RAINFALL_EXTREME_CLOUD_BURST_DETECTED")
+        elif classification == RainfallClassification.VERY_HEAVY:
+            evidence_tokens.append("RAINFALL_VERY_HEAVY_DOWNPOUR")
+        elif classification == RainfallClassification.HEAVY:
+            evidence_tokens.append("RAINFALL_HEAVY_PRECIPITATION")
+
+        if self._cumulative_mm >= RAINFALL_CONFIG.critical_accumulation_mm:
+            evidence_tokens.append("RAINFALL_ACCUMULATION_CRITICAL")
+
+        # Compound flood risk
+        flood_compound = False
+        if rate >= RAINFALL_CONFIG.flash_flood_trigger_mm_h and (water_level_cm >= 50.0 or water_rising_rate >= 1.0):
+            flood_compound = True
+            evidence_tokens.append("RAINFALL_WATER_COMPOUND_FLASH_FLOOD_TRIGGER")
+
+        # Compound landslide risk
+        landslide_compound = False
+        if rate >= RAINFALL_CONFIG.landslide_trigger_mm_h and (soil_moisture_pct >= 65.0 or tilt_deg >= 1.5):
+            landslide_compound = True
+            evidence_tokens.append("RAINFALL_SOIL_COMPOUND_LANDSLIDE_TRIGGER")
+
+        return {
+            "status": status,
+            "rainfall_rate_mm_h": round(rate, 2),
+            "cumulative_rainfall_mm": round(self._cumulative_mm, 2),
+            "classification": classification.value if hasattr(classification, "value") else str(classification),
+            "severity": severity.value if hasattr(severity, "value") else str(severity),
+            "trend": trend.value if hasattr(trend, "value") else str(trend),
+            "rate_of_change": round(roc, 3),
+            "evidence_tokens": evidence_tokens,
+            "flood_compound_risk": flood_compound,
+            "landslide_compound_risk": landslide_compound,
+            "description": f"Precipitation rate at {round(rate, 1)} mm/h ({classification.value}) with {round(self._cumulative_mm, 1)} mm cumulative accumulation.",
         }
 
 
@@ -752,34 +1387,147 @@ class SensorEvidenceExtractor:
                     description=f"Correlated weather deterioration: falling pressure ({baro_hpa} hPa) combined with {rain_mm} mm/hr precipitation.",
                 ))
 
-        # 5. Rainfall & Soil Moisture Evidence (Landslide / Cloudburst)
-        rain_mm_hr = float(env_report.get("rainfall_mm_hr", 0.0))
+        # 5. Rainfall & Soil Moisture Evidence (Landslide / Cloudburst / Flash Flood)
+        rain_mm_hr = float(env_report.get("rainfall_rate_mm_h", env_report.get("rainfall_mm_hr", 0.0)))
+        accumulated_rain_mm = float(env_report.get("cumulative_rainfall_mm", env_report.get("accumulated_rain_mm", 0.0)))
         soil_pct = float(env_report.get("soil_moisture_pct", 0.0))
+        tilt_deg = float(env_report.get("tilt_deg", 0.0))
+        vib_mm_s = float(env_report.get("vibration_mm_s", 0.0))
 
-        if rain_mm_hr >= 25.0:
+        if rain_mm_hr >= RAINFALL_CONFIG.extreme_threshold_mm_h:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered=f">= {RAINFALL_CONFIG.extreme_threshold_mm_h} mm/hr",
+                evidence_label="RAINFALL_EXTREME_CLOUD_BURST_DETECTED",
+                confidence=0.99,
+                description=f"Extreme cloudburst precipitation detected at {rain_mm_hr:.1f} mm/h.",
+            ))
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered=">= 25.0 mm/hr",
+                evidence_label="TORRENTIAL_PRECIPITATION",
+                confidence=0.98,
+                description=f"Torrential precipitation rate at {rain_mm_hr:.1f} mm/h.",
+            ))
+        elif rain_mm_hr >= RAINFALL_CONFIG.very_heavy_threshold_mm_h * 0.5:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered=f">= {RAINFALL_CONFIG.heavy_threshold_mm_h} mm/hr",
+                evidence_label="RAINFALL_VERY_HEAVY_DOWNPOUR",
+                confidence=0.98,
+                description=f"Very heavy precipitation downpour at {rain_mm_hr:.1f} mm/h.",
+            ))
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.RAINFALL_INTENSITY,
                 observed_value=rain_mm_hr,
                 threshold_triggered=">= 25.0 mm/hr",
                 evidence_label="TORRENTIAL_PRECIPITATION",
                 confidence=0.97,
-                description=f"Precipitation rate at {rain_mm_hr} mm/hr.",
+                description=f"Torrential precipitation rate at {rain_mm_hr:.1f} mm/h.",
+            ))
+        elif rain_mm_hr >= RAINFALL_CONFIG.moderate_threshold_mm_h:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered=f">= {RAINFALL_CONFIG.moderate_threshold_mm_h} mm/hr",
+                evidence_label="RAINFALL_HEAVY_PRECIPITATION",
+                confidence=0.96,
+                description=f"Heavy precipitation detected at {rain_mm_hr:.1f} mm/h.",
+            ))
+            if rain_mm_hr >= 25.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.RAINFALL_INTENSITY,
+                    observed_value=rain_mm_hr,
+                    threshold_triggered=">= 25.0 mm/hr",
+                    evidence_label="TORRENTIAL_PRECIPITATION",
+                    confidence=0.97,
+                    description=f"Precipitation rate at {rain_mm_hr:.1f} mm/hr.",
+                ))
+        elif rain_mm_hr >= RAINFALL_CONFIG.light_threshold_mm_h:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered=f">= {RAINFALL_CONFIG.light_threshold_mm_h} mm/hr",
+                evidence_label="RAINFALL_MODERATE_PRECIPITATION",
+                confidence=0.94,
+                description=f"Moderate precipitation at {rain_mm_hr:.1f} mm/h.",
+            ))
+        elif rain_mm_hr > 0.0:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered="> 0.0 mm/hr",
+                evidence_label="RAINFALL_LIGHT_DRIZZLE",
+                confidence=0.92,
+                description=f"Light rainfall / drizzle at {rain_mm_hr:.1f} mm/h.",
             ))
 
-        if soil_pct >= 65.0:
+        if accumulated_rain_mm >= RAINFALL_CONFIG.critical_accumulation_mm:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=accumulated_rain_mm,
+                threshold_triggered=f">= {RAINFALL_CONFIG.critical_accumulation_mm} mm",
+                evidence_label="RAINFALL_ACCUMULATION_CRITICAL",
+                confidence=0.98,
+                description=f"Critical cumulative rainfall accumulation reached {accumulated_rain_mm:.1f} mm.",
+            ))
+
+        # Compound rainfall + water flood evidence
+        water_readings = [r for r in readings if r.sensor_type == SensorType.WATER_LEVEL]
+        max_water = max((r.value for r in water_readings), default=0.0)
+        if rain_mm_hr >= RAINFALL_CONFIG.flash_flood_trigger_mm_h and max_water >= 40.0:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered="Heavy Rain + Rising Flood Water",
+                evidence_label="RAINFALL_WATER_COMPOUND_FLASH_FLOOD_TRIGGER",
+                confidence=0.98,
+                description=f"Compound flash flood threat: {rain_mm_hr:.1f} mm/h precipitation driving {max_water:.1f} cm flood inundation.",
+            ))
+
+        # Compound rainfall + soil landslide evidence
+        if rain_mm_hr >= RAINFALL_CONFIG.landslide_trigger_mm_h and (soil_pct >= 65.0 or tilt_deg >= 1.5):
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RAINFALL_INTENSITY,
+                observed_value=rain_mm_hr,
+                threshold_triggered="Heavy Rain + Saturated Slope/Tilt",
+                evidence_label="RAINFALL_SOIL_COMPOUND_LANDSLIDE_TRIGGER",
+                confidence=0.98,
+                description=f"Compound landslide hazard: {rain_mm_hr:.1f} mm/h precipitation saturating hillside (moisture {soil_pct:.1f}%, tilt {tilt_deg:.1f}°).",
+            ))
+
+        if soil_pct >= 80.0 and tilt_deg >= 3.5:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.SOIL_MOISTURE,
+                observed_value=soil_pct,
+                threshold_triggered=">= 80% & tilt >= 3.5 deg",
+                evidence_label="LANDSLIDE_HAZARD_CRITICAL",
+                confidence=0.98,
+                description=f"Critical landslide risk: Saturated soil ({soil_pct:.1f}%) combined with severe slope shear ({tilt_deg:.1f}°).",
+            ))
+        elif soil_pct >= 65.0 and tilt_deg >= 1.5:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.SOIL_MOISTURE,
+                observed_value=soil_pct,
+                threshold_triggered=">= 65% & tilt >= 1.5 deg",
+                evidence_label="LANDSLIDE_EARLY_WARNING",
+                confidence=0.95,
+                description=f"Early landslide hazard: Elevated moisture ({soil_pct:.1f}%) with active slope tilt ({tilt_deg:.1f}°).",
+            ))
+        elif soil_pct >= 65.0:
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.SOIL_MOISTURE,
                 observed_value=soil_pct,
                 threshold_triggered=">= 65.0 %",
                 evidence_label="SOIL_SATURATION_INSTABILITY",
                 confidence=0.95,
-                description=f"Slope soil saturation reached {soil_pct}%, high landslide risk.",
+                description=f"Slope soil saturation reached {soil_pct:.1f}%, elevated landslide watch.",
             ))
 
-        # 6. IMU Vibration & Tilt Evidence (Earthquake / Building Collapse)
-        vib_mm_s = float(env_report.get("vibration_mm_s", 0.0))
-        tilt_deg = float(env_report.get("tilt_deg", 0.0))
-
+        # 6. IMU Vibration & Tilt Evidence (Earthquake / Building Collapse / Slope Instability)
         if vib_mm_s >= 2.0 or env_report.get("aftershock_active", False):
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.IMU_VIBRATION,
@@ -841,8 +1589,65 @@ class SensorEvidenceExtractor:
                 description=f"Acoustic microphones detected tapping/vocal distress at {round(max_db, 1)} dB.",
             ))
 
-        # 8. Hazardous Area + Survivor Correlation
-        if (gas_ppm >= 40.0 or smoke_pct >= 30.0) and (active_vitals or active_motion or acoustic_taps):
+        # 8. Optical & Thermal Camera Evidence
+        cam_readings = [r for r in readings if r.sensor_type == SensorType.RGB_CAMERA]
+        thm_readings = [r for r in readings if r.sensor_type == SensorType.THERMAL_IMAGING]
+
+        active_cam_humans = [r for r in cam_readings if r.value >= 0.50]
+        if active_cam_humans:
+            max_c_conf = max(r.value for r in active_cam_humans)
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RGB_CAMERA,
+                observed_value=round(max_c_conf, 2),
+                threshold_triggered=">= 0.50 conf",
+                evidence_label="CAMERA_HUMAN_CONFIRMED",
+                confidence=0.92,
+                description=f"Optical camera detected visual human presence ({int(max_c_conf * 100)}% confidence).",
+            ))
+
+        active_thm_humans = [r for r in thm_readings if (r.value >= 28.0 and r.value <= 42.0)]
+        if active_thm_humans:
+            max_t = max(r.value for r in active_thm_humans)
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.THERMAL_IMAGING,
+                observed_value=round(max_t, 1),
+                threshold_triggered="28.0 - 42.0 C",
+                evidence_label="THERMAL_HUMAN_HEAT_CONFIRMED",
+                confidence=0.94,
+                description=f"Thermal infrared camera confirmed human body heat signature ({round(max_t, 1)} °C).",
+            ))
+
+        # Cross-modal Quad-sensor & Synergy correlation
+        if active_cam_humans and active_thm_humans and active_vitals and active_motion:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RGB_CAMERA,
+                observed_value=1.0,
+                threshold_triggered="Quad-Modality Corroboration (Camera + Thermal + Radar + PIR)",
+                evidence_label="QUAD_SENSOR_CORROBORATION_CONFIRMED",
+                confidence=0.99,
+                description="Quad-sensor multi-modal corroboration: Optical human, Thermal body heat, Radar pulse, and PIR movement all active with very high confidence.",
+            ))
+        elif active_cam_humans and active_thm_humans:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RGB_CAMERA,
+                observed_value=0.95,
+                threshold_triggered="Optical Human + Thermal Heat Corroboration",
+                evidence_label="STRONG_SURVIVOR_CORROBORATION",
+                confidence=0.96,
+                description="Cross-modal synergy confirmed: Optical camera visual identification corroborated by Long-Wave Infrared thermal heat.",
+            ))
+        elif active_cam_humans and thm_readings and all(r.value < 15.0 for r in thm_readings):
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RGB_CAMERA,
+                observed_value=0.50,
+                threshold_triggered="Optical Detection without Thermal Heat",
+                evidence_label="CAMERA_THERMAL_FALSE_POSITIVE_WARNING",
+                confidence=0.75,
+                description="Potential false positive warning: Visual camera detected human candidate but thermal sensor detected no body heat.",
+            ))
+
+        # 9. Hazardous Area + Survivor Correlation
+        if (gas_ppm >= 40.0 or smoke_pct >= 30.0) and (active_vitals or active_motion or acoustic_taps or active_cam_humans or active_thm_humans):
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.GAS_CONCENTRATION,
                 observed_value=max(gas_ppm, smoke_pct),
@@ -981,16 +1786,22 @@ class DisasterScenarioInferenceEngine:
             action = "Activate storm surge defenses, order mandatory coastal evacuation, and secure high-wind shelters."
 
         elif scenario_id == "landslide":
-            if "SOIL_SATURATION_INSTABILITY" in ev_labels or soil >= 65.0:
+            if "LANDSLIDE_HAZARD_CRITICAL" in ev_labels or (soil >= 78.0 and tilt >= 3.5):
+                score += 65.0
+                matched_ev.append("Critical slope saturation and active ground shear")
+            elif "LANDSLIDE_EARLY_WARNING" in ev_labels or (soil >= 65.0 and tilt >= 1.5):
                 score += 45.0
-                matched_ev.append("Critical slope soil saturation")
-            if "STRUCTURAL_TILT_DEVIATION" in ev_labels or tilt >= 3.5:
-                score += 25.0
+                matched_ev.append("Early slope instability warning")
+            elif "SOIL_SATURATION_INSTABILITY" in ev_labels or soil >= 60.0:
+                score += 30.0
+                matched_ev.append("Elevated slope soil saturation")
+            if "STRUCTURAL_TILT_DEVIATION" in ev_labels or tilt >= 2.5:
+                score += 20.0
                 matched_ev.append("Inclinometer ground shift detected")
             if rain >= 20.0:
                 score += 15.0
                 matched_ev.append("Sustained rainfall saturating hillside")
-            action = "Deploy geotechnical radar, clear debris blockage, and evacuate base-of-slope populated zones."
+            action = "Deploy geotechnical radar, establish slope hazard perimeter, and evacuate base-of-slope populated zones."
 
         elif scenario_id == "building_collapse":
             if "STRUCTURAL_TILT_DEVIATION" in ev_labels or tilt >= 4.0:
@@ -1289,6 +2100,136 @@ class AlertLifecycleManager:
                     evidence_summary=ev.description,
                 )
 
+        # 5. Dedicated Landslide & Slope Hazard Warnings
+        for ev in evidence:
+            if ev.evidence_label == "LANDSLIDE_HAZARD_CRITICAL":
+                alert_key = f"{session_id}-landslide-critical"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="landslide_critical",
+                    alert_title="EARLY WARNING: CRITICAL LANDSLIDE RISK & SLOPE SHEAR",
+                    severity="CRITICAL",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "LANDSLIDE_EARLY_WARNING":
+                alert_key = f"{session_id}-landslide-early-warning"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="landslide_early_warning",
+                    alert_title="HAZARD ALERT: ELEVATED SLOPE INSTABILITY & LANDSLIDE RISK",
+                    severity="HIGH",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "SOIL_SATURATION_INSTABILITY":
+                alert_key = f"{session_id}-landslide-watch"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="soil_saturation_watch",
+                    alert_title="HAZARD WATCH: CRITICAL SOIL WATER SATURATION",
+                    severity="MEDIUM",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+
+        # 6. Optical & Thermal Camera Survivor & Hazard Warnings
+        for ev in evidence:
+            if ev.evidence_label in ("CAMERA_HUMAN_CONFIRMED", "QUAD_SENSOR_CORROBORATION_CONFIRMED", "STRONG_SURVIVOR_CORROBORATION"):
+                alert_key = f"{session_id}-cam-human-{ev.evidence_label.lower()}"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="camera_human_detected",
+                    alert_title="AI OPTICAL/THERMAL DETECTION: CONFIRMED SURVIVOR SIGNATURE",
+                    severity="HIGH",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "THERMAL_FIRE_HOTSPOT":
+                alert_key = f"{session_id}-thermal-fire-hotspot"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="thermal_fire_hotspot",
+                    alert_title="THERMAL HAZARD ALERT: ACTIVE COMBUSTION HOTSPOT DETECTED",
+                    severity="HIGH",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "CAMERA_THERMAL_FALSE_POSITIVE_WARNING":
+                alert_key = f"{session_id}-cam-false-positive"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="camera_false_positive_warning",
+                    alert_title="DATA DISCREPANCY: OPTICAL DETECTION WITHOUT THERMAL BODY HEAT",
+                    severity="LOW",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+
+        # 7. Dedicated Rainfall & Severe Weather Alerts
+        for ev in evidence:
+            if ev.evidence_label == "RAINFALL_EXTREME_CLOUD_BURST_DETECTED":
+                alert_key = f"{session_id}-rainfall-cloudburst"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="rainfall_cloudburst",
+                    alert_title="METEOROLOGICAL ALERT: EXTREME TORRENTIAL CLOUDBURST",
+                    severity="CRITICAL",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "RAINFALL_VERY_HEAVY_DOWNPOUR":
+                alert_key = f"{session_id}-rainfall-very-heavy"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="rainfall_very_heavy",
+                    alert_title="WEATHER WARNING: VERY HEAVY PRECIPITATION DOWNPOUR",
+                    severity="HIGH",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label in ("RAINFALL_HEAVY_PRECIPITATION", "TORRENTIAL_PRECIPITATION"):
+                alert_key = f"{session_id}-rainfall-heavy"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="rainfall_heavy",
+                    alert_title="PRECIPITATION WARNING: HEAVY RAINFALL",
+                    severity="HIGH",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "RAINFALL_WATER_COMPOUND_FLASH_FLOOD_TRIGGER":
+                alert_key = f"{session_id}-rainfall-compound-flood"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="compound_flood_risk",
+                    alert_title="COMPOUND FLOOD RISK: RAINFALL DRIVING RAPID WATER INUNDATION",
+                    severity="CRITICAL",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "RAINFALL_SOIL_COMPOUND_LANDSLIDE_TRIGGER":
+                alert_key = f"{session_id}-rainfall-compound-landslide"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="compound_landslide_risk",
+                    alert_title="COMPOUND LANDSLIDE RISK: RAINFALL SATURATING UNSTABLE SLOPE",
+                    severity="CRITICAL",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+
         # Retrieve active alerts from DB
         return db.list_active_alerts(session_id=session_id, status="ACTIVE")
 
@@ -1309,6 +2250,8 @@ class ScenarioIntelligenceEngine:
         self.evidence_extractor = SensorEvidenceExtractor()
         self.inference_engine = DisasterScenarioInferenceEngine()
         self.alert_manager = AlertLifecycleManager()
+        self.camera_thermal_analyzer = CameraThermalAnalyzer(history_window=30)
+        self.rainfall_analyzer = RainfallAnalyzer(history_window=60)
 
     def process_cycle(
         self,

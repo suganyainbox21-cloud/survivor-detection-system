@@ -59,6 +59,7 @@ SCOPED_PREFIXES = (
     "/admin/team-members/add-unassigned",
     "/commander/team/assign-member",
     "/sensors",
+    "/hazards",
     "/scenario/tick",
     "/scenario/assessment",
     "/scenario/status",

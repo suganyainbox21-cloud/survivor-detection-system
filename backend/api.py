@@ -31,6 +31,7 @@ from pydantic import BaseModel
 
 from models import (
     GPSCoordinate,
+    RiskLevel,
     RescueTeamStatus,
     TeamAvailability,
     SensorType,
@@ -49,6 +50,38 @@ from models import (
     PRESSURE_CONFIG,
     BarometricPressureReading,
     SensorHealthStatus,
+    MoistureTrend,
+    TiltTrend,
+    LandslideRiskLevel,
+    LandslideEventState,
+    LandslideConfig,
+    LANDSLIDE_CONFIG,
+    SoilMoistureReading,
+    TiltReading,
+    LandslideRiskAssessment,
+    CameraDetectionState,
+    CameraClassification,
+    CameraHealthStatus,
+    ThermalDetectionType,
+    ThermalClassification,
+    ThermalHealthStatus,
+    CameraCorrelationCase,
+    CameraConfig,
+    CAMERA_CONFIG,
+    CameraReading,
+    ThermalCameraReading,
+    CameraThermalCorrelation,
+    RainfallClassification,
+    RainfallTrend,
+    RainfallConfig,
+    RAINFALL_CONFIG,
+    RainfallReading,
+)
+from scenario_intelligence import (
+    LandslideRiskAnalyzer,
+    BarometricPressureAnalyzer,
+    CameraThermalAnalyzer,
+    RainfallAnalyzer,
 )
 from sensor_simulator import SensorSimulator
 from sensor_simulator import DROPOUT_BATTERY_THRESHOLD_PCT as LOW_BATTERY_WARNING_PCT
@@ -75,6 +108,7 @@ from scenario_intelligence import (
     global_scenario_intelligence,
     GasSmokeAnalyzer,
     BarometricPressureAnalyzer,
+    CameraThermalAnalyzer,
 )
 
 
@@ -97,6 +131,121 @@ class IngestBarometricPressureReadingRequest(BaseModel):
     longitude: Optional[float] = None
     confidence: Optional[float] = 0.95
     status: Optional[str] = "ONLINE"
+
+
+class IngestSoilMoistureReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "SLOPE-SOIL-01"
+    node_id: Optional[str] = "SLOPE-NODE-01"
+    device_id: Optional[str] = "DEV-SOIL-01"
+    soil_moisture_pct: float
+    unit: Optional[str] = "%"
+    status: Optional[str] = "ONLINE"
+    confidence: Optional[float] = 0.95
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+
+class IngestTiltReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "SLOPE-TILT-01"
+    node_id: Optional[str] = "SLOPE-NODE-01"
+    device_id: Optional[str] = "DEV-TILT-01"
+    tilt_x: Optional[float] = 0.0
+    tilt_y: Optional[float] = 0.0
+    tilt_z: Optional[float] = 1.0
+    tilt_angle_deg: float
+    unit: Optional[str] = "deg"
+    status: Optional[str] = "ONLINE"
+    confidence: Optional[float] = 0.95
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+
+class SetLandslideProfileRequest(BaseModel):
+    profile: str
+    node_id: Optional[str] = None
+
+
+class SimulateCameraRequest(BaseModel):
+    profile: Optional[str] = "NORMAL"
+    camera_id: Optional[str] = None
+    victim_id: Optional[str] = None
+    confidence: Optional[float] = None
+    visibility: Optional[float] = None
+    occlusion: Optional[float] = None
+    smoke_present: Optional[bool] = None
+    person_count: Optional[int] = None
+
+
+class SimulateThermalRequest(BaseModel):
+    profile: Optional[str] = "HUMAN_HEAT"
+    camera_id: Optional[str] = None
+    victim_id: Optional[str] = None
+    estimated_temperature: Optional[float] = None
+    background_temperature: Optional[float] = None
+    fire_hotspot: Optional[bool] = None
+    hot_debris: Optional[bool] = None
+
+
+class IngestCameraReadingRequest(BaseModel):
+    camera_id: Optional[str] = "CAM-001"
+    device_id: Optional[str] = "DEV-CAM-01"
+    victim_id: Optional[str] = None
+    detection_state: Optional[str] = "PERSON_DETECTED"
+    classification: Optional[str] = "HUMAN"
+    person_count: Optional[int] = 1
+    confidence: float = 0.90
+    visibility: Optional[float] = 1.0
+    occlusion: Optional[float] = 0.0
+    motion_detected: Optional[bool] = False
+    smoke_present: Optional[bool] = False
+    fire_visible: Optional[bool] = False
+    debris_present: Optional[bool] = False
+    status: Optional[str] = "ONLINE"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    altitude_m: Optional[float] = None
+
+
+class IngestThermalReadingRequest(BaseModel):
+    camera_id: Optional[str] = "THERMAL-001"
+    device_id: Optional[str] = "DEV-THM-01"
+    victim_id: Optional[str] = None
+    detection_type: Optional[str] = "HUMAN_HEAT_SIGNATURE"
+    classification: Optional[str] = "HUMAN_HEAT_SIGNATURE"
+    estimated_temperature: float = 34.5
+    background_temperature: Optional[float] = 18.0
+    thermal_confidence: Optional[float] = 0.90
+    thermal_visibility: Optional[float] = 1.0
+    fire_hotspot: Optional[bool] = False
+    hot_debris: Optional[bool] = False
+    status: Optional[str] = "ONLINE"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    altitude_m: Optional[float] = None
+
+
+class SimulateRainfallRequest(BaseModel):
+    profile: Optional[str] = "HEAVY"
+    rainfall_rate_mm_h: Optional[float] = None
+    cumulative_rainfall_mm: Optional[float] = None
+
+
+class IngestRainfallReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "ENV-RAIN-01"
+    device_id: Optional[str] = "DEV-RAIN-01"
+    rainfall_rate_mm_h: float = 25.4
+    cumulative_rainfall_mm: Optional[float] = 0.0
+    unit: Optional[str] = "mm/h"
+    rate_of_change: Optional[float] = 0.0
+    trend: Optional[str] = "STABLE"
+    classification: Optional[str] = "HEAVY"
+    severity: Optional[str] = "HIGH"
+    status: Optional[str] = "ONLINE"
+    confidence: Optional[float] = 0.98
+    quality: Optional[float] = 0.98
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    altitude_m: Optional[float] = None
 
 
 # --------------------------------------------------------------------------- #
@@ -494,6 +643,10 @@ class ScenarioState:
             baro_readings = self.simulator.generate_barometric_readings() if self.simulator else []
             for baro in baro_readings:
                 db.log_barometric_reading(baro, session_id=self.session_id)
+            # Persist Landslide / Soil Moisture / Tilt Readings to dedicated table
+            ls_readings = self.simulator.generate_landslide_readings() if self.simulator else []
+            for lsr in ls_readings:
+                db.log_landslide_reading(lsr, session_id=self.session_id)
 
     def current_readings_by_victim(self) -> dict:
         return {vid: list(buf) for vid, buf in self.history.items()}
@@ -2962,6 +3115,257 @@ def set_sensors_pressure_profile(req: SetPressureProfileRequest, operation_id: O
     return {"status": "ok", "profile": req.profile.upper()}
 
 
+# --------------------------------------------------------------------------- #
+# Soil Moisture, Tilt & Landslide Early Warning Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/soil-moisture/current")
+@app.get("/operations/{operation_id}/sensors/soil-moisture/current")
+def get_sensors_soil_moisture_current(node_id: Optional[str] = None, operation_id: Optional[str] = None):
+    """Retrieve the latest real-time Soil Moisture reading and trend analysis."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.soil_moisture_report(node_id=node_id) if op.simulator else {}
+    health = op.simulator.landslide_adapter.get_soil_health(node_id=node_id) if op.simulator else None
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "reading": rep,
+        "health": health.to_dict() if health else {},
+    }
+
+
+@app.get("/sensors/soil-moisture/history")
+@app.get("/operations/{operation_id}/sensors/soil-moisture/history")
+def get_sensors_soil_moisture_history(node_id: Optional[str] = None, limit: int = 50, operation_id: Optional[str] = None):
+    """Retrieve historical Soil Moisture telemetry records."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_landslide_history(session_id=session_id, node_id=node_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "node_id": node_id or "ALL",
+        "history": [
+            {
+                "id": h.get("id"),
+                "reading_id": h.get("reading_id"),
+                "node_id": h.get("node_id"),
+                "soil_moisture_pct": h.get("soil_moisture_pct"),
+                "moisture_trend": h.get("moisture_trend"),
+                "moisture_rate": h.get("moisture_rate"),
+                "status": h.get("status"),
+                "confidence": h.get("confidence"),
+                "quality": h.get("quality"),
+                "timestamp": h.get("timestamp"),
+            }
+            for h in history
+        ],
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/tilt/current")
+@app.get("/operations/{operation_id}/sensors/tilt/current")
+def get_sensors_tilt_current(node_id: Optional[str] = None, operation_id: Optional[str] = None):
+    """Retrieve the latest real-time Inclinometer Tilt reading and rate of change."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.tilt_report(node_id=node_id) if op.simulator else {}
+    health = op.simulator.landslide_adapter.get_tilt_health(node_id=node_id) if op.simulator else None
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "reading": rep,
+        "health": health.to_dict() if health else {},
+    }
+
+
+@app.get("/sensors/tilt/history")
+@app.get("/operations/{operation_id}/sensors/tilt/history")
+def get_sensors_tilt_history(node_id: Optional[str] = None, limit: int = 50, operation_id: Optional[str] = None):
+    """Retrieve historical Inclinometer Tilt telemetry records."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_landslide_history(session_id=session_id, node_id=node_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "node_id": node_id or "ALL",
+        "history": [
+            {
+                "id": h.get("id"),
+                "reading_id": h.get("reading_id"),
+                "node_id": h.get("node_id"),
+                "tilt_angle_deg": h.get("tilt_angle_deg"),
+                "tilt_rate": h.get("tilt_rate"),
+                "tilt_trend": h.get("tilt_trend"),
+                "status": h.get("status"),
+                "confidence": h.get("confidence"),
+                "quality": h.get("quality"),
+                "timestamp": h.get("timestamp"),
+            }
+            for h in history
+        ],
+        "count": len(history),
+    }
+
+
+@app.get("/hazards/landslide/current")
+@app.get("/operations/{operation_id}/hazards/landslide/current")
+def get_hazards_landslide_current(node_id: Optional[str] = None, operation_id: Optional[str] = None):
+    """Retrieve comprehensive Landslide Hazard risk assessment, score, and factors."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.landslide_hazard_report(node_id=node_id) if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "assessment": rep,
+    }
+
+
+@app.get("/hazards/landslide/nodes")
+@app.get("/operations/{operation_id}/hazards/landslide/nodes")
+def get_hazards_landslide_nodes(operation_id: Optional[str] = None):
+    """Retrieve telemetry and hazard assessments across all slope monitoring nodes."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.landslide_nodes_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        **rep,
+    }
+
+
+@app.get("/hazards/landslide/risk")
+@app.get("/operations/{operation_id}/hazards/landslide/risk")
+def get_hazards_landslide_risk(node_id: Optional[str] = None, operation_id: Optional[str] = None):
+    """Retrieve detailed explainable subscore breakdown for Landslide Risk score computation."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.landslide_hazard_report(node_id=node_id) if op.simulator else {}
+    m = float(rep.get("soil_moisture_pct", 38.0))
+    t = float(rep.get("tilt_angle_deg", 0.5))
+    analyzer = LandslideRiskAnalyzer()
+    analysis = analyzer.analyze(
+        soil_moisture_pct=m,
+        tilt_angle_deg=t,
+        status=SensorHealthStatus(rep.get("status", "ONLINE")) if rep.get("status") in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE,
+        rainfall_mm_hr=float(op.simulator._rain_mm_hr) if op.simulator else 0.0,
+        vibration_mm_s=float(op.simulator._vibration_mm_s) if op.simulator else 0.0,
+        node_id=rep.get("node_id", "SLOPE-NODE-01"),
+    )
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "risk_score": rep.get("landslide_risk_score", 10.0),
+        "risk_level": rep.get("risk_level", "LOW"),
+        "event_state": rep.get("event_state", "NORMAL"),
+        "contributing_factors": rep.get("contributing_factors", []),
+        "recommended_action": rep.get("recommended_action", "Routine slope monitoring active."),
+        "score_breakdown": {
+            "moisture_subscore": analysis.get("moisture_subscore", 0.0),
+            "moisture_trend_bonus": analysis.get("moisture_trend_bonus", 0.0),
+            "tilt_subscore": analysis.get("tilt_subscore", 0.0),
+            "tilt_trend_bonus": analysis.get("tilt_trend_bonus", 0.0),
+            "persistence_score": analysis.get("persistence_score", 0.0),
+            "weights": {
+                "moisture": LANDSLIDE_CONFIG.weight_moisture,
+                "moisture_trend": LANDSLIDE_CONFIG.weight_moisture_trend,
+                "tilt": LANDSLIDE_CONFIG.weight_tilt,
+                "tilt_trend": LANDSLIDE_CONFIG.weight_tilt_trend,
+                "persistence": LANDSLIDE_CONFIG.weight_persistence,
+            },
+        },
+    }
+
+
+@app.get("/hazards/landslide/history")
+@app.get("/operations/{operation_id}/hazards/landslide/history")
+def get_hazards_landslide_history(node_id: Optional[str] = None, limit: int = 100, operation_id: Optional[str] = None):
+    """Retrieve historical Landslide Risk records from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_landslide_history(session_id=session_id, node_id=node_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "node_id": node_id or "ALL",
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.post("/hazards/landslide/profile")
+@app.post("/operations/{operation_id}/hazards/landslide/profile")
+def set_hazards_landslide_profile(req: SetLandslideProfileRequest, operation_id: Optional[str] = None):
+    """Switch active Landslide simulation profile (NORMAL, WET_SOIL, EARLY_LANDSLIDE, CRITICAL_LANDSLIDE, etc.)."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "landslide_adapter"):
+        op.simulator.landslide_adapter.set_scenario_profile(req.profile)
+    return {"status": "ok", "profile": req.profile.upper()}
+
+
+@app.post("/sensors/soil-moisture/readings")
+@app.post("/operations/{operation_id}/sensors/soil-moisture/readings")
+def ingest_soil_moisture_reading(req: IngestSoilMoistureReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Soil Moisture readings."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude) if (req.latitude is not None and req.longitude is not None) else None
+    reading = SoilMoistureReading(
+        sensor_id=req.sensor_id or "SLOPE-SOIL-01",
+        node_id=req.node_id or "SLOPE-NODE-01",
+        device_id=req.device_id or "DEV-SOIL-01",
+        soil_moisture_pct=req.soil_moisture_pct,
+        unit=req.unit or "%",
+        location=loc,
+        status=SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE,
+        confidence=req.confidence if req.confidence is not None else 0.95,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid soil moisture reading: out-of-bounds (0-100%), NaN, or corrupted values rejected.")
+    
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_landslide_reading(reading, session_id=session_id)
+    if op and op.simulator and hasattr(op.simulator, "landslide_adapter"):
+        op.simulator.landslide_adapter.set_node_moisture(reading.node_id, reading.soil_moisture_pct)
+
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+@app.post("/sensors/tilt/readings")
+@app.post("/operations/{operation_id}/sensors/tilt/readings")
+def ingest_tilt_reading(req: IngestTiltReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Inclinometer Tilt readings."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude) if (req.latitude is not None and req.longitude is not None) else None
+    reading = TiltReading(
+        sensor_id=req.sensor_id or "SLOPE-TILT-01",
+        node_id=req.node_id or "SLOPE-NODE-01",
+        device_id=req.device_id or "DEV-TILT-01",
+        tilt_x=req.tilt_x or 0.0,
+        tilt_y=req.tilt_y or 0.0,
+        tilt_z=req.tilt_z or 1.0,
+        tilt_angle_deg=req.tilt_angle_deg,
+        unit=req.unit or "deg",
+        location=loc,
+        status=SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE,
+        confidence=req.confidence if req.confidence is not None else 0.95,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid tilt reading: out-of-bounds (0-90°), NaN, or corrupted values rejected.")
+    
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_landslide_reading(reading, session_id=session_id)
+    if op and op.simulator and hasattr(op.simulator, "landslide_adapter"):
+        op.simulator.landslide_adapter.set_node_tilt(reading.node_id, reading.tilt_angle_deg)
+
+    return {"logged": True, "reading": reading.to_dict()}
+
+
 @app.post("/alerts/{alert_key}/resolve")
 @app.post("/operations/{operation_id}/alerts/{alert_key}/resolve")
 def resolve_alert(alert_key: str, operation_id: Optional[str] = None):
@@ -2972,6 +3376,409 @@ def resolve_alert(alert_key: str, operation_id: Optional[str] = None):
     return {"alert_key": alert_key, "status": "RESOLVED", "resolved": True}
 
 
+# --------------------------------------------------------------------------- #
+# Optical Camera Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/camera/current")
+@app.get("/operations/{operation_id}/sensors/camera/current")
+def get_sensors_camera_current(
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    operation_id: Optional[str] = None,
+):
+    """Get the current live telemetry for an optical camera channel."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.camera_report(victim_id=victim_id, camera_id=camera_id) if op.simulator else {}
+    session_id = op.session_id if (op and op.session_id) else "default"
+    
+    # Audit log to DB
+    reading_obj = CameraReading(
+        camera_id=rep.get("camera_id", "CAM-001"),
+        device_id=rep.get("device_id", "DEV-CAM-01"),
+        victim_id=rep.get("victim_id"),
+        detection_state=CameraDetectionState(rep.get("detection_state", "NO_DETECTION")),
+        detection_type=rep.get("detection_type", "none"),
+        classification=CameraClassification(rep.get("classification", "UNKNOWN")),
+        classification_confidence=rep.get("classification_confidence", 0.0),
+        person_count=rep.get("person_count", 0),
+        confidence=rep.get("confidence", 0.0),
+        visibility=rep.get("visibility", 1.0),
+        occlusion=rep.get("occlusion", 0.0),
+        image_quality=rep.get("image_quality", 1.0),
+        motion_detected=rep.get("motion_detected", False),
+        smoke_present=rep.get("smoke_present", False),
+        fire_visible=rep.get("fire_visible", False),
+        debris_present=rep.get("debris_present", False),
+        orientation=rep.get("orientation", "0° NADIR"),
+        field_of_view_deg=rep.get("field_of_view_deg", 85.0),
+        range_m=rep.get("range_m", 30.0),
+        status=CameraHealthStatus(rep.get("status", "ONLINE")),
+        health_score=rep.get("health_score", 100.0),
+    )
+    db.log_camera_reading(reading_obj, session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "camera": rep,
+    }
+
+
+@app.get("/sensors/camera/history")
+@app.get("/operations/{operation_id}/sensors/camera/history")
+def get_sensors_camera_history(
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve historical Optical Camera telemetry from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_camera_history(session_id=session_id, camera_id=camera_id, victim_id=victim_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/cameras")
+@app.get("/operations/{operation_id}/sensors/cameras")
+def get_sensors_cameras_all(operation_id: Optional[str] = None):
+    """Retrieve all active optical camera telemetry channels."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.cameras_all_report() if op.simulator else {"camera_count": 0, "cameras": {}}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "cameras": rep.get("cameras", {}),
+        "camera_count": rep.get("camera_count", 0),
+        "profile": rep.get("profile", "AUTO"),
+    }
+
+
+@app.post("/sensors/camera/simulate")
+@app.post("/operations/{operation_id}/sensors/camera/simulate")
+def simulate_camera_profile(req: SimulateCameraRequest, operation_id: Optional[str] = None):
+    """Set simulation profile for optical cameras."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "camera_adapter"):
+        op.simulator.camera_adapter.set_scenario_profile(req.profile or "NORMAL")
+    return {"status": "ok", "profile": (req.profile or "NORMAL").upper()}
+
+
+@app.post("/sensors/camera/readings")
+@app.post("/operations/{operation_id}/sensors/camera/readings")
+def ingest_camera_reading(req: IngestCameraReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Optical Camera telemetry."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m) if (req.latitude is not None and req.longitude is not None) else None
+    det_st = CameraDetectionState(req.detection_state) if req.detection_state in CameraDetectionState._value2member_map_ else CameraDetectionState.PERSON_DETECTED
+    cl_st = CameraClassification(req.classification) if req.classification in CameraClassification._value2member_map_ else CameraClassification.HUMAN
+    h_st = CameraHealthStatus(req.status) if req.status in CameraHealthStatus._value2member_map_ else CameraHealthStatus.ONLINE
+
+    reading = CameraReading(
+        camera_id=req.camera_id or "CAM-001",
+        device_id=req.device_id or "DEV-CAM-01",
+        victim_id=req.victim_id,
+        location=loc,
+        detection_state=det_st,
+        classification=cl_st,
+        person_count=req.person_count if req.person_count is not None else 1,
+        confidence=req.confidence,
+        visibility=req.visibility if req.visibility is not None else 1.0,
+        occlusion=req.occlusion if req.occlusion is not None else 0.0,
+        motion_detected=req.motion_detected or False,
+        smoke_present=req.smoke_present or False,
+        fire_visible=req.fire_visible or False,
+        debris_present=req.debris_present or False,
+        status=h_st,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid optical camera reading: out-of-bounds, NaN, or corrupted values rejected.")
+    
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_camera_reading(reading, session_id=session_id)
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+# --------------------------------------------------------------------------- #
+# Thermal Infrared Camera Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/thermal/current")
+@app.get("/operations/{operation_id}/sensors/thermal/current")
+def get_sensors_thermal_current(
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    operation_id: Optional[str] = None,
+):
+    """Get the current live telemetry for a thermal infrared camera channel."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.thermal_report(victim_id=victim_id, camera_id=camera_id) if op.simulator else {}
+    session_id = op.session_id if (op and op.session_id) else "default"
+
+    # Audit log to DB
+    reading_obj = ThermalCameraReading(
+        camera_id=rep.get("camera_id", "THERMAL-001"),
+        device_id=rep.get("device_id", "DEV-THM-01"),
+        victim_id=rep.get("victim_id"),
+        detection_type=ThermalDetectionType(rep.get("detection_type", "NO_HEAT")),
+        classification=ThermalClassification(rep.get("classification", "NO_SIGNATURE")),
+        classification_confidence=rep.get("classification_confidence", 0.0),
+        heat_signature_detected=rep.get("heat_signature_detected", False),
+        human_signature=rep.get("human_signature", False),
+        heat_signature_count=rep.get("heat_signature_count", 0),
+        thermal_confidence=rep.get("thermal_confidence", 0.0),
+        estimated_temperature=rep.get("estimated_temperature", 20.0),
+        background_temperature=rep.get("background_temperature", 18.0),
+        temperature_delta=rep.get("temperature_delta", 2.0),
+        thermal_visibility=rep.get("thermal_visibility", 1.0),
+        thermal_contrast=rep.get("thermal_contrast", 1.0),
+        occlusion=rep.get("occlusion", 0.0),
+        fire_hotspot=rep.get("fire_hotspot", False),
+        hot_debris=rep.get("hot_debris", False),
+        orientation=rep.get("orientation", "0° NADIR"),
+        field_of_view_deg=rep.get("field_of_view_deg", 60.0),
+        range_m=rep.get("range_m", 40.0),
+        status=ThermalHealthStatus(rep.get("status", "ONLINE")),
+        health_score=rep.get("health_score", 100.0),
+    )
+    db.log_thermal_reading(reading_obj, session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "thermal": rep,
+    }
+
+
+@app.get("/sensors/thermal/history")
+@app.get("/operations/{operation_id}/sensors/thermal/history")
+def get_sensors_thermal_history(
+    camera_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve historical Thermal Camera telemetry from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_thermal_history(session_id=session_id, camera_id=camera_id, victim_id=victim_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/thermal")
+@app.get("/operations/{operation_id}/sensors/thermal")
+def get_sensors_thermal_all(operation_id: Optional[str] = None):
+    """Retrieve all active thermal infrared camera channels."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.thermal_all_report() if op.simulator else {"thermal_count": 0, "thermal_cameras": {}}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "thermal_cameras": rep.get("thermal_cameras", {}),
+        "thermal_count": rep.get("thermal_count", 0),
+        "profile": rep.get("profile", "AUTO"),
+    }
+
+
+@app.post("/sensors/thermal/simulate")
+@app.post("/operations/{operation_id}/sensors/thermal/simulate")
+def simulate_thermal_profile(req: SimulateThermalRequest, operation_id: Optional[str] = None):
+    """Set simulation profile for thermal infrared cameras."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "thermal_adapter"):
+        op.simulator.thermal_adapter.set_scenario_profile(req.profile or "HUMAN_HEAT")
+    return {"status": "ok", "profile": (req.profile or "HUMAN_HEAT").upper()}
+
+
+@app.post("/sensors/thermal/readings")
+@app.post("/operations/{operation_id}/sensors/thermal/readings")
+def ingest_thermal_reading(req: IngestThermalReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Thermal Camera telemetry."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m) if (req.latitude is not None and req.longitude is not None) else None
+    det_tp = ThermalDetectionType(req.detection_type) if req.detection_type in ThermalDetectionType._value2member_map_ else ThermalDetectionType.HUMAN_HEAT_SIGNATURE
+    cl_tp = ThermalClassification(req.classification) if req.classification in ThermalClassification._value2member_map_ else ThermalClassification.HUMAN_HEAT_SIGNATURE
+    h_tp = ThermalHealthStatus(req.status) if req.status in ThermalHealthStatus._value2member_map_ else ThermalHealthStatus.ONLINE
+
+    reading = ThermalCameraReading(
+        camera_id=req.camera_id or "THERMAL-001",
+        device_id=req.device_id or "DEV-THM-01",
+        victim_id=req.victim_id,
+        location=loc,
+        detection_type=det_tp,
+        classification=cl_tp,
+        estimated_temperature=req.estimated_temperature,
+        background_temperature=req.background_temperature if req.background_temperature is not None else 18.0,
+        temperature_delta=abs(req.estimated_temperature - (req.background_temperature or 18.0)),
+        thermal_confidence=req.thermal_confidence if req.thermal_confidence is not None else 0.90,
+        thermal_visibility=req.thermal_visibility if req.thermal_visibility is not None else 1.0,
+        fire_hotspot=req.fire_hotspot or False,
+        hot_debris=req.hot_debris or False,
+        status=h_tp,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid thermal camera reading: out-of-bounds, NaN, or corrupted values rejected.")
+    
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_thermal_reading(reading, session_id=session_id)
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+# --------------------------------------------------------------------------- #
+# Cross-Modal Correlation & Analytics Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/camera-thermal/correlation")
+@app.get("/operations/{operation_id}/sensors/camera-thermal/correlation")
+def get_camera_thermal_correlation(victim_id: str = "V1", operation_id: Optional[str] = None):
+    """Retrieve explainable Optical + Thermal cross-modal correlation analysis for a victim."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.camera_thermal_correlation_report(victim_id=victim_id) if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "victim_id": victim_id,
+        "correlation": rep,
+    }
+
+
+@app.get("/analytics/camera-thermal")
+@app.get("/operations/{operation_id}/analytics/camera-thermal")
+def get_camera_thermal_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical and audit analytics for optical and thermal cameras."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_camera_thermal_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Dedicated Rainfall / Precipitation Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/rainfall/current")
+@app.get("/operations/{operation_id}/sensors/rainfall/current")
+def get_sensors_rainfall_current(operation_id: Optional[str] = None):
+    """Retrieve current Rainfall / Precipitation telemetry and meteorological classification."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.rainfall_report() if op.simulator else {}
+    session_id = op.session_id if (op and op.session_id) else None
+    if rep:
+        db.log_rainfall_reading(rep, session_id=session_id or "default", cycle=op.cycle_count)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "rainfall": rep,
+    }
+
+
+@app.get("/sensors/rainfall/history")
+@app.get("/operations/{operation_id}/sensors/rainfall/history")
+def get_sensors_rainfall_history(
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve historical Rainfall telemetry from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_rainfall_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.post("/sensors/rainfall/simulate")
+@app.post("/operations/{operation_id}/sensors/rainfall/simulate")
+def simulate_rainfall_profile(req: SimulateRainfallRequest, operation_id: Optional[str] = None):
+    """Set simulation weather profile for the Rainfall sensor."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "rainfall_adapter"):
+        op.simulator.rainfall_adapter.set_simulation_profile(req.profile or "HEAVY")
+        if req.rainfall_rate_mm_h is not None:
+            op.simulator.rainfall_adapter._rainfall_rate_mm_h = max(0.0, req.rainfall_rate_mm_h)
+            op.simulator._rain_mm_hr = max(0.0, req.rainfall_rate_mm_h)
+        if req.cumulative_rainfall_mm is not None:
+            op.simulator.rainfall_adapter._cumulative_rainfall_mm = max(0.0, req.cumulative_rainfall_mm)
+            op.simulator._accumulated_rain_mm = max(0.0, req.cumulative_rainfall_mm)
+    return {"status": "ok", "profile": (req.profile or "HEAVY").upper()}
+
+
+@app.post("/sensors/rainfall/readings")
+@app.post("/operations/{operation_id}/sensors/rainfall/readings")
+def ingest_rainfall_reading(req: IngestRainfallReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Rainfall sensor telemetry."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m) if (req.latitude is not None and req.longitude is not None) else None
+    cls_tp = RainfallClassification(req.classification) if req.classification in RainfallClassification._value2member_map_ else RainfallClassification.NO_RAIN
+    sev_tp = RiskLevel(req.severity) if req.severity in RiskLevel._value2member_map_ else RiskLevel.LOW
+    tr_tp = RainfallTrend(req.trend) if req.trend in RainfallTrend._value2member_map_ else RainfallTrend.STABLE
+    h_tp = SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE
+
+    reading = RainfallReading(
+        sensor_id=req.sensor_id or "ENV-RAIN-01",
+        device_id=req.device_id or "DEV-RAIN-01",
+        rainfall_rate_mm_h=req.rainfall_rate_mm_h,
+        rainfall_mm_hr=req.rainfall_rate_mm_h,
+        cumulative_rainfall_mm=req.cumulative_rainfall_mm or 0.0,
+        unit=req.unit or "mm/h",
+        rate_of_change=req.rate_of_change or 0.0,
+        trend=tr_tp,
+        classification=cls_tp,
+        severity=sev_tp,
+        location=loc,
+        status=h_tp,
+        confidence=req.confidence if req.confidence is not None else 0.98,
+        quality=req.quality if req.quality is not None else 0.98,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid rainfall reading: negative, out-of-bounds, NaN, or corrupted values rejected.")
+    
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_rainfall_reading(reading, session_id=session_id)
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+@app.get("/analytics/rainfall")
+@app.get("/operations/{operation_id}/analytics/rainfall")
+def get_rainfall_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical and audit analytics for Rainfall / Precipitation."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_rainfall_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
+    }
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=False)
+

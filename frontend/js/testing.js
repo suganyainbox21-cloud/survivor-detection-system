@@ -259,6 +259,184 @@
     });
   }
 
+  // Landslide & Geotechnical Simulation Forms
+  const landslideProfileForm = document.getElementById("landslideProfileForm");
+  const landslideProfileSelect = document.getElementById("landslideProfileSelect");
+  const landslideProfileMsg = document.getElementById("landslideProfileMsg");
+
+  if (landslideProfileForm) {
+    landslideProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const profile = landslideProfileSelect.value;
+      try {
+        await TestingCommon.testingFetch("/hazards/landslide/profile", {
+          method: "POST",
+          body: JSON.stringify({ profile }),
+        });
+        showMessage(landslideProfileMsg, `Applied landslide profile: ${profile}`);
+      } catch (err) {
+        showMessage(landslideProfileMsg, err.message, true);
+      }
+    });
+  }
+
+  const manualLandslideForm = document.getElementById("manualLandslideForm");
+  const manSoilVal = document.getElementById("manSoilVal");
+  const manTiltVal = document.getElementById("manTiltVal");
+  const manSlopeNode = document.getElementById("manSlopeNode");
+  const manualLandslideMsg = document.getElementById("manualLandslideMsg");
+
+  if (manualLandslideForm) {
+    manualLandslideForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const soil_moisture_pct = parseFloat(manSoilVal.value);
+      const tilt_angle_deg = parseFloat(manTiltVal.value);
+      const node_id = manSlopeNode.value;
+
+      try {
+        await TestingCommon.testingFetch("/sensors/soil-moisture/readings", {
+          method: "POST",
+          body: JSON.stringify({ node_id, soil_moisture_pct }),
+        });
+        await TestingCommon.testingFetch("/sensors/tilt/readings", {
+          method: "POST",
+          body: JSON.stringify({ node_id, tilt_angle_deg }),
+        });
+        showMessage(manualLandslideMsg, `Ingested ${node_id}: Moisture ${soil_moisture_pct}%, Tilt ${tilt_angle_deg}°`);
+      } catch (err) {
+        showMessage(manualLandslideMsg, err.message, true);
+      }
+    });
+  }
+
+  // Optical Camera Simulation Handlers
+  const cameraProfileForm = document.getElementById("cameraProfileForm");
+  const cameraProfileSelect = document.getElementById("cameraProfileSelect");
+  const cameraProfileMsg = document.getElementById("cameraProfileMsg");
+  const manualCameraForm = document.getElementById("manualCameraForm");
+  const manualCameraMsg = document.getElementById("manualCameraMsg");
+
+  if (cameraProfileForm) {
+    cameraProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const profile = cameraProfileSelect.value;
+      try {
+        await TestingCommon.testingFetch("/sensors/camera/simulate", {
+          method: "POST",
+          body: JSON.stringify({ profile }),
+        });
+        showMessage(cameraProfileMsg, `Applied optical camera profile: ${profile}`);
+      } catch (err) {
+        showMessage(cameraProfileMsg, err.message, true);
+      }
+    });
+  }
+
+  if (manualCameraForm) {
+    manualCameraForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const confidence = parseFloat(document.getElementById("manCamConfidence").value);
+      const person_count = parseInt(document.getElementById("manCamPersons").value, 10);
+      const detection_state = document.getElementById("manCamState").value;
+      try {
+        await TestingCommon.testingFetch("/sensors/camera/readings", {
+          method: "POST",
+          body: JSON.stringify({ confidence, person_count, detection_state }),
+        });
+        showMessage(manualCameraMsg, `Ingested Camera: ${detection_state} (${Math.round(confidence * 100)}% conf, ${person_count} persons)`);
+      } catch (err) {
+        showMessage(manualCameraMsg, err.message, true);
+      }
+    });
+  }
+
+  // Thermal Infrared Simulation Handlers
+  const thermalProfileForm = document.getElementById("thermalProfileForm");
+  const thermalProfileSelect = document.getElementById("thermalProfileSelect");
+  const thermalProfileMsg = document.getElementById("thermalProfileMsg");
+  const manualThermalForm = document.getElementById("manualThermalForm");
+  const manualThermalMsg = document.getElementById("manualThermalMsg");
+
+  if (thermalProfileForm) {
+    thermalProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const profile = thermalProfileSelect.value;
+      try {
+        await TestingCommon.testingFetch("/sensors/thermal/simulate", {
+          method: "POST",
+          body: JSON.stringify({ profile }),
+        });
+        showMessage(thermalProfileMsg, `Applied thermal infrared profile: ${profile}`);
+      } catch (err) {
+        showMessage(thermalProfileMsg, err.message, true);
+      }
+    });
+  }
+
+  if (manualThermalForm) {
+    manualThermalForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const estimated_temperature = parseFloat(document.getElementById("manThmTemp").value);
+      const thermal_confidence = parseFloat(document.getElementById("manThmConf").value);
+      const detection_type = document.getElementById("manThmType").value;
+      try {
+        await TestingCommon.testingFetch("/sensors/thermal/readings", {
+          method: "POST",
+          body: JSON.stringify({ estimated_temperature, thermal_confidence, detection_type }),
+        });
+        showMessage(manualThermalMsg, `Ingested Thermal: ${detection_type} (${estimated_temperature}°C, ${Math.round(thermal_confidence * 100)}% conf)`);
+      } catch (err) {
+        showMessage(manualThermalMsg, err.message, true);
+      }
+    });
+  }
+
+  // Rainfall Simulation Handlers
+  const rainfallProfileForm = document.getElementById("rainfallProfileForm");
+  const rainfallProfileSelect = document.getElementById("rainfallProfileSelect");
+  const rainfallProfileMsg = document.getElementById("rainfallProfileMsg");
+  const manualRainfallForm = document.getElementById("manualRainfallForm");
+  const manualRainfallMsg = document.getElementById("manualRainfallMsg");
+
+  if (rainfallProfileForm) {
+    rainfallProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const profile = rainfallProfileSelect.value;
+      try {
+        await TestingCommon.testingFetch("/sensors/rainfall/simulate", {
+          method: "POST",
+          body: JSON.stringify({ profile }),
+        });
+        showMessage(rainfallProfileMsg, `Applied rainfall simulation profile: ${profile}`);
+      } catch (err) {
+        showMessage(rainfallProfileMsg, err.message, true);
+      }
+    });
+  }
+
+  if (manualRainfallForm) {
+    manualRainfallForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rainfall_rate_mm_h = parseFloat(document.getElementById("manRainRate").value);
+      const cumulative_rainfall_mm = parseFloat(document.getElementById("manRainCumul").value);
+      const classification = document.getElementById("manRainClass").value;
+      try {
+        await TestingCommon.testingFetch("/sensors/rainfall/readings", {
+          method: "POST",
+          body: JSON.stringify({
+            rainfall_rate_mm_h,
+            cumulative_rainfall_mm,
+            classification,
+            unit: "mm/h",
+          }),
+        });
+        showMessage(manualRainfallMsg, `Ingested Rainfall: ${classification} (${rainfall_rate_mm_h} mm/h, ${cumulative_rainfall_mm} mm cumulative)`);
+      } catch (err) {
+        showMessage(manualRainfallMsg, err.message, true);
+      }
+    });
+  }
+
   // Initialize
   fetchTestingStats();
   pollRescueStatus();

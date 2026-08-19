@@ -145,10 +145,176 @@
       }
 
       await pollPressureTelemetry();
+      await pollLandslideTelemetry();
+      await pollCameraThermalTelemetry();
+      await pollRainfallTelemetry();
     } catch (e) {
       /* transient poll failure (network hiccup, scenario not started yet) — try again next cycle */
     }
     setTimeout(poll, POLL_MS);
+  }
+
+  async function pollRainfallTelemetry() {
+    try {
+      const rainRes = await fetch(`${apiBase}/sensors/rainfall/current`);
+      if (rainRes.ok) {
+        const data = await rainRes.json();
+        const r = data.rainfall || {};
+        const rate = r.rainfall_rate_mm_h != null ? r.rainfall_rate_mm_h : 0.0;
+        const cumul = r.cumulative_rainfall_mm != null ? r.cumulative_rainfall_mm : 0.0;
+        const cls = r.classification || "NO_RAIN";
+        const sev = r.severity || "LOW";
+        const trend = r.trend || "STABLE";
+
+        const clsColor = cls === "EXTREME" ? "#ef4444" :
+                         cls === "VERY_HEAVY" ? "#f43f5e" :
+                         cls === "HEAVY" ? "#f97316" :
+                         cls === "MODERATE" ? "#eab308" :
+                         cls === "LIGHT" ? "#38bdf8" : "#94a3b8";
+
+        const elRate = document.getElementById("cmdRainfallRate");
+        const elRiskBadge = document.getElementById("cmdRainfallRiskBadge");
+        const elClassBadge = document.getElementById("cmdRainfallClassBadge");
+        const elTrendBadge = document.getElementById("cmdRainfallTrendBadge");
+        const elSummary = document.getElementById("cmdRainfallSummary");
+        const elCumul = document.getElementById("cmdRainfallCumul");
+        const elRoc = document.getElementById("cmdRainfallRoc");
+        const elStatus = document.getElementById("cmdRainfallStatusBadge");
+        const elConf = document.getElementById("cmdRainfallConfBadge");
+        const elFlood = document.getElementById("cmdRainfallCompoundFlood");
+        const elLandslide = document.getElementById("cmdRainfallCompoundLandslide");
+        const elBadges = document.getElementById("cmdRainfallEvidenceBadges");
+
+        if (elRate) {
+          elRate.textContent = rate.toFixed(1);
+          elRate.style.color = clsColor;
+        }
+        if (elRiskBadge) {
+          elRiskBadge.textContent = `${cls} (${rate.toFixed(1)} mm/h)`;
+          elRiskBadge.style.background = `${clsColor}22`;
+          elRiskBadge.style.color = clsColor;
+          elRiskBadge.style.borderColor = `${clsColor}66`;
+        }
+        if (elClassBadge) {
+          elClassBadge.textContent = cls;
+          elClassBadge.style.background = `${clsColor}22`;
+          elClassBadge.style.color = clsColor;
+          elClassBadge.style.borderColor = `${clsColor}66`;
+        }
+        if (elTrendBadge) {
+          elTrendBadge.textContent = trend;
+        }
+        if (elSummary) {
+          elSummary.textContent = `Precipitation intensity is ${cls} (${rate.toFixed(1)} mm/h). Cumulative: ${cumul.toFixed(1)} mm.`;
+        }
+        if (elCumul) {
+          elCumul.textContent = `${cumul.toFixed(1)} mm`;
+          elCumul.style.color = cumul >= 100.0 ? "#ef4444" : "#38bdf8";
+        }
+        if (elRoc) {
+          elRoc.textContent = `(Δ ${(r.rate_of_change || 0.0).toFixed(1)} mm/h/cyc)`;
+        }
+        if (elStatus) {
+          elStatus.textContent = r.status || "ONLINE";
+          elStatus.style.color = r.status === "ONLINE" ? "#22c55e" : "#ef4444";
+        }
+        if (elConf) {
+          elConf.textContent = `${Math.round((r.confidence || 0.98) * 100)}% Conf`;
+        }
+
+        if (elFlood) {
+          if (rate >= 30.0) {
+            elFlood.innerHTML = '🌊 Flash Flood Driver: <span style="color:#ef4444; font-weight:800;">ACTIVE CRITICAL</span>';
+          } else {
+            elFlood.innerHTML = '🌊 Flash Flood Driver: <span style="color:#94a3b8;">INACTIVE</span>';
+          }
+        }
+
+        if (elLandslide) {
+          if (rate >= 25.0) {
+            elLandslide.innerHTML = '⛰️ Landslide Driver: <span style="color:#f97316; font-weight:800;">ACTIVE ELEVATED</span>';
+          } else {
+            elLandslide.innerHTML = '⛰️ Landslide Driver: <span style="color:#94a3b8;">INACTIVE</span>';
+          }
+        }
+
+        if (elBadges) {
+          const badges = [];
+          if (rate >= 100.0) badges.push('<span class="badge" style="font-size:10px; background:rgba(239,68,68,0.2); color:#ef4444; font-weight:700;">🚨 CLOUDBURST</span>');
+          if (rate >= 50.0) badges.push('<span class="badge" style="font-size:10px; background:rgba(244,63,94,0.2); color:#f43f5e; font-weight:700;">⚠️ DOWNPOUR</span>');
+          if (cumul >= 100.0) badges.push('<span class="badge" style="font-size:10px; background:rgba(239,68,68,0.2); color:#ef4444; font-weight:700;">⚠️ CRITICAL ACCUMULATION</span>');
+          elBadges.innerHTML = badges.join(" ");
+        }
+      }
+    } catch (err) {
+      /* ignore transient errors */
+    }
+  }
+
+  async function pollCameraThermalTelemetry() {
+    try {
+      const camRes = await fetch(`${apiBase}/sensors/camera/current`);
+      const thmRes = await fetch(`${apiBase}/sensors/thermal/current`);
+      const corrRes = await fetch(`${apiBase}/sensors/camera-thermal/correlation?victim_id=V1`);
+
+      if (camRes.ok) {
+        const camData = await camRes.json();
+        const cam = camData.camera || {};
+        const elCamState = document.getElementById("cmdCameraState");
+        const elCamConf = document.getElementById("cmdCameraConfBadge");
+        const elCamPers = document.getElementById("cmdCameraPersonsBadge");
+        const elCamSub = document.getElementById("cmdCameraSub");
+
+        if (elCamState) elCamState.textContent = cam.detection_state || "NO_DETECTION";
+        if (elCamConf) elCamConf.textContent = `Conf: ${Math.round((cam.confidence || 0) * 100)}%`;
+        if (elCamPers) elCamPers.textContent = `${cam.person_count || 0} Pers`;
+        if (elCamSub) elCamSub.textContent = `Visibility: ${Math.round((cam.visibility || 1) * 100)}% · Occlusion: ${Math.round((cam.occlusion || 0) * 100)}%`;
+      }
+
+      if (thmRes.ok) {
+        const thmData = await thmRes.json();
+        const thm = thmData.thermal || {};
+        const elThmTemp = document.getElementById("cmdThermalTemp");
+        const elThmDelta = document.getElementById("cmdThermalDelta");
+        const elThmType = document.getElementById("cmdThermalTypeBadge");
+        const elThmConf = document.getElementById("cmdThermalConfBadge");
+        const elThmSub = document.getElementById("cmdThermalSub");
+
+        if (elThmTemp) elThmTemp.textContent = `${thm.estimated_temperature ? thm.estimated_temperature.toFixed(1) : '20.0'} °C`;
+        if (elThmDelta) elThmDelta.textContent = `(Δ ${thm.temperature_delta ? thm.temperature_delta.toFixed(1) : '0.0'}°C)`;
+        if (elThmType) {
+          elThmType.textContent = thm.detection_type || "NO_HEAT";
+          elThmType.style.background = thm.human_signature ? "rgba(34,197,94,0.15)" : (thm.fire_hotspot ? "rgba(239,68,68,0.15)" : "rgba(244,63,94,0.15)");
+          elThmType.style.color = thm.human_signature ? "#22c55e" : (thm.fire_hotspot ? "#ef4444" : "#f43f5e");
+        }
+        if (elThmConf) elThmConf.textContent = `Conf: ${Math.round((thm.thermal_confidence || 0) * 100)}%`;
+        if (elThmSub) elThmSub.textContent = `Smoke Penetration: High · Contrast: ${thm.thermal_contrast ? thm.thermal_contrast.toFixed(1) : '1.0'}x`;
+      }
+
+      if (corrRes.ok) {
+        const corrData = await corrRes.json();
+        const corr = corrData.correlation || {};
+        const elCase = document.getElementById("cmdCorrelationCase");
+        const elNarrative = document.getElementById("cmdCorrelationNarrative");
+        const elTokens = document.getElementById("cmdCorrelationTokens");
+
+        const caseColor = corr.correlation_case === "CASE_4_QUAD_SENSOR_CORROBORATED" ? "#22c55e" :
+                          corr.correlation_case === "CASE_1_STRONG_SURVIVOR" ? "#38bdf8" :
+                          corr.correlation_case === "CASE_2_POSSIBLE_FALSE_POSITIVE" ? "#f97316" :
+                          corr.correlation_case === "CASE_3_HIDDEN_OBSCURED_SURVIVOR" ? "#a855f7" : "#64748b";
+
+        if (elCase) {
+          elCase.textContent = `${corr.correlation_case || "CORRELATION_ANALYZING"} (${Math.round((corr.combined_confidence || 0) * 100)}%)`;
+          elCase.style.color = caseColor;
+        }
+        if (elNarrative) elNarrative.textContent = corr.explainable_summary || "Cross-modal sensor synergy nominal.";
+        if (elTokens) {
+          elTokens.innerHTML = (corr.evidence_tokens || []).map(t => `<span class="badge" style="font-size: 10px; background: rgba(56,189,248,0.15); color: #38bdf8; padding: 2px 6px; border-radius: 4px;">${escapeHtml(t)}</span>`).join("");
+        }
+      }
+    } catch (err) {
+      /* ignore transient errors */
+    }
   }
 
   async function pollPressureTelemetry() {
@@ -209,6 +375,85 @@
       }
     } catch (err) {
       /* ignore transient telemetry errors */
+    }
+  }
+
+  async function pollLandslideTelemetry() {
+    try {
+      const nodesRes = await fetch(`${apiBase}/hazards/landslide/nodes`);
+      if (nodesRes.ok) {
+        const data = await nodesRes.json();
+        const score = data.highest_risk_score || 0.0;
+        const level = data.overall_risk_level || "LOW";
+        const riskColor = level === "CRITICAL" ? "#ef4444" : (level === "HIGH" ? "#f97316" : (level === "MODERATE" ? "#eab308" : "#22c55e"));
+
+        const elScore = document.getElementById("cmdLandslideRiskScore");
+        const elBadge = document.getElementById("cmdLandslideRiskBadge");
+        const elState = document.getElementById("cmdLandslideStateBadge");
+        const elPersist = document.getElementById("cmdLandslidePersistBadge");
+        const elAction = document.getElementById("cmdLandslideAction");
+        const elNodesList = document.getElementById("cmdSlopeNodesList");
+        const elFactorsList = document.getElementById("cmdLandslideFactorsList");
+
+        if (elScore) {
+          elScore.textContent = score.toFixed(1);
+          elScore.style.color = riskColor;
+        }
+        if (elBadge) {
+          elBadge.textContent = `${level} (${score.toFixed(1)})`;
+          elBadge.style.background = `${riskColor}22`;
+          elBadge.style.color = riskColor;
+          elBadge.style.borderColor = `${riskColor}66`;
+        }
+        if (elAction) {
+          elAction.textContent = data.recommended_action || "Routine slope stability monitoring active.";
+        }
+
+        const nodes = data.nodes ? Object.values(data.nodes) : [];
+        if (nodes.length > 0) {
+          const firstNode = nodes[0];
+          if (elState) {
+            elState.textContent = firstNode.event_state || "NORMAL";
+            elState.style.color = riskColor;
+          }
+          if (elPersist) {
+            elPersist.textContent = `Persist: ${firstNode.persistence_cycles || 0} cyc`;
+          }
+        }
+
+        if (elNodesList && nodes.length > 0) {
+          elNodesList.innerHTML = nodes.map(n => `
+            <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.25); padding: 6px 10px; border-radius: 6px; font-size: 11px;">
+              <span style="font-weight: 700; color: var(--ink);">${escapeHtml(n.node_id)}</span>
+              <span>💧 ${n.soil_moisture_pct.toFixed(1)}% <span style="color:var(--ink-dim);">(${escapeHtml(n.moisture_trend)})</span></span>
+              <span>📐 ${n.tilt_angle_deg.toFixed(2)}° <span style="color:var(--ink-dim);">(${escapeHtml(n.tilt_trend)})</span></span>
+              <span class="badge" style="background: ${n.risk_level === 'CRITICAL' ? '#ef444422' : '#22c55e22'}; color: ${n.risk_level === 'CRITICAL' ? '#ef4444' : '#22c55e'}; font-size: 10px; padding: 1px 6px;">${n.landslide_risk_score}</span>
+            </div>
+          `).join("");
+        }
+
+        if (elFactorsList) {
+          const factors = [];
+          for (const n of nodes) {
+            if (n.contributing_factors) {
+              for (const f of n.contributing_factors) {
+                if (!factors.includes(f)) factors.push(f);
+              }
+            }
+          }
+          if (factors.length === 0) {
+            elFactorsList.innerHTML = `<li class="empty-note">Stable slope equilibrium within nominal thresholds.</li>`;
+          } else {
+            elFactorsList.innerHTML = factors.map(f => `
+              <li style="display: flex; align-items: center; gap: 6px; color: var(--ink);">
+                <span style="color: ${riskColor};">⚠️</span> ${escapeHtml(f)}
+              </li>
+            `).join("");
+          }
+        }
+      }
+    } catch (err) {
+      /* ignore transient polling errors */
     }
   }
 
