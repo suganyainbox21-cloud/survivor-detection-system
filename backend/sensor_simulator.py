@@ -50,8 +50,16 @@ from models import (
     SmokeLevel,
     GasSmokeReading,
     GasSmokeSensorInterface,
+    PressureTrend,
+    PressureDropSeverity,
+    PressureAnomalyLevel,
+    PressureConfig,
+    PRESSURE_CONFIG,
+    BarometricPressureReading,
+    BarometricPressureInterface,
 )
 from scenario_loader import SiteEnvironment
+from collections import deque
 
 
 # --------------------------------------------------------------------------- #
@@ -364,6 +372,133 @@ class GasSmokeSimulationAdapter(GasSmokeSensorInterface):
         )
 
 
+class BarometricPressureSimulationAdapter(BarometricPressureInterface):
+    """
+    Hardware-ready Simulation adapter implementing BarometricPressureInterface.
+    Provides realistic scenario-driven profiles, rate of change, trend detection,
+    and diagnostic health reporting for Barometric Pressure sensors (BMP280/BME280/Sim).
+    """
+    def __init__(
+        self,
+        sensor_id: str = "ENV-BARO-01",
+        device_id: str = "DEV-BARO-01",
+        location: Optional[GPSCoordinate] = None,
+        scenario_profile: str = "NORMAL_WEATHER",
+        initial_pressure_hpa: float = 1013.25,
+    ):
+        self.sensor_id = sensor_id
+        self.device_id = device_id
+        self.location = location or GPSCoordinate(latitude=32.3740, longitude=77.2490)
+        self.scenario_profile = scenario_profile
+        self.status = SensorHealthStatus.ONLINE
+        self.battery_pct = 99.0
+        self.signal_quality = 0.99
+        self.sampling_interval_s = PRESSURE_CONFIG.sampling_interval_seconds
+        
+        self._pressure_hpa = initial_pressure_hpa
+        self._prev_pressure_hpa = initial_pressure_hpa
+        self._rate_of_change = 0.0
+        self.history: list[BarometricPressureReading] = []
+        self._history_deque: deque[float] = deque(maxlen=PRESSURE_CONFIG.history_window_size)
+        self._history_deque.append(initial_pressure_hpa)
+
+    def set_status(self, status: SensorHealthStatus) -> None:
+        self.status = status
+
+    def set_sampling_interval(self, seconds: float) -> None:
+        self.sampling_interval_s = seconds
+
+    def set_scenario_profile(self, profile: str) -> None:
+        self.scenario_profile = profile
+
+    def step(self, rng: Optional[random.Random] = None) -> BarometricPressureReading:
+        r = rng or random
+        self._prev_pressure_hpa = self._pressure_hpa
+        prof = self.scenario_profile.upper()
+
+        if prof in ("NORMAL", "NORMAL_WEATHER"):
+            noise = r.uniform(-0.4, 0.4)
+            self._pressure_hpa = max(1008.0, min(1018.0, self._pressure_hpa * 0.7 + 1013.25 * 0.3 + noise))
+        elif prof in ("FALLING", "FALLING_PRESSURE"):
+            self._pressure_hpa = max(998.0, self._pressure_hpa - r.uniform(1.5, 2.5))
+        elif prof in ("RAPID", "RAPID_PRESSURE_DROP", "RAPID_DROP"):
+            self._pressure_hpa = max(980.0, self._pressure_hpa - r.uniform(3.5, 5.0))
+        elif prof in ("CYCLONE", "SEVERE_CYCLONE"):
+            self._pressure_hpa = max(955.0, self._pressure_hpa - r.uniform(4.0, 7.5))
+        elif prof in ("STORM_SURGE", "STORM"):
+            self._pressure_hpa = max(965.0, self._pressure_hpa - r.uniform(3.0, 6.0))
+        elif prof in ("FLOOD", "FLOOD_WEATHER"):
+            self._pressure_hpa = max(990.0, self._pressure_hpa - r.uniform(0.8, 2.0))
+        elif prof in ("MULTI_HAZARD", "MULTI_HAZARD_DISASTER"):
+            self._pressure_hpa = max(960.0, self._pressure_hpa - r.uniform(2.5, 5.5))
+        else:
+            self._pressure_hpa = max(990.0, min(1030.0, self._pressure_hpa + r.uniform(-0.5, 0.5)))
+
+        self._rate_of_change = round(self._pressure_hpa - self._prev_pressure_hpa, 3)
+        self._history_deque.append(self._pressure_hpa)
+
+        return self.read_sensor()
+
+    def read_sensor(self) -> BarometricPressureReading:
+        rate = self._rate_of_change
+        cum_drop = (self._history_deque[0] - self._pressure_hpa) if len(self._history_deque) > 1 else abs(rate)
+
+        if rate <= -PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle or (rate <= 0 and cum_drop >= PRESSURE_CONFIG.anomaly_absolute_drop_hpa):
+            trend = PressureTrend.RAPIDLY_FALLING
+        elif rate <= -PRESSURE_CONFIG.falling_threshold_hpa_per_cycle or (rate <= 0 and cum_drop >= 4.0):
+            trend = PressureTrend.FALLING
+        elif rate >= PRESSURE_CONFIG.rapid_rising_threshold_hpa_per_cycle:
+            trend = PressureTrend.RAPIDLY_RISING
+        elif rate >= PRESSURE_CONFIG.rising_threshold_hpa_per_cycle:
+            trend = PressureTrend.RISING
+        else:
+            trend = PressureTrend.STABLE
+        if self._pressure_hpa <= PRESSURE_CONFIG.critical_plunge_threshold_hpa or rate <= -6.0 or cum_drop >= PRESSURE_CONFIG.critical_drop_threshold_hpa:
+            drop_severity = PressureDropSeverity.CRITICAL_DROP
+            anomaly_level = PressureAnomalyLevel.CRITICAL
+        elif self._pressure_hpa <= PRESSURE_CONFIG.severe_cyclone_threshold_hpa or rate <= -PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle or cum_drop >= PRESSURE_CONFIG.anomaly_absolute_drop_hpa:
+            drop_severity = PressureDropSeverity.RAPID_DROP
+            anomaly_level = PressureAnomalyLevel.ABNORMAL
+        elif rate <= -PRESSURE_CONFIG.falling_threshold_hpa_per_cycle or cum_drop >= 4.0:
+            drop_severity = PressureDropSeverity.SIGNIFICANT_DROP
+            anomaly_level = PressureAnomalyLevel.NORMAL
+        else:
+            drop_severity = PressureDropSeverity.NORMAL
+            anomaly_level = PressureAnomalyLevel.NORMAL
+
+        reading = BarometricPressureReading(
+            sensor_id=self.sensor_id,
+            device_id=self.device_id,
+            pressure_hpa=round(self._pressure_hpa, 2),
+            unit="hPa",
+            rate_of_change=self._rate_of_change,
+            trend=trend,
+            drop_severity=drop_severity,
+            anomaly_level=anomaly_level,
+            location=self.location,
+            status=self.status,
+            confidence=0.99 if self.status == SensorHealthStatus.ONLINE else (0.5 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            quality=self.signal_quality,
+            metadata={"mode": "SIMULATED"},
+        )
+        self.history.append(reading)
+        if len(self.history) > 100:
+            self.history.pop(0)
+        return reading
+
+    def get_health(self) -> SensorHealth:
+        from datetime import datetime, timezone
+        return SensorHealth(
+            sensor_id=self.sensor_id,
+            sensor_type=SensorType.BAROMETRIC_PRESSURE,
+            status=self.status,
+            battery_pct=round(self.battery_pct, 1),
+            signal_quality=round(self.signal_quality, 2),
+            error_message="Sensor offline / atmospheric communication loss" if self.status == SensorHealthStatus.OFFLINE else None,
+            last_heartbeat=datetime.now(timezone.utc).isoformat(),
+        )
+
+
 class SensorSimulator:
     """
     Drives per-cycle sensor reading generation for a set of victims.
@@ -425,6 +560,13 @@ class SensorSimulator:
             location=getattr(self.site_environment, "site_location", None) or GPSCoordinate(latitude=32.3740, longitude=77.2490),
             initial_gas_ppm=self._gas_ppm if self._gas_ppm > 0 else 10.0,
             initial_smoke_pct=self._smoke_pct if self._smoke_pct > 0 else 5.0,
+        )
+        self.barometric_adapter = BarometricPressureSimulationAdapter(
+            sensor_id="ENV-BARO-01",
+            device_id="DEV-BARO-01",
+            location=getattr(self.site_environment, "site_location", None) or GPSCoordinate(latitude=32.3740, longitude=77.2490),
+            scenario_profile="NORMAL_WEATHER",
+            initial_pressure_hpa=self._pressure_hpa if self._pressure_hpa > 0 else 1013.25,
         )
 
     # ------------------------------------------------------------------- #
@@ -1166,6 +1308,13 @@ class SensorSimulator:
             initial_gas_ppm=self._gas_ppm if self._gas_ppm > 0 else 10.0,
             initial_smoke_pct=self._smoke_pct if self._smoke_pct > 0 else 5.0,
         )
+        self.barometric_adapter = BarometricPressureSimulationAdapter(
+            sensor_id="ENV-BARO-01",
+            device_id="DEV-BARO-01",
+            location=getattr(self.site_environment, "site_location", None) or GPSCoordinate(latitude=32.3740, longitude=77.2490),
+            scenario_profile="NORMAL_WEATHER",
+            initial_pressure_hpa=self._pressure_hpa if self._pressure_hpa > 0 else 1013.25,
+        )
 
     def gas_smoke_report(self) -> dict:
         """Structured comprehensive report from the gas/smoke module."""
@@ -1178,4 +1327,15 @@ class SensorSimulator:
         self.gas_smoke_adapter._gas_concentration = getattr(self, "_gas_ppm", self.gas_smoke_adapter._gas_concentration)
         self.gas_smoke_adapter._smoke_density_pct = getattr(self, "_smoke_pct", self.gas_smoke_adapter._smoke_density_pct)
         reading = self.gas_smoke_adapter.step(self.rng)
+        return [reading]
+
+    def barometric_pressure_report(self) -> dict:
+        """Structured comprehensive report from the barometric pressure module."""
+        reading = self.barometric_adapter.read_sensor()
+        return reading.to_dict()
+
+    def generate_barometric_readings(self) -> list[BarometricPressureReading]:
+        """Generate one cycle of validated barometric pressure readings."""
+        reading = self.barometric_adapter.step(self.rng)
+        self._pressure_hpa = reading.pressure_hpa
         return [reading]

@@ -81,6 +81,41 @@
       <div id="cmdMemberList" class="cmd-member-list"></div>
     </section>
 
+    <!-- Barometric Pressure & Atmospheric Intelligence Panel -->
+    <section class="panel commander-pressure-panel" id="cmdPressurePanel">
+      <div class="panel-head">
+        <h2>🌤️ Barometric Pressure &amp; Atmospheric Intelligence</h2>
+        <span class="badge" id="cmdPressureModeBadge">SIMULATED</span>
+      </div>
+      <div class="pressure-widget-grid">
+        <div class="pressure-stat-card">
+          <div class="stat-card-title">ATMOSPHERIC PRESSURE</div>
+          <div class="pressure-val-row">
+            <span class="pressure-val-large" id="cmdPressureVal">--</span>
+            <span class="pressure-val-unit">hPa</span>
+          </div>
+          <div class="pressure-badges-row">
+            <span class="badge-pressure-trend trend-stable" id="cmdPressureTrend">STABLE</span>
+            <span class="badge" id="cmdPressureStatus">ONLINE</span>
+          </div>
+          <div class="stat-card-sub" id="cmdPressureRate">Rate: 0.0 hPa/cycle</div>
+        </div>
+
+        <div class="pressure-chart-container">
+          <div class="stat-card-title">PRESSURE TIME-SERIES (hPa vs TIME)</div>
+          <svg id="cmdPressureSvg" viewBox="0 0 500 160" class="pressure-chart-svg"></svg>
+        </div>
+
+        <div class="pressure-evidence-card">
+          <div class="stat-card-title">CONFIDENCE &amp; SCENARIO EVIDENCE</div>
+          <div class="stat-card-sub" id="cmdConfidenceScore">Confidence Score: --%</div>
+          <ul class="pressure-evidence-list" id="cmdEvidenceList">
+            <li class="pressure-evidence-item">Awaiting live telemetry cycle...</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <section class="panel commander-assign-form-panel" id="cmdAssignFormPanel">
       <div class="panel-head"><h2>📋 Assign Rescue Member</h2></div>
 

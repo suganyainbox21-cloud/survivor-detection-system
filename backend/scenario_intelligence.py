@@ -33,6 +33,12 @@ from models import (
     GasConcentrationLevel,
     SmokeLevel,
     GasSmokeReading,
+    PressureTrend,
+    PressureDropSeverity,
+    PressureAnomalyLevel,
+    PressureConfig,
+    PRESSURE_CONFIG,
+    BarometricPressureReading,
 )
 from scenarios_master import DISASTER_SCENARIOS, get_scenario_by_id
 import db
@@ -43,6 +49,131 @@ import db
 # --------------------------------------------------------------------------- #
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# --------------------------------------------------------------------------- #
+# Barometric Pressure Dedicated Analyzer
+# --------------------------------------------------------------------------- #
+class BarometricPressureAnalyzer:
+    """
+    Dedicated analyzer for Barometric Pressure environmental monitoring.
+    Performs:
+    - Strict input validation (rejects NaN, Inf, negative, impossible values)
+    - Rate of change & time-series trend analysis (STABLE, RISING, FALLING, RAPIDLY_FALLING, RAPIDLY_RISING)
+    - Pressure drop severity classification (NORMAL, SIGNIFICANT_DROP, RAPID_DROP, CRITICAL_DROP)
+    - Statistical & physical anomaly detection (NORMAL, ABNORMAL, CRITICAL)
+    - Sensor health & offline handling (OFFLINE -> UNAVAILABLE, confidence penalty)
+    """
+    def __init__(self, window_size: int = PRESSURE_CONFIG.history_window_size):
+        self._history: deque[float] = deque(maxlen=window_size)
+        self._window_size = window_size
+
+    def validate_reading(self, reading: Any) -> bool:
+        if reading is None:
+            return False
+        if hasattr(reading, "validate"):
+            return reading.validate()
+        if isinstance(reading, dict):
+            p = reading.get("pressure_hpa") or reading.get("barometric_pressure_hpa")
+            if p is None:
+                return False
+            try:
+                p_f = float(p)
+                if math.isnan(p_f) or math.isinf(p_f):
+                    return False
+                if p_f < PRESSURE_CONFIG.min_pressure_hpa or p_f > PRESSURE_CONFIG.max_pressure_hpa:
+                    return False
+                return True
+            except (ValueError, TypeError):
+                return False
+        return False
+
+    def analyze(
+        self,
+        pressure_hpa: float,
+        status: SensorHealthStatus = SensorHealthStatus.ONLINE,
+        elapsed_cycles: float = 1.0,
+    ) -> Dict[str, Any]:
+        if status in (SensorHealthStatus.OFFLINE, SensorHealthStatus.ERROR):
+            return {
+                "available": False,
+                "status": status.value if hasattr(status, "value") else str(status),
+                "pressure_hpa": "UNAVAILABLE",
+                "unit": "hPa",
+                "warning": "Barometric pressure detection unavailable",
+                "trend": "UNAVAILABLE",
+                "rate_of_change": 0.0,
+                "drop_severity": "UNKNOWN",
+                "anomaly_state": "UNKNOWN",
+                "confidence_penalty": 0.25,
+            }
+
+        prev_pressure = self._history[-1] if self._history else pressure_hpa
+        self._history.append(pressure_hpa)
+
+        diff = pressure_hpa - prev_pressure
+        rate = diff / max(elapsed_cycles, 0.1)
+
+        # Multi-sample trend analysis
+        if rate <= -PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle:
+            trend = PressureTrend.RAPIDLY_FALLING
+        elif rate <= -PRESSURE_CONFIG.falling_threshold_hpa_per_cycle:
+            trend = PressureTrend.FALLING
+        elif rate >= PRESSURE_CONFIG.rapid_rising_threshold_hpa_per_cycle:
+            trend = PressureTrend.RAPIDLY_RISING
+        elif rate >= PRESSURE_CONFIG.rising_threshold_hpa_per_cycle:
+            trend = PressureTrend.RISING
+        else:
+            trend = PressureTrend.STABLE
+
+        # If we have multiple historical readings, verify multi-step trajectory
+        if len(self._history) >= 3:
+            samples = list(self._history)
+            overall_diff = samples[-1] - samples[0]
+            if overall_diff <= -PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle * 2:
+                trend = PressureTrend.RAPIDLY_FALLING
+            elif overall_diff <= -PRESSURE_CONFIG.falling_threshold_hpa_per_cycle:
+                if trend == PressureTrend.STABLE:
+                    trend = PressureTrend.FALLING
+            elif overall_diff >= PRESSURE_CONFIG.rapid_rising_threshold_hpa_per_cycle * 2:
+                trend = PressureTrend.RAPIDLY_RISING
+            elif overall_diff >= PRESSURE_CONFIG.rising_threshold_hpa_per_cycle:
+                if trend == PressureTrend.STABLE:
+                    trend = PressureTrend.RISING
+
+        # Drop severity & anomaly detection
+        cum_drop = (self._history[0] - pressure_hpa) if len(self._history) > 1 else abs(rate)
+        if pressure_hpa <= PRESSURE_CONFIG.critical_plunge_threshold_hpa or rate <= -6.0 or cum_drop >= PRESSURE_CONFIG.critical_drop_threshold_hpa:
+            drop_sev = PressureDropSeverity.CRITICAL_DROP
+            anomaly_state = PressureAnomalyLevel.CRITICAL
+        elif pressure_hpa <= PRESSURE_CONFIG.severe_cyclone_threshold_hpa or rate <= -PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle or cum_drop >= PRESSURE_CONFIG.anomaly_absolute_drop_hpa:
+            drop_sev = PressureDropSeverity.RAPID_DROP
+            anomaly_state = PressureAnomalyLevel.ABNORMAL
+        elif rate <= -PRESSURE_CONFIG.falling_threshold_hpa_per_cycle or cum_drop >= 4.0:
+            drop_sev = PressureDropSeverity.SIGNIFICANT_DROP
+            anomaly_state = PressureAnomalyLevel.NORMAL
+        else:
+            drop_sev = PressureDropSeverity.NORMAL
+            anomaly_state = PressureAnomalyLevel.NORMAL
+
+        return {
+            "available": True,
+            "status": status.value if hasattr(status, "value") else str(status),
+            "pressure_hpa": round(pressure_hpa, 2),
+            "unit": "hPa",
+            "previous_pressure_hpa": round(prev_pressure, 2),
+            "pressure_difference": round(diff, 3),
+            "rate_of_change": round(rate, 3),
+            "rate_unit": f"hPa/{PRESSURE_CONFIG.rate_calculation_unit}",
+            "trend": trend.value,
+            "drop_severity": drop_sev.value,
+            "anomaly_state": anomaly_state.value,
+            "history_samples": len(self._history),
+            "confidence_penalty": 0.0,
+        }
+
+    def reset(self):
+        self._history.clear()
 
 
 # --------------------------------------------------------------------------- #
@@ -547,17 +678,79 @@ class SensorEvidenceExtractor:
                 description=f"Smoke density is surging rapidly (+{smoke_trend.rate_of_change_per_cycle} %/cycle).",
             ))
 
-        # 4. Barometric Pressure Drop Evidence (Cyclone / Storm)
+        # 4. Barometric Pressure Drop & Weather Front Evidence
         baro_hpa = float(env_report.get("barometric_pressure_hpa", 1013.25))
-        if baro_hpa <= 990.0:
+        baro_trend = trend_map.get(SensorType.BAROMETRIC_PRESSURE)
+        baro_status = env_report.get("barometric_status", "ONLINE")
+
+        if baro_status in ("OFFLINE", "ERROR"):
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.BAROMETRIC_PRESSURE,
-                observed_value=baro_hpa,
-                threshold_triggered="<= 990.0 hPa",
-                evidence_label="SEVERE_BAROMETRIC_PRESSURE_DROP",
-                confidence=0.98,
-                description=f"Atmospheric pressure plunged to {baro_hpa} hPa.",
+                observed_value=0.0,
+                threshold_triggered="OFFLINE / SENSOR ERROR",
+                evidence_label="BAROMETRIC_SENSOR_OFFLINE",
+                confidence=0.50,
+                description="Barometric pressure probe is OFFLINE; environmental confidence penalty applied.",
             ))
+        else:
+            if baro_hpa <= PRESSURE_CONFIG.critical_plunge_threshold_hpa:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.BAROMETRIC_PRESSURE,
+                    observed_value=baro_hpa,
+                    threshold_triggered=f"<= {PRESSURE_CONFIG.critical_plunge_threshold_hpa} hPa",
+                    evidence_label="CRITICAL_BAROMETRIC_PRESSURE_PLUNGE",
+                    confidence=0.99,
+                    description=f"Atmospheric pressure plunged critically to {baro_hpa} hPa (severe cyclonic / storm surge threshold).",
+                ))
+            if baro_hpa <= PRESSURE_CONFIG.severe_cyclone_threshold_hpa:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.BAROMETRIC_PRESSURE,
+                    observed_value=baro_hpa,
+                    threshold_triggered=f"<= {PRESSURE_CONFIG.severe_cyclone_threshold_hpa} hPa",
+                    evidence_label="SEVERE_BAROMETRIC_PRESSURE_DROP",
+                    confidence=0.98,
+                    description=f"Atmospheric pressure plunged to {baro_hpa} hPa.",
+                ))
+            elif baro_hpa <= 1004.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.BAROMETRIC_PRESSURE,
+                    observed_value=baro_hpa,
+                    threshold_triggered="<= 1004.0 hPa",
+                    evidence_label="BAROMETRIC_PRESSURE_FALLING",
+                    confidence=0.92,
+                    description=f"Barometric pressure is falling ({baro_hpa} hPa), indicating approaching weather front.",
+                ))
+            else:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.BAROMETRIC_PRESSURE,
+                    observed_value=baro_hpa,
+                    threshold_triggered="1008 - 1018 hPa",
+                    evidence_label="BAROMETRIC_PRESSURE_NORMAL",
+                    confidence=0.95,
+                    description=f"Atmospheric pressure is nominal ({baro_hpa} hPa).",
+                ))
+
+            if baro_trend and baro_trend.rate_of_change_per_cycle <= -PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.BAROMETRIC_PRESSURE,
+                    observed_value=baro_trend.rate_of_change_per_cycle,
+                    threshold_triggered=f"<= -{PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle} hPa/cycle drop",
+                    evidence_label="RAPID_PRESSURE_DROP_DETECTED",
+                    confidence=0.96,
+                    description=f"Atmospheric pressure is falling rapidly ({baro_trend.rate_of_change_per_cycle} hPa/cycle).",
+                ))
+
+            # Correlated weather deterioration (falling pressure + heavy rainfall/wind)
+            rain_mm = float(env_report.get("rainfall_mm_hr", 0.0))
+            if (baro_hpa <= 1004.0 or (baro_trend and baro_trend.rate_of_change_per_cycle <= -2.0)) and rain_mm >= 15.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.BAROMETRIC_PRESSURE,
+                    observed_value=baro_hpa,
+                    threshold_triggered="Low Pressure + Heavy Rainfall",
+                    evidence_label="PRESSURE_WEATHER_DETERIORATION",
+                    confidence=0.97,
+                    description=f"Correlated weather deterioration: falling pressure ({baro_hpa} hPa) combined with {rain_mm} mm/hr precipitation.",
+                ))
 
         # 5. Rainfall & Soil Moisture Evidence (Landslide / Cloudburst)
         rain_mm_hr = float(env_report.get("rainfall_mm_hr", 0.0))
@@ -1058,6 +1251,42 @@ class AlertLifecycleManager:
                     severity="CRITICAL",
                     confidence_pct=98.0,
                     evidence_summary="Survivor vital signs detected within critical toxic gas / dense smoke plume.",
+                )
+
+        # 4. Dedicated Barometric Pressure & Weather Warnings
+        for ev in evidence:
+            if ev.evidence_label in ("CRITICAL_BAROMETRIC_PRESSURE_PLUNGE", "SEVERE_BAROMETRIC_PRESSURE_DROP"):
+                alert_key = f"{session_id}-pressure-severe-drop"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="barometric_pressure_drop",
+                    alert_title="WEATHER ALERT: SEVERE BAROMETRIC PRESSURE DROP",
+                    severity="HIGH" if ev.evidence_label == "SEVERE_BAROMETRIC_PRESSURE_DROP" else "CRITICAL",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "RAPID_PRESSURE_DROP_DETECTED":
+                alert_key = f"{session_id}-pressure-rapid-drop"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="rapid_pressure_drop",
+                    alert_title="METEOROLOGICAL WARNING: RAPID PRESSURE PLUNGE",
+                    severity="HIGH",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
+                )
+            elif ev.evidence_label == "PRESSURE_WEATHER_DETERIORATION":
+                alert_key = f"{session_id}-pressure-weather-deterioration"
+                db.upsert_active_alert(
+                    alert_key=alert_key,
+                    session_id=session_id,
+                    hazard_type="weather_deterioration",
+                    alert_title="WEATHER WARNING: ADVERSE CYCLONIC CONDITIONS",
+                    severity="HIGH",
+                    confidence_pct=ev.confidence * 100.0,
+                    evidence_summary=ev.description,
                 )
 
         # Retrieve active alerts from DB

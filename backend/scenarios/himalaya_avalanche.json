@@ -11,17 +11,17 @@
   "rescue_teams": [
     {
       "team_id": "ALPHA",
-      "team_name": "Alpha - SAR Dog Team",
+      "team_name": "Rescue Team Alpha",
       "lat_offset": -0.0008,
       "lon_offset": -0.0006,
-      "members": 3
+      "members": 2
     },
     {
       "team_id": "BRAVO",
-      "team_name": "Bravo - Medical Extraction Team",
+      "team_name": "Rescue Team Bravo",
       "lat_offset": 0.001,
       "lon_offset": -0.0009,
-      "members": 4
+      "members": 2
     }
   ],
   "site_environment": {

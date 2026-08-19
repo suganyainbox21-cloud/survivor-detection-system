@@ -234,6 +234,53 @@
 
       </section>
 
+      <!-- BAROMETRIC PRESSURE SIMULATION CONTROL -->
+      <section class="admin-card">
+        <div class="admin-card-head">
+          <h3 class="admin-card-title">🌤️ Barometric Pressure Simulation &amp; Test Profiles</h3>
+          <p class="admin-card-subtitle">Select deterministic meteorological pressure profiles to test atmospheric drop and cyclone fusion.</p>
+        </div>
+
+        <form id="pressureProfileForm" style="margin-bottom: 16px;">
+          <div class="form-group">
+            <label class="form-label" for="pressureProfileSelect">Active Meteorological Profile:</label>
+            <div style="display: flex; gap: 8px;">
+              <select id="pressureProfileSelect" class="form-select">
+                <option value="NORMAL_WEATHER">☀️ Normal Weather (1010 - 1014 hPa)</option>
+                <option value="FALLING_PRESSURE">📉 Falling Pressure Front (~1004 hPa)</option>
+                <option value="RAPID_PRESSURE_DROP">⚡ Rapid Pressure Drop (~996 hPa)</option>
+                <option value="CYCLONE">🌀 Cyclone Atmospheric Plunge (~975 hPa)</option>
+                <option value="STORM_SURGE">🌊 Storm Surge Atmospheric Dip (~982 hPa)</option>
+                <option value="FLOOD_WEATHER">🌧️ Flood Weather Correlated (~998 hPa)</option>
+                <option value="MULTI_HAZARD">⚠️ Multi-Hazard Compound Profile</option>
+              </select>
+              <button type="submit" class="btn btn-primary" style="white-space: nowrap;">⚡ Apply Profile</button>
+            </div>
+          </div>
+          <div id="pressureProfileMsg" class="admin-msg-box"></div>
+        </form>
+
+        <form id="manualPressureForm">
+          <label class="form-label" style="margin-bottom: 6px;">Manual Pressure Ingestion (IoT Test):</label>
+          <div class="form-grid-2" style="margin-bottom: 8px;">
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label" for="manPressureVal" style="font-size: 11px;">Pressure (hPa)</label>
+              <input type="number" id="manPressureVal" class="form-input" min="850" max="1100" step="0.1" value="1013.2" required>
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label" for="manPressureStatus" style="font-size: 11px;">Sensor Status</label>
+              <select id="manPressureStatus" class="form-select">
+                <option value="ONLINE">ONLINE</option>
+                <option value="DEGRADED">DEGRADED</option>
+                <option value="OFFLINE">OFFLINE</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-secondary" style="width: 100%;">📡 Ingest Custom Reading</button>
+          <div id="manualPressureMsg" class="admin-msg-box"></div>
+        </form>
+      </section>
+
     </div>
 
     <!-- LEDGER QUICK LINKS -->

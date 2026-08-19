@@ -34,18 +34,18 @@
   },
   "rescue_teams": [
     {
-      "team_id": "DELTA",
-      "team_name": "Delta - Heavy Rescue & Breaching Team",
-      "lat_offset": -0.0006,
-      "lon_offset": 0.0009,
-      "members": 5
+      "team_id": "ALPHA",
+      "team_name": "Rescue Team Alpha",
+      "lat_offset": -0.0008,
+      "lon_offset": -0.0006,
+      "members": 2
     },
     {
-      "team_id": "ECHO",
-      "team_name": "Echo - K9 & Medical Team",
-      "lat_offset": 0.0007,
-      "lon_offset": 0.0005,
-      "members": 3
+      "team_id": "BRAVO",
+      "team_name": "Rescue Team Bravo",
+      "lat_offset": 0.001,
+      "lon_offset": -0.0009,
+      "members": 2
     }
   ],
   "victims": [

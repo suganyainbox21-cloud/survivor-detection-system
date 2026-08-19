@@ -216,6 +216,49 @@
     });
   }
 
+  // ------------------------------------------------------------------ //
+  // Barometric Pressure Testing Handlers
+  // ------------------------------------------------------------------ //
+
+  const pressureProfileForm = document.getElementById("pressureProfileForm");
+  const pressureProfileSelect = document.getElementById("pressureProfileSelect");
+  const pressureProfileMsg = document.getElementById("pressureProfileMsg");
+  const manualPressureForm = document.getElementById("manualPressureForm");
+  const manualPressureMsg = document.getElementById("manualPressureMsg");
+
+  if (pressureProfileForm) {
+    pressureProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const profile = pressureProfileSelect.value;
+      try {
+        await TestingCommon.testingFetch("/sensors/pressure/profile", {
+          method: "POST",
+          body: JSON.stringify({ profile }),
+        });
+        showMessage(pressureProfileMsg, `Applied meteorological profile: ${profile}`);
+      } catch (err) {
+        showMessage(pressureProfileMsg, err.message, true);
+      }
+    });
+  }
+
+  if (manualPressureForm) {
+    manualPressureForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pressure_hpa = parseFloat(document.getElementById("manPressureVal").value);
+      const status = document.getElementById("manPressureStatus").value;
+      try {
+        const res = await TestingCommon.testingFetch("/sensors/pressure/readings", {
+          method: "POST",
+          body: JSON.stringify({ pressure_hpa, status }),
+        });
+        showMessage(manualPressureMsg, `Ingested ${pressure_hpa} hPa (Status: ${status}, Trend: ${res.reading.trend})`);
+      } catch (err) {
+        showMessage(manualPressureMsg, err.message, true);
+      }
+    });
+  }
+
   // Initialize
   fetchTestingStats();
   pollRescueStatus();

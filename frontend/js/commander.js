@@ -114,10 +114,18 @@
     confirmText: document.getElementById("cmdConfirmText"),
     formAssignBtn: document.getElementById("cmdFormAssignBtn"),
     formResult: document.getElementById("cmdFormResult"),
+    pressureVal: document.getElementById("cmdPressureVal"),
+    pressureTrend: document.getElementById("cmdPressureTrend"),
+    pressureStatus: document.getElementById("cmdPressureStatus"),
+    pressureRate: document.getElementById("cmdPressureRate"),
+    pressureModeBadge: document.getElementById("cmdPressureModeBadge"),
+    pressureSvg: document.getElementById("cmdPressureSvg"),
+    confidenceScore: document.getElementById("cmdConfidenceScore"),
+    evidenceList: document.getElementById("cmdEvidenceList"),
   };
 
   // ------------------------------------------------------------------ //
-  // Polling: GET /commander/overview
+  // Polling: GET /commander/overview & Barometric Pressure
   // ------------------------------------------------------------------ //
 
   async function poll() {
@@ -135,10 +143,136 @@
           showArrivalToast(`✅ ${arrived.callsign} reached ${arrived.assigned_victim_id}!`);
         }
       }
+
+      await pollPressureTelemetry();
     } catch (e) {
       /* transient poll failure (network hiccup, scenario not started yet) — try again next cycle */
     }
     setTimeout(poll, POLL_MS);
+  }
+
+  async function pollPressureTelemetry() {
+    try {
+      // 1. Fetch current pressure reading
+      const curRes = await fetch(`${apiBase}/sensors/pressure/current`);
+      if (curRes.ok) {
+        const curData = await curRes.json();
+        const p = curData.pressure || {};
+        if (el.pressureVal) el.pressureVal.textContent = p.pressure_hpa != null ? p.pressure_hpa.toFixed(1) : "--";
+        if (el.pressureRate) el.pressureRate.textContent = `Rate: ${p.rate_of_change != null ? (p.rate_of_change > 0 ? "+" : "") + p.rate_of_change.toFixed(2) : "0.0"} hPa/cycle`;
+
+        if (el.pressureTrend) {
+          const tr = p.trend || "STABLE";
+          el.pressureTrend.textContent = tr.replace(/_/g, " ");
+          el.pressureTrend.className = "badge-pressure-trend " + (
+            tr === "RAPIDLY_FALLING" ? "trend-rapidly-falling" :
+            tr === "FALLING" ? "trend-falling" :
+            tr === "RAPIDLY_RISING" ? "trend-rapidly-rising" :
+            tr === "RISING" ? "trend-rising" : "trend-stable"
+          );
+        }
+
+        if (el.pressureStatus) {
+          el.pressureStatus.textContent = p.status || "ONLINE";
+          el.pressureStatus.className = `badge status-pill-${(p.status || "online").toLowerCase()}`;
+        }
+      }
+
+      // 2. Fetch history for SVG chart
+      const histRes = await fetch(`${apiBase}/sensors/pressure/history?limit=30`);
+      if (histRes.ok) {
+        const histData = await histRes.json();
+        renderPressureChart(histData.history || []);
+      }
+
+      // 3. Fetch scenario assessment for explainable evidence
+      const assessRes = await fetch(`${apiBase}/scenario/assessment`);
+      if (assessRes.ok) {
+        const assessData = await assessRes.json();
+        if (el.confidenceScore) {
+          el.confidenceScore.textContent = `Confidence Score: ${assessData.confidence_pct != null ? assessData.confidence_pct.toFixed(1) : "--"}% (${assessData.overall_risk || "LOW"} RISK)`;
+        }
+        if (el.evidenceList) {
+          el.evidenceList.innerHTML = "";
+          const evList = assessData.active_evidence || [];
+          if (evList.length === 0) {
+            el.evidenceList.innerHTML = `<li class="pressure-evidence-item">Atmospheric conditions nominal; no active warnings.</li>`;
+          } else {
+            for (const ev of evList) {
+              const li = document.createElement("li");
+              li.className = "pressure-evidence-item";
+              li.textContent = `🔍 ${ev.evidence_label}: ${ev.description} (Conf: ${(ev.confidence * 100).toFixed(0)}%)`;
+              el.evidenceList.appendChild(li);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      /* ignore transient telemetry errors */
+    }
+  }
+
+  function renderPressureChart(history) {
+    if (!el.pressureSvg) return;
+    const svg = el.pressureSvg;
+    svg.innerHTML = "";
+
+    if (!history || history.length === 0) {
+      const txt = svgEl("text", { x: "250", y: "80", "text-anchor": "middle", fill: "#8a96a3", "font-size": "12" });
+      txt.textContent = "Awaiting pressure history data...";
+      svg.appendChild(txt);
+      return;
+    }
+
+    const W = 500, H = 160;
+    const padL = 45, padR = 25, padT = 20, padB = 25;
+    const chartW = W - padL - padR;
+    const chartH = H - padT - padB;
+
+    const values = history.map(h => parseFloat(h.pressure_hpa)).filter(v => !isNaN(v));
+    if (values.length === 0) return;
+
+    let minP = Math.min(...values);
+    let maxP = Math.max(...values);
+    if (maxP - minP < 4) {
+      minP -= 2;
+      maxP += 2;
+    }
+
+    // Grid lines
+    for (let i = 0; i <= 3; i++) {
+      const yVal = minP + (i / 3) * (maxP - minP);
+      const y = padT + chartH - (i / 3) * chartH;
+      const line = svgEl("line", { x1: padL, y1: y, x2: padL + chartW, y2: y, stroke: "#e2e8f0", "stroke-dasharray": "3 3" });
+      const lbl = svgEl("text", { x: padL - 6, y: y + 4, "text-anchor": "end", fill: "#64748b", "font-size": "10", "font-family": "monospace" });
+      lbl.textContent = yVal.toFixed(0);
+      svg.appendChild(line);
+      svg.appendChild(lbl);
+    }
+
+    // Points & Path
+    const points = values.map((val, idx) => {
+      const x = padL + (idx / Math.max(values.length - 1, 1)) * chartW;
+      const y = padT + chartH - ((val - minP) / (maxP - minP)) * chartH;
+      return { x, y, val };
+    });
+
+    const d = points.map((pt, i) => (i === 0 ? `M ${pt.x} ${pt.y}` : `L ${pt.x} ${pt.y}`)).join(" ");
+    const path = svgEl("path", { d, fill: "none", stroke: "#0284c7", "stroke-width": "2.5", "stroke-linejoin": "round", "stroke-linecap": "round" });
+    svg.appendChild(path);
+
+    // Area fill under path
+    if (points.length > 1) {
+      const areaD = `${d} L ${points[points.length - 1].x} ${padT + chartH} L ${points[0].x} ${padT + chartH} Z`;
+      const area = svgEl("path", { d: areaD, fill: "#0284c7", "fill-opacity": "0.1" });
+      svg.insertBefore(area, path);
+    }
+
+    // Data points circles
+    for (const pt of points) {
+      const circ = svgEl("circle", { cx: pt.x, cy: pt.y, r: "3.5", fill: "#ffffff", stroke: "#0284c7", "stroke-width": "2" });
+      svg.appendChild(circ);
+    }
   }
 
   // ------------------------------------------------------------------ //

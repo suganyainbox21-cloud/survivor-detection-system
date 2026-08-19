@@ -58,6 +58,10 @@ SCOPED_PREFIXES = (
     "/admin/victims/add",
     "/admin/team-members/add-unassigned",
     "/commander/team/assign-member",
+    "/sensors",
+    "/scenario/tick",
+    "/scenario/assessment",
+    "/scenario/status",
 )
 
 
@@ -97,6 +101,24 @@ class OperationTestClient(_BaseTestClient):
 
 # Monkey-patch fastapi.testclient.TestClient so all test files get OperationTestClient transparently
 fastapi.testclient.TestClient = OperationTestClient
+
+
+@pytest.fixture(autouse=True)
+def isolate_test_database(tmp_path, monkeypatch):
+    """
+    Ensure every test executes against an isolated, clean temporary SQLite database.
+    This guarantees running pytest NEVER contaminates or alters the real backend/survivor_detection.db.
+    """
+    import db
+    from api import operations
+    operations.clear()
+    test_db = str(tmp_path / "test_survivor_detection.db")
+    monkeypatch.setattr(db, "DEFAULT_DB_PATH", test_db)
+    db.init_db(test_db)
+    db.seed_builtin_scenarios(test_db)
+    db.seed_builtin_teams(test_db)
+    yield test_db
+    operations.clear()
 
 
 @pytest.fixture

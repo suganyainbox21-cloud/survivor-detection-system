@@ -254,6 +254,34 @@ CREATE INDEX IF NOT EXISTS idx_gas_smoke_session
     ON gas_smoke_readings(session_id);
 CREATE INDEX IF NOT EXISTS idx_gas_smoke_timestamp
     ON gas_smoke_readings(timestamp);
+
+CREATE TABLE IF NOT EXISTS barometric_readings (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    reading_id                 TEXT UNIQUE NOT NULL,
+    session_id                 TEXT NOT NULL,
+    sensor_id                  TEXT NOT NULL,
+    device_id                  TEXT NOT NULL,
+    pressure_hpa               REAL NOT NULL,
+    unit                       TEXT NOT NULL DEFAULT 'hPa',
+    rate_of_change             REAL NOT NULL DEFAULT 0.0,
+    trend                      TEXT NOT NULL DEFAULT 'STABLE',
+    drop_severity              TEXT NOT NULL DEFAULT 'NORMAL',
+    anomaly_level              TEXT NOT NULL DEFAULT 'NORMAL',
+    latitude                   REAL,
+    longitude                  REAL,
+    status                     TEXT NOT NULL DEFAULT 'ONLINE',
+    confidence                 REAL NOT NULL DEFAULT 0.95,
+    quality                    REAL NOT NULL DEFAULT 0.95,
+    raw_data_json              TEXT,
+    metadata_json              TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_baro_session
+    ON barometric_readings(session_id);
+CREATE INDEX IF NOT EXISTS idx_baro_sensor_id
+    ON barometric_readings(sensor_id);
+CREATE INDEX IF NOT EXISTS idx_baro_timestamp
+    ON barometric_readings(timestamp);
 """
 
 
@@ -477,20 +505,44 @@ def _ensure_admin_registry_tables(conn) -> None:
     cols = [r[1] for r in conn.execute("PRAGMA table_info(admin_scenarios)").fetchall()]
     if "updated_at" not in cols:
         conn.execute("ALTER TABLE admin_scenarios ADD COLUMN updated_at TEXT")
+
     conn.execute("""
         CREATE TABLE IF NOT EXISTS admin_teams (
             team_ref_id TEXT PRIMARY KEY,
-            team_name TEXT NOT NULL, team_type TEXT, description TEXT,
+            team_name TEXT UNIQUE NOT NULL, team_type TEXT, description TEXT,
             created_at TEXT NOT NULL
         )
     """)
+
     conn.execute("""
         CREATE TABLE IF NOT EXISTS admin_team_members (
             team_ref_id TEXT NOT NULL, person_id TEXT NOT NULL,
             role_on_team TEXT, added_at TEXT NOT NULL,
+            PRIMARY KEY (team_ref_id, person_id),
             FOREIGN KEY(team_ref_id) REFERENCES admin_teams(team_ref_id)
         )
     """)
+
+    # Self-healing index & deduplication for existing DB files created before UNIQUE constraints
+    try:
+        conn.execute("""
+            DELETE FROM admin_team_members WHERE rowid NOT IN (
+                SELECT MIN(rowid) FROM admin_team_members GROUP BY team_ref_id, person_id
+            )
+        """)
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_team_members_unique ON admin_team_members(team_ref_id, person_id)")
+    except Exception:
+        pass
+
+    try:
+        conn.execute("""
+            DELETE FROM admin_teams WHERE rowid NOT IN (
+                SELECT MIN(rowid) FROM admin_teams GROUP BY team_name
+            )
+        """)
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_teams_name ON admin_teams(team_name)")
+    except Exception:
+        pass
 
     # Scenario-Based Commander Jobs & Assignments
     conn.execute("""
@@ -533,9 +585,11 @@ def _ensure_admin_registry_tables(conn) -> None:
 def seed_builtin_scenarios(db_path=None) -> None:
     """Ensure standard disaster templates exist in the scenarios ledger with default Active status."""
     builtin = [
-        ("himalaya_avalanche", "Himalaya Avalanche", "avalanche", 4, 32.3739, 77.2491),
         ("earthquake_building_collapse", "Urban Earthquake Collapse", "earthquake", 5, 28.6139, 77.2090),
-        ("flood_urban", "Flash Flood Surge", "flood", 5, 19.0760, 72.8777),
+        ("flood_urban", "Flash Flood Surge", "flood", 4, 19.0760, 72.8777),
+        ("wildfire_forest", "Wildfire Forest Fire", "wildfire", 4, 30.3165, 78.0322),
+        ("chemical_gas_leak", "Chemical Toxic Gas Hazard", "chemical_leak", 4, 22.3072, 73.1812),
+        ("himalaya_avalanche", "Himalaya Avalanche", "avalanche", 4, 32.3739, 77.2491),
     ]
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
@@ -549,6 +603,112 @@ def seed_builtin_scenarios(db_path=None) -> None:
                 """,
                 (ref_id, name, hazard, victims, lat, lon, now_ts),
             )
+
+
+def seed_builtin_teams(db_path=None) -> None:
+    """Ensure exactly 2 standard active rescue teams with 2 personnel each exist in the admin registry."""
+    builtin_teams = [
+        (
+            "ALPHA", "Rescue Team Alpha", "USAR / Structural Collapse",
+            "Specialized in structural collapse, void search, and confined-space extraction.",
+            [
+                ("P-ALPHA-01", "Alpha Member 1", "Team Leader", "+91-98765-01001", [
+                    "earthquake", "building_collapse", "avalanche", "landslide", "flood", "wildfire",
+                    "chemical_leak", "tsunami", "cyclone", "urban_fire", "industrial_accident",
+                    "dam_failure", "drought", "heatwave", "cloudburst", "stampede",
+                    "transport_accident", "infrastructure_entrapment", "multi_hazard"
+                ]),
+                ("P-ALPHA-02", "Alpha Member 2", "Search Specialist", "+91-98765-01002", [
+                    "earthquake", "building_collapse", "avalanche", "landslide", "flood", "wildfire",
+                    "chemical_leak", "tsunami", "cyclone", "urban_fire", "industrial_accident",
+                    "dam_failure", "drought", "heatwave", "cloudburst", "stampede",
+                    "transport_accident", "infrastructure_entrapment", "multi_hazard"
+                ]),
+            ]
+        ),
+        (
+            "BRAVO", "Rescue Team Bravo", "Medical / Emergency Care",
+            "Advanced trauma life support, field triage, hypothermia treatment, and medical stabilization.",
+            [
+                ("P-BRAVO-01", "Bravo Member 1", "Medical Lead", "+91-98765-02001", [
+                    "earthquake", "avalanche", "flood", "wildfire", "chemical_leak", "tsunami",
+                    "cyclone", "landslide", "building_collapse", "urban_fire", "industrial_accident",
+                    "dam_failure", "drought", "heatwave", "cloudburst", "stampede",
+                    "transport_accident", "infrastructure_entrapment", "multi_hazard"
+                ]),
+                ("P-BRAVO-02", "Bravo Member 2", "Triage Paramedic", "+91-98765-02002", [
+                    "earthquake", "avalanche", "flood", "wildfire", "chemical_leak", "tsunami",
+                    "cyclone", "landslide", "building_collapse", "urban_fire", "industrial_accident",
+                    "dam_failure", "drought", "heatwave", "cloudburst", "stampede",
+                    "transport_accident", "infrastructure_entrapment", "multi_hazard"
+                ]),
+            ]
+        ),
+    ]
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        now_ts = _now()
+        for team_ref_id, name, t_type, desc, members in builtin_teams:
+            conn.execute(
+                """
+                INSERT INTO admin_teams (team_ref_id, team_name, team_type, description, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(team_ref_id) DO UPDATE SET
+                    team_name = excluded.team_name,
+                    team_type = excluded.team_type,
+                    description = excluded.description
+                """,
+                (team_ref_id, name, t_type, desc, now_ts),
+            )
+            for p_id, p_name, role, phone, sc_list in members:
+                sc_json, _ = _format_scenarios_input(sc_list)
+                conn.execute(
+                    """
+                    INSERT INTO personnel (person_id, full_name, role, phone, status, scenarios, created_at)
+                    VALUES (?, ?, ?, ?, 'Active', ?, ?)
+                    ON CONFLICT(person_id) DO UPDATE SET
+                        full_name = excluded.full_name,
+                        role = excluded.role,
+                        phone = excluded.phone,
+                        status = 'Active',
+                        scenarios = excluded.scenarios
+                    """,
+                    (p_id, p_name, role, phone, sc_json, now_ts),
+                )
+                for sc in sc_list:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO personnel_scenarios (person_id, scenario_id)
+                        VALUES (?, ?)
+                        """,
+                        (p_id, sc),
+                    )
+                conn.execute(
+                    """
+                    INSERT INTO admin_team_members (team_ref_id, person_id, role_on_team, added_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(team_ref_id, person_id) DO UPDATE SET
+                        role_on_team = excluded.role_on_team
+                    """,
+                    (team_ref_id, p_id, role, now_ts),
+                )
+
+
+def reset_team_demo_data(db_path=None) -> None:
+    """
+    Safely reset the teams and personnel database tables to the clean authoritative
+    baseline of exactly 2 teams (Rescue Team Alpha, Rescue Team Bravo) and 4 members
+    (2 members per team), removing old/demo/testing teams and duplicate records.
+    Preserves all sensor logs, sessions, alerts, and other non-registry data.
+    """
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        conn.execute("DELETE FROM admin_team_members")
+        conn.execute("DELETE FROM admin_teams")
+        conn.execute("DELETE FROM personnel_scenarios")
+        conn.execute("DELETE FROM personnel")
+    seed_builtin_scenarios(db_path)
+    seed_builtin_teams(db_path)
 
 
 def _format_scenarios_input(scenarios) -> tuple[str, list[str]]:
@@ -710,7 +870,12 @@ def add_team_member(team_ref_id, person_id, role_on_team=None, added_at=None, db
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
         conn.execute(
-            "INSERT INTO admin_team_members (team_ref_id, person_id, role_on_team, added_at) VALUES (?,?,?,?)",
+            """
+            INSERT INTO admin_team_members (team_ref_id, person_id, role_on_team, added_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(team_ref_id, person_id) DO UPDATE SET
+                role_on_team = excluded.role_on_team
+            """,
             (team_ref_id, person_id, role_on_team, added_at or _now()),
         )
 
@@ -1379,6 +1544,170 @@ def get_latest_gas_smoke_reading(
         if session_id:
             query += " AND session_id = ?"
             params.append(session_id)
+        query += " ORDER BY id DESC LIMIT 1"
+        row = conn.execute(query, params).fetchone()
+        return dict(row) if row else None
+
+
+# --------------------------------------------------------------------------- #
+# Writes & Reads - Barometric Pressure Telemetry
+# --------------------------------------------------------------------------- #
+
+def log_barometric_reading(
+    reading: Any,
+    session_id: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Log a validated BarometricPressureReading object or dict to barometric_readings."""
+    if hasattr(reading, "to_dict"):
+        d = reading.to_dict()
+    elif isinstance(reading, dict):
+        d = reading
+    else:
+        return
+
+    loc = d.get("location")
+    lat, lon = None, None
+    if isinstance(loc, dict):
+        lat = loc.get("latitude")
+        lon = loc.get("longitude")
+    elif isinstance(loc, (tuple, list)) and len(loc) >= 2:
+        lat, lon = loc[0], loc[1]
+
+    now_ts = d.get("timestamp") or _now()
+
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO barometric_readings
+                (reading_id, session_id, sensor_id, device_id, pressure_hpa,
+                 unit, rate_of_change, trend, drop_severity, anomaly_level,
+                 latitude, longitude, status, confidence, quality,
+                 raw_data_json, metadata_json, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                d.get("reading_id") or f"BPR-{uuid.uuid4().hex[:8]}",
+                session_id,
+                d.get("sensor_id", "ENV-BARO-01"),
+                d.get("device_id", "DEV-BARO-01"),
+                float(d.get("pressure_hpa", 1013.25)),
+                d.get("unit", "hPa"),
+                float(d.get("rate_of_change", 0.0)),
+                d.get("trend", "STABLE"),
+                d.get("drop_severity", "NORMAL"),
+                d.get("anomaly_level", "NORMAL"),
+                lat,
+                lon,
+                d.get("status", "ONLINE"),
+                float(d.get("confidence", 0.95)),
+                float(d.get("quality", 0.95)),
+                json.dumps(d.get("raw_data", {})),
+                json.dumps(d.get("metadata", {})),
+                now_ts,
+            ),
+        )
+
+
+def log_barometric_readings_batch(
+    readings: Iterable[Any],
+    session_id: str,
+    db_path: Optional[str] = None,
+) -> None:
+    """Log a batch of BarometricPressureReading objects or dicts."""
+    rows = []
+    for reading in readings:
+        if hasattr(reading, "to_dict"):
+            d = reading.to_dict()
+        elif isinstance(reading, dict):
+            d = reading
+        else:
+            continue
+
+        loc = d.get("location")
+        lat, lon = None, None
+        if isinstance(loc, dict):
+            lat = loc.get("latitude")
+            lon = loc.get("longitude")
+        elif isinstance(loc, (tuple, list)) and len(loc) >= 2:
+            lat, lon = loc[0], loc[1]
+
+        rows.append((
+            d.get("reading_id") or f"BPR-{uuid.uuid4().hex[:8]}",
+            session_id,
+            d.get("sensor_id", "ENV-BARO-01"),
+            d.get("device_id", "DEV-BARO-01"),
+            float(d.get("pressure_hpa", 1013.25)),
+            d.get("unit", "hPa"),
+            float(d.get("rate_of_change", 0.0)),
+            d.get("trend", "STABLE"),
+            d.get("drop_severity", "NORMAL"),
+            d.get("anomaly_level", "NORMAL"),
+            lat,
+            lon,
+            d.get("status", "ONLINE"),
+            float(d.get("confidence", 0.95)),
+            float(d.get("quality", 0.95)),
+            json.dumps(d.get("raw_data", {})),
+            json.dumps(d.get("metadata", {})),
+            d.get("timestamp") or _now(),
+        ))
+    if not rows:
+        return
+    with _connect(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO barometric_readings
+                (reading_id, session_id, sensor_id, device_id, pressure_hpa,
+                 unit, rate_of_change, trend, drop_severity, anomaly_level,
+                 latitude, longitude, status, confidence, quality,
+                 raw_data_json, metadata_json, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+
+
+def get_barometric_history(
+    session_id: Optional[str] = None,
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[str] = None,
+) -> list[dict]:
+    """Fetch historical barometric pressure time series ordered chronologically."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM barometric_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if sensor_id:
+            query += " AND sensor_id = ?"
+            params.append(sensor_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(query, params).fetchall()
+        result = [dict(r) for r in rows]
+        # Return in ascending chronological order for charts
+        result.reverse()
+        return result
+
+
+def get_latest_barometric_reading(
+    session_id: Optional[str] = None,
+    sensor_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    """Fetch the latest barometric pressure reading."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM barometric_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if sensor_id:
+            query += " AND sensor_id = ?"
+            params.append(sensor_id)
         query += " ORDER BY id DESC LIMIT 1"
         row = conn.execute(query, params).fetchone()
         return dict(row) if row else None

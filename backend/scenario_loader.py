@@ -698,7 +698,8 @@ def build_custom_scenario(
         victims=victims,
         hazards=hazards,
         rescue_team_templates=[
-            RescueTeamTemplate(team_id="TEAM-A", team_name="Rescue Team Alpha", lat_offset=-0.001, lon_offset=0.0, members=3),
+            RescueTeamTemplate(team_id="TEAM-A", team_name="Rescue Team Alpha", lat_offset=-0.001, lon_offset=0.0, members=2),
+            RescueTeamTemplate(team_id="TEAM-B", team_name="Rescue Team Bravo", lat_offset=0.001, lon_offset=0.0, members=2),
         ],
         site_environment=site_environment,
     )

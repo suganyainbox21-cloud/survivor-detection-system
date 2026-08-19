@@ -42,6 +42,13 @@ from models import (
     GasConcentrationLevel,
     SmokeLevel,
     GasSmokeReading,
+    PressureTrend,
+    PressureDropSeverity,
+    PressureAnomalyLevel,
+    PressureConfig,
+    PRESSURE_CONFIG,
+    BarometricPressureReading,
+    SensorHealthStatus,
 )
 from sensor_simulator import SensorSimulator
 from sensor_simulator import DROPOUT_BATTERY_THRESHOLD_PCT as LOW_BATTERY_WARNING_PCT
@@ -67,7 +74,29 @@ from scenario_intelligence import (
     ScenarioIntelligenceEngine,
     global_scenario_intelligence,
     GasSmokeAnalyzer,
+    BarometricPressureAnalyzer,
 )
+
+
+class IngestGasSmokeReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "GAS-SMOKE-SITE"
+    device_id: Optional[str] = "DEV-GAS-01"
+    gas_type: Optional[str] = "GENERIC_SMOKE"
+    gas_concentration: float
+    smoke_density_pct: float
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+
+class IngestBarometricPressureReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "ENV-BARO-01"
+    device_id: Optional[str] = "DEV-BARO-01"
+    pressure_hpa: float
+    unit: Optional[str] = "hPa"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    confidence: Optional[float] = 0.95
+    status: Optional[str] = "ONLINE"
 
 
 # --------------------------------------------------------------------------- #
@@ -89,6 +118,7 @@ app.add_middleware(
 
 db.init_db()  # idempotent - creates the SQLite schema on first import
 db.seed_builtin_scenarios()  # ensure default disaster templates are in scenarios ledger
+db.seed_builtin_teams()      # ensure default active rescue teams are in teams ledger
 
 HISTORY_CYCLES = 3   # number of recent cycles kept per victim for fusion smoothing
 SENSORS_PER_CYCLE = len(list(SensorType))
@@ -181,12 +211,12 @@ class ScenarioState:
     def _spawn_tracked_members(self, team: RescueTeamStatus, count: int) -> list:
         rng = random.Random(f"{team.team_id}:{count}")
         members = []
-        # Assign realistic multi-emergency scenarios for baseline spawned team members
-        default_scenarios = ["earthquake", "avalanche", "flood", "building_collapse", "landslide"]
-        if "alpha" in team.team_id.lower():
-            default_scenarios = ["earthquake", "avalanche", "building_collapse", "landslide"]
-        elif "bravo" in team.team_id.lower() or "sdr" in team.team_id.lower():
-            default_scenarios = ["flood", "cyclone", "building_collapse", "urban_fire", "earthquake", "avalanche"]
+        default_scenarios = [
+            "earthquake", "avalanche", "flood", "building_collapse", "landslide",
+            "wildfire", "chemical_leak", "tsunami", "cyclone", "urban_fire",
+            "industrial_accident", "dam_failure", "drought", "heatwave",
+            "cloudburst", "stampede", "transport_accident", "infrastructure_entrapment", "multi_hazard"
+        ]
 
         for i in range(count):
             lat_jitter = rng.uniform(-0.0003, 0.0003)
@@ -252,7 +282,8 @@ class ScenarioState:
         lat_offset = -0.0003 * (offset_idx % 3 + 1)
         lon_offset = 0.0003 * ((offset_idx // 3) % 3 + 1)
 
-        members_count = max(len(team_data.get("members", [])), 2)
+        personnel_members = team_data.get("members", [])
+        members_count = len(personnel_members) if personnel_members else 2
         team_status = next((t for t in self.rescue_teams if t.team_id == team_id), None)
         if not team_status:
             team_status = RescueTeamStatus(
@@ -270,7 +301,6 @@ class ScenarioState:
         else:
             team_status.members = members_count
 
-        personnel_members = team_data.get("members", [])
         if personnel_members:
             rng = random.Random(f"{team_id}:{len(personnel_members)}")
             members = []
@@ -309,12 +339,15 @@ class ScenarioState:
             )
 
         if self.session_id:
-            db.log_rescue_status_event(
-                session_id=self.session_id,
-                event_type="team_activated",
-                team_id=team_id,
-                notes=f"Rescue team '{team_name}' ({team_id}) activated for operations.",
-            )
+            try:
+                db.log_rescue_status_event(
+                    session_id=self.session_id,
+                    event_type="team_activated",
+                    team_id=team_id,
+                    notes=f"Rescue team '{team_name}' ({team_id}) activated for operations.",
+                )
+            except Exception:
+                pass
         return team_status
 
     def advance_team_members(self) -> list:
@@ -457,6 +490,10 @@ class ScenarioState:
             gs_readings = self.simulator.generate_gas_smoke_readings() if self.simulator else []
             for gsr in gs_readings:
                 db.log_gas_smoke_reading(gsr, session_id=self.session_id)
+            # Persist Barometric Pressure Reading to dedicated table
+            baro_readings = self.simulator.generate_barometric_readings() if self.simulator else []
+            for baro in baro_readings:
+                db.log_barometric_reading(baro, session_id=self.session_id)
 
     def current_readings_by_victim(self) -> dict:
         return {vid: list(buf) for vid, buf in self.history.items()}
@@ -471,6 +508,7 @@ class ScenarioState:
         tilt_now = self.simulator.tilt_report() if self.simulator else {}
         temp_now = self.simulator.temperature_report() if self.simulator else {}
         humidity_now = self.simulator.humidity_report() if self.simulator else {}
+        pressure_now = self.simulator.barometric_pressure_report() if self.simulator else {}
         imu_now = self.simulator.imu_report() if self.simulator else {}
         live_hazards = {}
         for vid, hazard in base_hazards.items():
@@ -488,6 +526,7 @@ class ScenarioState:
                 tilt_deg=tilt_now.get("tilt_deg", hazard.tilt_deg),
                 ambient_temp_c=temp_now.get("ambient_temp_c", hazard.ambient_temp_c),
                 humidity_pct=humidity_now.get("humidity_pct", hazard.humidity_pct),
+                barometric_pressure_hpa=pressure_now.get("pressure_hpa", getattr(hazard, "barometric_pressure_hpa", 1013.25)),
                 kit_disturbed=imu_now.get(vid, {}).get("kit_disturbed", hazard.kit_disturbed),
             )
         return live_hazards
@@ -897,9 +936,9 @@ def _get_operation(operation_id: Optional[str] = None, not_running_status: Optio
     if operation_id is not None:
         op = operations.get(operation_id)
         if op is None:
+            if not_running_status is None:
+                return None
             if not operations:
-                if not_running_status is None:
-                    return None
                 raise HTTPException(
                     status_code=not_running_status,
                     detail="Scenario is not running. Call POST /scenario/start first.",
@@ -2750,6 +2789,177 @@ def ingest_gas_smoke_reading(req: IngestGasSmokeReadingRequest, operation_id: Op
     db.log_gas_smoke_reading(reading, session_id=session_id)
 
     return {"logged": True, "reading": reading.to_dict()}
+
+
+# --------------------------------------------------------------------------- #
+# Barometric Pressure Dedicated Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/pressure/config")
+@app.get("/operations/{operation_id}/sensors/pressure/config")
+def get_sensors_pressure_config(operation_id: Optional[str] = None):
+    """Retrieve centralized Barometric Pressure configuration and threshold parameters."""
+    return {
+        "config": {
+            "min_pressure_hpa": PRESSURE_CONFIG.min_pressure_hpa,
+            "max_pressure_hpa": PRESSURE_CONFIG.max_pressure_hpa,
+            "nominal_baseline_hpa": PRESSURE_CONFIG.nominal_baseline_hpa,
+            "falling_threshold_hpa_per_cycle": PRESSURE_CONFIG.falling_threshold_hpa_per_cycle,
+            "rapid_falling_threshold_hpa_per_cycle": PRESSURE_CONFIG.rapid_falling_threshold_hpa_per_cycle,
+            "rising_threshold_hpa_per_cycle": PRESSURE_CONFIG.rising_threshold_hpa_per_cycle,
+            "rapid_rising_threshold_hpa_per_cycle": PRESSURE_CONFIG.rapid_rising_threshold_hpa_per_cycle,
+            "anomaly_z_score_threshold": PRESSURE_CONFIG.anomaly_z_score_threshold,
+            "anomaly_absolute_drop_hpa": PRESSURE_CONFIG.anomaly_absolute_drop_hpa,
+            "critical_drop_threshold_hpa": PRESSURE_CONFIG.critical_drop_threshold_hpa,
+            "history_window_size": PRESSURE_CONFIG.history_window_size,
+            "sampling_interval_seconds": PRESSURE_CONFIG.sampling_interval_seconds,
+            "rate_calculation_unit": PRESSURE_CONFIG.rate_calculation_unit,
+            "severe_cyclone_threshold_hpa": PRESSURE_CONFIG.severe_cyclone_threshold_hpa,
+            "critical_plunge_threshold_hpa": PRESSURE_CONFIG.critical_plunge_threshold_hpa,
+        }
+    }
+
+
+@app.get("/sensors/pressure/current")
+@app.get("/sensors/pressure/latest")
+@app.get("/operations/{operation_id}/sensors/pressure/current")
+@app.get("/operations/{operation_id}/sensors/pressure/latest")
+def get_sensors_pressure_current(operation_id: Optional[str] = None):
+    """Retrieve structured real-time Barometric Pressure telemetry and trend."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    pressure_report = op.simulator.barometric_pressure_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "pressure": pressure_report,
+    }
+
+
+@app.get("/sensors/pressure/history")
+@app.get("/operations/{operation_id}/sensors/pressure/history")
+def get_sensors_pressure_history(limit: int = 100, operation_id: Optional[str] = None):
+    """Retrieve historical time series of Barometric Pressure readings."""
+    op = _get_operation(operation_id)
+    session_id = op.session_id if op.session_id else None
+    history = db.get_barometric_history(session_id=session_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/pressure/health")
+@app.get("/operations/{operation_id}/sensors/pressure/health")
+def get_sensors_pressure_health(operation_id: Optional[str] = None):
+    """Retrieve diagnostic health status for the Barometric Pressure sensor."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    health = op.simulator.barometric_adapter.get_health() if op.simulator else None
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "health": health.to_dict() if health else {},
+    }
+
+
+@app.get("/sensors/pressure/trend")
+@app.get("/operations/{operation_id}/sensors/pressure/trend")
+def get_sensors_pressure_trend(operation_id: Optional[str] = None):
+    """Retrieve time-series trend analysis, rate of change, and trajectory for Barometric Pressure."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    curr = op.simulator.barometric_pressure_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "pressure_hpa": curr.get("pressure_hpa"),
+        "trend": curr.get("trend", "STABLE"),
+        "rate_of_change": curr.get("rate_of_change", 0.0),
+        "drop_severity": curr.get("drop_severity", "NORMAL"),
+        "unit": "hPa",
+    }
+
+
+@app.get("/sensors/pressure/anomaly")
+@app.get("/operations/{operation_id}/sensors/pressure/anomaly")
+def get_sensors_pressure_anomaly(operation_id: Optional[str] = None):
+    """Retrieve atmospheric anomaly scoring and critical drop assessments."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    curr = op.simulator.barometric_pressure_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "anomaly_level": curr.get("anomaly_level", "NORMAL"),
+        "drop_severity": curr.get("drop_severity", "NORMAL"),
+        "pressure_hpa": curr.get("pressure_hpa"),
+        "confidence": curr.get("confidence", 0.95),
+    }
+
+
+@app.get("/sensors/pressure/status")
+@app.get("/operations/{operation_id}/sensors/pressure/status")
+def get_sensors_pressure_status(operation_id: Optional[str] = None):
+    """Retrieve comprehensive sensor status, mode, and availability."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    curr = op.simulator.barometric_pressure_report() if op.simulator else {}
+    health = op.simulator.barometric_adapter.get_health() if op.simulator else None
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "status": curr.get("status", "ONLINE"),
+        "available": curr.get("status") not in ("OFFLINE", "ERROR"),
+        "mode": curr.get("metadata", {}).get("mode", "SIMULATED"),
+        "battery_pct": health.battery_pct if health else 100.0,
+        "signal_quality": health.signal_quality if health else 1.0,
+    }
+
+
+@app.post("/sensors/pressure/readings")
+@app.post("/operations/{operation_id}/sensors/pressure/readings")
+def ingest_barometric_pressure_reading(req: IngestBarometricPressureReadingRequest, operation_id: Optional[str] = None):
+    """External/Hardware IoT Ingestion Endpoint for Barometric Pressure readings."""
+    analyzer = BarometricPressureAnalyzer()
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude) if req.latitude and req.longitude else None
+
+    # Validate and construct reading
+    reading = BarometricPressureReading(
+        sensor_id=req.sensor_id or "ENV-BARO-01",
+        device_id=req.device_id or "DEV-BARO-01",
+        pressure_hpa=req.pressure_hpa,
+        unit=req.unit or "hPa",
+        location=loc,
+        confidence=req.confidence if req.confidence is not None else 0.95,
+        status=SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE,
+    )
+
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid barometric pressure reading: out-of-range, NaN, or corrupted values rejected.")
+
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_barometric_reading(reading, session_id=session_id)
+
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+class SetPressureProfileRequest(BaseModel):
+    profile: str
+
+
+@app.post("/sensors/pressure/profile")
+@app.post("/operations/{operation_id}/sensors/pressure/profile")
+def set_sensors_pressure_profile(req: SetPressureProfileRequest, operation_id: Optional[str] = None):
+    """Switch active barometric pressure simulation profile (e.g. CYCLONE, RAPID_PRESSURE_DROP)."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "barometric_adapter"):
+        op.simulator.barometric_adapter.set_scenario_profile(req.profile)
+    return {"status": "ok", "profile": req.profile.upper()}
 
 
 @app.post("/alerts/{alert_key}/resolve")

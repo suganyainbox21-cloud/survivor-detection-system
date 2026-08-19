@@ -82,6 +82,55 @@ class SmokeLevel(str, Enum):
     CRITICAL = "CRITICAL"      # 76-100%
 
 
+class PressureTrend(str, Enum):
+    STABLE = "STABLE"
+    RISING = "RISING"
+    FALLING = "FALLING"
+    RAPIDLY_FALLING = "RAPIDLY_FALLING"
+    RAPIDLY_RISING = "RAPIDLY_RISING"
+    UNKNOWN = "UNKNOWN"
+
+
+class PressureDropSeverity(str, Enum):
+    NORMAL = "NORMAL"
+    SIGNIFICANT_DROP = "SIGNIFICANT_DROP"
+    RAPID_DROP = "RAPID_DROP"
+    CRITICAL_DROP = "CRITICAL_DROP"
+
+
+class PressureAnomalyLevel(str, Enum):
+    NORMAL = "NORMAL"
+    ABNORMAL = "ABNORMAL"
+    CRITICAL = "CRITICAL"
+
+
+@dataclass(frozen=True)
+class PressureConfig:
+    """
+    Centralized configurable application and simulation thresholds for
+    Barometric Pressure processing, trend analysis, rate of change, and anomaly detection.
+    Note: These are configurable application/simulation thresholds, not universal scientific disaster constants.
+    """
+    min_pressure_hpa: float = 850.0
+    max_pressure_hpa: float = 1100.0
+    nominal_baseline_hpa: float = 1013.25
+    falling_threshold_hpa_per_cycle: float = 2.0
+    rapid_falling_threshold_hpa_per_cycle: float = 4.0
+    rising_threshold_hpa_per_cycle: float = 2.0
+    rapid_rising_threshold_hpa_per_cycle: float = 4.0
+    anomaly_z_score_threshold: float = 2.0
+    anomaly_absolute_drop_hpa: float = 8.0
+    critical_drop_threshold_hpa: float = 16.0
+    history_window_size: int = 60
+    sampling_interval_seconds: float = 4.0
+    rate_calculation_unit: str = "cycle"
+    severe_cyclone_threshold_hpa: float = 990.0
+    critical_plunge_threshold_hpa: float = 975.0
+
+
+PRESSURE_CONFIG = PressureConfig()
+
+
 class VictimStatus(str, Enum):
     SAFE = "safe"
     MINOR_INJURY = "minor_injury"
@@ -338,6 +387,94 @@ class GasSmokeSensorInterface(ABC):
     @abstractmethod
     def set_gas_type(self, gas_type: GasType) -> None:
         """Configure active gas detection target profile."""
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# Barometric Pressure Dedicated Sensor Models & Hardware Interface
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class BarometricPressureReading:
+    """
+    Dedicated structured reading from a Barometric Pressure telemetry module (BMP280/BME280 or simulation).
+    Enforces normalized units (hPa), strict validation, and comprehensive anomaly/trend metadata.
+    """
+    reading_id: str = field(default_factory=lambda: f"BPR-{uuid.uuid4().hex[:8]}")
+    sensor_id: str = "ENV-BARO-01"
+    device_id: str = "DEV-BARO-01"
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    pressure_hpa: float = 1013.25
+    unit: str = "hPa"
+    rate_of_change: float = 0.0          # hPa per cycle
+    trend: PressureTrend = PressureTrend.STABLE
+    drop_severity: PressureDropSeverity = PressureDropSeverity.NORMAL
+    anomaly_level: PressureAnomalyLevel = PressureAnomalyLevel.NORMAL
+    location: Optional[GPSCoordinate] = None
+    status: SensorHealthStatus = SensorHealthStatus.ONLINE
+    confidence: float = 0.95             # 0.0 - 1.0
+    quality: float = 0.95                # 0.0 - 1.0
+    raw_data: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> bool:
+        """
+        Strict validation rejecting null, NaN, Infinity, negative/out-of-range values,
+        invalid sensor ID, invalid timestamp, and malformed payload.
+        Never converts invalid values to 0 hPa.
+        """
+        import math
+        if not self.sensor_id or not isinstance(self.sensor_id, str) or not self.sensor_id.strip():
+            return False
+        if not self.timestamp or not isinstance(self.timestamp, str) or not self.timestamp.strip():
+            return False
+        if any(math.isnan(x) or math.isinf(x) for x in [self.pressure_hpa, self.rate_of_change, self.confidence, self.quality]):
+            return False
+        if self.pressure_hpa < PRESSURE_CONFIG.min_pressure_hpa or self.pressure_hpa > PRESSURE_CONFIG.max_pressure_hpa:
+            return False
+        if self.confidence < 0.0 or self.confidence > 1.0 or self.quality < 0.0 or self.quality > 1.0:
+            return False
+        return True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "reading_id": self.reading_id,
+            "sensor_id": self.sensor_id,
+            "device_id": self.device_id,
+            "timestamp": self.timestamp,
+            "pressure_hpa": round(self.pressure_hpa, 2),
+            "unit": self.unit,
+            "rate_of_change": round(self.rate_of_change, 3),
+            "trend": self.trend.value if hasattr(self.trend, "value") else str(self.trend),
+            "drop_severity": self.drop_severity.value if hasattr(self.drop_severity, "value") else str(self.drop_severity),
+            "anomaly_level": self.anomaly_level.value if hasattr(self.anomaly_level, "value") else str(self.anomaly_level),
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "confidence": round(self.confidence, 2),
+            "quality": round(self.quality, 2),
+            "raw_data": self.raw_data,
+            "metadata": self.metadata,
+        }
+
+
+class BarometricPressureInterface(ABC):
+    """
+    Abstract Hardware / Simulator Interface for Barometric Pressure sensors (BMP280, BME280, Simulation).
+    Enables normalized data flow into the pressure processing pipeline regardless of hardware or sim source.
+    """
+    @abstractmethod
+    def read_sensor(self) -> BarometricPressureReading:
+        """Poll and return the latest validated BarometricPressureReading."""
+        pass
+
+    @abstractmethod
+    def get_health(self) -> SensorHealth:
+        """Return diagnostic health record for the sensor probe."""
+        pass
+
+    @abstractmethod
+    def set_sampling_interval(self, seconds: float) -> None:
+        """Configure sampling cadence."""
         pass
 
 

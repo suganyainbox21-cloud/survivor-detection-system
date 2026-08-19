@@ -288,18 +288,15 @@
 
   function calculateTeamPerformance() {
     const teams = state.adminTeams.length ? state.adminTeams : [
-      { team_ref_id: "T1", team_name: "ALPHA Team", team_type: "Search & Rescue" },
-      { team_ref_id: "T2", team_name: "BRAVO Team", team_type: "High Altitude Evac" },
-      { team_ref_id: "T3", team_name: "DELTA Unit", team_type: "Medical First Response" },
-      { team_ref_id: "T4", team_name: "CHARLIE Team", team_type: "K9 Avalanche Search" },
-      { team_ref_id: "T5", team_name: "ECHO Team", team_type: "Technical Extrication" },
+      { team_ref_id: "ALPHA", team_name: "Rescue Team Alpha", team_type: "Search & Rescue" },
+      { team_ref_id: "BRAVO", team_name: "Rescue Team Bravo", team_type: "Medical / Emergency Care" },
     ];
 
     const arrivals = state.arrivals || [];
     const members = state.members || [];
     const colors = ["#2563eb", "#10b981", "#8b5cf6", "#f97316", "#06b6d4"];
 
-    return teams.slice(0, 5).map((t, idx) => {
+    return teams.map((t, idx) => {
       const teamArrivals = arrivals.filter(a =>
         a.member_id?.startsWith(t.team_ref_id) ||
         (idx === 0 && arrivals.length > 0)

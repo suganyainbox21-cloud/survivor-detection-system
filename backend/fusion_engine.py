@@ -209,6 +209,11 @@ HEAT_HUMIDITY_PCT_THRESHOLD = 70.0
 HEAT_HUMIDITY_TEMP_REF_C = 45.0
 HEAT_HUMIDITY_MAX_BONUS = 0.20
 
+# Barometric pressure drop bonus (cyclone / storm surge urgency)
+PRESSURE_DROP_RISK_THRESHOLD_HPA = 1000.0
+PRESSURE_DROP_RISK_REF_HPA = 960.0
+PRESSURE_DROP_RISK_MAX_BONUS = 0.20
+
 # Raised from 1.6 -> 1.9 -> 2.1 -> 2.5 to make room for the seismic bonus
 # terms above; a victim hit by structural aftershock risk on top of every
 # other hazard would otherwise hit the old cap and become indistinguishable
@@ -216,7 +221,7 @@ HEAT_HUMIDITY_MAX_BONUS = 0.20
 # NOTE: the sum of all max bonuses (depth 0.15 + secondary 0.30 + exposure
 # 0.10 + water_level 0.25 + water_rising 0.20 + water_flow 0.20 + rain 0.15
 # + soil 0.25 + vibration 0.20 + aftershock/soil compound 0.15 + tilt 0.30
-# + cold exposure 0.20 + heat/humidity compound 0.20 + kit IMU 0.10 = 2.75,
+# + cold exposure 0.20 + heat/humidity compound 0.20 + kit IMU 0.10 + pressure drop 0.20 = 2.95,
 # on top of the 1.0 base) already exceeds this cap - that's intentional
 # headroom, multiplier() always clamps via min(raw, CAP) so a victim hit by
 # every hazard simultaneously still saturates cleanly at 2.5 rather than
@@ -244,6 +249,7 @@ class HazardContext:
     tilt_deg: float = 0.0                              # site-wide current ground/structure tilt (does not decay)
     ambient_temp_c: float = 15.0                        # site-wide current air temperature (deg C)
     humidity_pct: float = 50.0                          # site-wide current relative humidity (0-100)
+    barometric_pressure_hpa: float = 1013.25            # site-wide barometric pressure (hPa)
     kit_disturbed: bool = False                          # this victim's own kit IMU just registered a tilt shift or vibration spike this cycle
 
     def multiplier_breakdown(self) -> dict:
@@ -321,6 +327,13 @@ class HazardContext:
         # shape as secondary_bonus.
         kit_bonus = KIT_IMU_RISK_BONUS if self.kit_disturbed else 0.0
 
+        # Barometric pressure drop (cyclonic / storm surge weather urgency)
+        pressure_bonus = 0.0
+        if self.barometric_pressure_hpa <= PRESSURE_DROP_RISK_THRESHOLD_HPA:
+            over_drop = PRESSURE_DROP_RISK_THRESHOLD_HPA - self.barometric_pressure_hpa
+            span = PRESSURE_DROP_RISK_THRESHOLD_HPA - PRESSURE_DROP_RISK_REF_HPA
+            pressure_bonus = PRESSURE_DROP_RISK_MAX_BONUS * min(over_drop / span, 1.0)
+
         return {
             "base": 1.0,
             "depth": depth_bonus,
@@ -337,6 +350,7 @@ class HazardContext:
             "cold_exposure": cold_bonus,
             "heat_humidity_compound": heat_humidity_bonus,
             "kit_imu": kit_bonus,
+            "pressure_drop": pressure_bonus,
         }
 
     def multiplier(self) -> float:

@@ -10,18 +10,18 @@
   },
   "rescue_teams": [
     {
-      "team_id": "FOXTROT",
-      "team_name": "Foxtrot - Swift Water Rescue Boat Team",
-      "lat_offset": 0.0009,
-      "lon_offset": -0.0007,
-      "members": 4
+      "team_id": "ALPHA",
+      "team_name": "Rescue Team Alpha",
+      "lat_offset": -0.0008,
+      "lon_offset": -0.0006,
+      "members": 2
     },
     {
-      "team_id": "GOLF",
-      "team_name": "Golf - Aerial & Rooftop Extraction Team",
-      "lat_offset": -0.0005,
-      "lon_offset": 0.0008,
-      "members": 3
+      "team_id": "BRAVO",
+      "team_name": "Rescue Team Bravo",
+      "lat_offset": 0.001,
+      "lon_offset": -0.0009,
+      "members": 2
     }
   ],
   "site_environment": {
