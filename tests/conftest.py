@@ -63,6 +63,9 @@ SCOPED_PREFIXES = (
     "/scenario/tick",
     "/scenario/assessment",
     "/scenario/status",
+    "/telemetry",
+    "/analytics",
+    "/geospatial",
 )
 
 
@@ -115,6 +118,8 @@ def isolate_test_database(tmp_path, monkeypatch):
     operations.clear()
     test_db = str(tmp_path / "test_survivor_detection.db")
     monkeypatch.setattr(db, "DEFAULT_DB_PATH", test_db)
+    if "backend.db" in sys.modules:
+        monkeypatch.setattr(sys.modules["backend.db"], "DEFAULT_DB_PATH", test_db)
     db.init_db(test_db)
     db.seed_builtin_scenarios(test_db)
     db.seed_builtin_teams(test_db)

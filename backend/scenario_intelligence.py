@@ -65,6 +65,11 @@ from models import (
     RainfallConfig,
     RAINFALL_CONFIG,
     RainfallReading,
+    GPSCoordinate,
+    GPSMovementState,
+    GPSConfig,
+    GPS_CONFIG,
+    GPSReading,
 )
 from scenarios_master import DISASTER_SCENARIOS, get_scenario_by_id
 import db
@@ -945,6 +950,135 @@ class RainfallAnalyzer:
 
 
 # --------------------------------------------------------------------------- #
+# Dedicated GPS / GNSS Positioning & Kinematics Analyzer
+# --------------------------------------------------------------------------- #
+class GPSAnalyzer:
+    """
+    Dedicated analyzer for GNSS / GPS receiver telemetry.
+    Performs:
+    - Coordinate & kinematics validation (latitude -90..90, longitude -180..180, speed >= 0, accuracy >= 0)
+    - Kinematic impossible jump anomaly detection (>1000m or >50 m/s displacement)
+    - Degradation and signal loss classification (0 sats -> OFFLINE, <4 sats or >15m acc -> DEGRADED)
+    - Geospatial proximity calculations (Haversine distance to victim, nearest team)
+    - Semantic evidence token generation
+    """
+    def __init__(self, history_window: int = 60):
+        self._history: deque[dict] = deque(maxlen=history_window)
+        self._prev_lat: Optional[float] = None
+        self._prev_lon: Optional[float] = None
+        self.total_distance_m: float = 0.0
+
+    def validate_reading(self, reading: Any) -> bool:
+        if reading is None:
+            return False
+        if hasattr(reading, "validate"):
+            return reading.validate()
+        if isinstance(reading, dict):
+            try:
+                lat = float(reading.get("latitude", 0.0))
+                lon = float(reading.get("longitude", 0.0))
+                acc = float(reading.get("accuracy_m", 0.0))
+                spd = float(reading.get("speed_mps", 0.0))
+                hdg = float(reading.get("heading_deg", 0.0))
+                sats = int(reading.get("satellites", 0))
+                if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                    return False
+                if acc < 0.0 or spd < 0.0 or not (0.0 <= hdg <= 360.0) or sats < 0:
+                    return False
+                return True
+            except (ValueError, TypeError):
+                return False
+        return False
+
+    def analyze(
+        self,
+        gps_reading: Optional[Any],
+        victim_locations: Optional[dict] = None,
+        rescue_teams: Optional[dict] = None,
+    ) -> Dict[str, Any]:
+        d = gps_reading.to_dict() if hasattr(gps_reading, "to_dict") else (gps_reading if isinstance(gps_reading, dict) else {})
+        status = d.get("status", "ONLINE")
+
+        lat = float(d.get("latitude", 32.3739))
+        lon = float(d.get("longitude", 77.2491))
+        alt = float(d.get("altitude_m", 3950.0))
+        acc = float(d.get("accuracy_m", 2.5))
+        spd = float(d.get("speed_mps", 0.0))
+        hdg = float(d.get("heading_deg", 0.0))
+        sats = int(d.get("satellites", 12))
+        mov_state = d.get("movement_state", "STATIONARY")
+        if hasattr(mov_state, "value"):
+            mov_state = mov_state.value
+
+        evidence_tokens = []
+        is_jump = False
+
+        if self._prev_lat is not None and self._prev_lon is not None:
+            c1 = GPSCoordinate(latitude=self._prev_lat, longitude=self._prev_lon)
+            c2 = GPSCoordinate(latitude=lat, longitude=lon)
+            step_d = c1.haversine_distance_to(c2)
+            if step_d > 1000.0 or spd > 100.0:
+                is_jump = True
+                mov_state = "JUMP_ANOMALY"
+                evidence_tokens.append("GPS_MOVEMENT_ANOMALY")
+            elif step_d < 1000.0:
+                self.total_distance_m += step_d
+
+        self._prev_lat = lat
+        self._prev_lon = lon
+        self._history.append({"latitude": lat, "longitude": lon, "timestamp": _utc_now_iso(), "speed_mps": spd})
+
+        if status in ("OFFLINE", "ERROR", SensorHealthStatus.OFFLINE) or sats == 0 or mov_state == "SIGNAL_LOSS":
+            evidence_tokens.append("GPS_SIGNAL_OFFLINE")
+            fix_quality = "NO_FIX"
+        elif status == "DEGRADED" or acc > 15.0 or sats < 4:
+            evidence_tokens.append("GPS_SIGNAL_DEGRADED")
+            fix_quality = "DEGRADED_FIX"
+        else:
+            evidence_tokens.append("GPS_SIGNAL_AVAILABLE")
+            fix_quality = "3D_FIX_PRECISION"
+
+        if mov_state == "RAPID_MOVEMENT" or spd >= 10.0:
+            evidence_tokens.append("GPS_RAPID_DEVICE_MOVEMENT")
+
+        # Proximity to nearest survivor
+        nearest_victim_id = None
+        nearest_victim_dist_m = float("inf")
+        if victim_locations:
+            curr_c = GPSCoordinate(latitude=lat, longitude=lon)
+            for vid, v_loc in victim_locations.items():
+                if isinstance(v_loc, dict):
+                    v_coord = GPSCoordinate(latitude=v_loc.get("latitude", 0.0), longitude=v_loc.get("longitude", 0.0))
+                elif isinstance(v_loc, GPSCoordinate):
+                    v_coord = v_loc
+                else:
+                    continue
+                d_m = curr_c.haversine_distance_to(v_coord)
+                if d_m < nearest_victim_dist_m:
+                    nearest_victim_dist_m = d_m
+                    nearest_victim_id = vid
+
+        return {
+            "status": status,
+            "latitude": round(lat, 6),
+            "longitude": round(lon, 6),
+            "altitude_m": round(alt, 1),
+            "accuracy_m": round(acc, 2),
+            "speed_mps": round(spd, 2),
+            "heading_deg": round(hdg, 1),
+            "satellites": sats,
+            "movement_state": mov_state,
+            "fix_quality": fix_quality,
+            "is_valid_fix": status != "OFFLINE" and sats >= 3,
+            "total_distance_m": round(self.total_distance_m, 1),
+            "evidence_tokens": evidence_tokens,
+            "nearest_victim_id": nearest_victim_id,
+            "nearest_victim_distance_m": round(nearest_victim_dist_m, 1) if nearest_victim_id else None,
+            "description": f"GNSS position: ({lat:.6f}, {lon:.6f}) ±{acc:.1f}m, {sats} sats locked, state: {mov_state}.",
+        }
+
+
+# --------------------------------------------------------------------------- #
 # 1. Sensor Trend & Anomaly Tracker
 # --------------------------------------------------------------------------- #
 class SensorTrendTracker:
@@ -1046,6 +1180,12 @@ class SensorTrendTracker:
             return val > 5.0
         elif st == SensorType.CO2:
             return val > 1500.0
+        elif st == SensorType.TEMPERATURE:
+            return val < -10.0 or val > 45.0
+        elif st == SensorType.HUMIDITY:
+            return val < 15.0 or val > 90.0
+        elif st == SensorType.GPS:
+            return val < 4.0
         return False
 
     def reset(self):
@@ -1411,7 +1551,7 @@ class SensorEvidenceExtractor:
                 confidence=0.98,
                 description=f"Torrential precipitation rate at {rain_mm_hr:.1f} mm/h.",
             ))
-        elif rain_mm_hr >= RAINFALL_CONFIG.very_heavy_threshold_mm_h * 0.5:
+        elif rain_mm_hr >= RAINFALL_CONFIG.heavy_threshold_mm_h:
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.RAINFALL_INTENSITY,
                 observed_value=rain_mm_hr,
@@ -1455,7 +1595,7 @@ class SensorEvidenceExtractor:
                 confidence=0.94,
                 description=f"Moderate precipitation at {rain_mm_hr:.1f} mm/h.",
             ))
-        elif rain_mm_hr > 0.0:
+        elif rain_mm_hr > RAINFALL_CONFIG.no_rain_threshold:
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.RAINFALL_INTENSITY,
                 observed_value=rain_mm_hr,
@@ -1493,35 +1633,39 @@ class SensorEvidenceExtractor:
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.RAINFALL_INTENSITY,
                 observed_value=rain_mm_hr,
-                threshold_triggered="Heavy Rain + Saturated Slope/Tilt",
+                threshold_triggered=f">= {RAINFALL_CONFIG.landslide_trigger_mm_h} mm/hr + Saturated Slope",
                 evidence_label="RAINFALL_SOIL_COMPOUND_LANDSLIDE_TRIGGER",
                 confidence=0.98,
                 description=f"Compound landslide hazard: {rain_mm_hr:.1f} mm/h precipitation saturating hillside (moisture {soil_pct:.1f}%, tilt {tilt_deg:.1f}°).",
             ))
 
-        if soil_pct >= 80.0 and tilt_deg >= 3.5:
+        if (soil_pct >= LANDSLIDE_CONFIG.moisture_critical_threshold_pct and tilt_deg >= LANDSLIDE_CONFIG.tilt_high_threshold_deg) or \
+           (soil_pct >= LANDSLIDE_CONFIG.moisture_high_threshold_pct and tilt_deg >= LANDSLIDE_CONFIG.tilt_high_threshold_deg and rain_mm_hr >= RAINFALL_CONFIG.landslide_trigger_mm_h) or \
+           (tilt_deg >= LANDSLIDE_CONFIG.tilt_critical_threshold_deg and soil_pct >= 65.0):
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.SOIL_MOISTURE,
                 observed_value=soil_pct,
-                threshold_triggered=">= 80% & tilt >= 3.5 deg",
+                threshold_triggered=f">= {LANDSLIDE_CONFIG.moisture_critical_threshold_pct}% & tilt >= {LANDSLIDE_CONFIG.tilt_high_threshold_deg}°",
                 evidence_label="LANDSLIDE_HAZARD_CRITICAL",
                 confidence=0.98,
-                description=f"Critical landslide risk: Saturated soil ({soil_pct:.1f}%) combined with severe slope shear ({tilt_deg:.1f}°).",
+                description=f"Critical landslide risk: Saturated soil ({soil_pct:.1f}%) combined with severe slope shear ({tilt_deg:.1f}°) and precipitation ({rain_mm_hr:.1f} mm/h).",
             ))
-        elif soil_pct >= 65.0 and tilt_deg >= 1.5:
+        elif (soil_pct >= LANDSLIDE_CONFIG.moisture_high_threshold_pct and tilt_deg >= LANDSLIDE_CONFIG.tilt_elevated_threshold_deg) or \
+             (soil_pct >= LANDSLIDE_CONFIG.moisture_elevated_threshold_pct and tilt_deg >= LANDSLIDE_CONFIG.tilt_high_threshold_deg) or \
+             (soil_pct >= LANDSLIDE_CONFIG.moisture_elevated_threshold_pct and tilt_deg >= LANDSLIDE_CONFIG.tilt_elevated_threshold_deg and rain_mm_hr >= 20.0):
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.SOIL_MOISTURE,
                 observed_value=soil_pct,
-                threshold_triggered=">= 65% & tilt >= 1.5 deg",
+                threshold_triggered=f">= {LANDSLIDE_CONFIG.moisture_high_threshold_pct}% & tilt >= {LANDSLIDE_CONFIG.tilt_elevated_threshold_deg}°",
                 evidence_label="LANDSLIDE_EARLY_WARNING",
                 confidence=0.95,
                 description=f"Early landslide hazard: Elevated moisture ({soil_pct:.1f}%) with active slope tilt ({tilt_deg:.1f}°).",
             ))
-        elif soil_pct >= 65.0:
+        elif soil_pct >= LANDSLIDE_CONFIG.moisture_elevated_threshold_pct:
             evidence_list.append(SensorEvidence(
                 sensor_type=SensorType.SOIL_MOISTURE,
                 observed_value=soil_pct,
-                threshold_triggered=">= 65.0 %",
+                threshold_triggered=f">= {LANDSLIDE_CONFIG.moisture_elevated_threshold_pct}%",
                 evidence_label="SOIL_SATURATION_INSTABILITY",
                 confidence=0.95,
                 description=f"Slope soil saturation reached {soil_pct:.1f}%, elevated landslide watch.",
@@ -1657,6 +1801,220 @@ class SensorEvidenceExtractor:
                 description="Human survivor presence detected inside hazardous gas/smoke environment. Urgent life-safety rescue required.",
             ))
 
+        # 10. Ambient Temperature Evidence
+        temp_readings = [r for r in readings if r.sensor_type == SensorType.TEMPERATURE]
+        if temp_readings:
+            temp_c = max(r.value for r in temp_readings)
+            temp_status = temp_readings[0].status
+        else:
+            temp_c = float(env_report.get("temperature_c", env_report.get("ambient_temp_c", 15.0)))
+            temp_status = env_report.get("temperature_status", "ONLINE")
+
+        temp_trend = trend_map.get(SensorType.TEMPERATURE)
+
+        if temp_status in ("OFFLINE", "ERROR", SensorHealthStatus.OFFLINE):
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.TEMPERATURE,
+                observed_value=0.0,
+                threshold_triggered="OFFLINE / SENSOR ERROR",
+                evidence_label="TEMPERATURE_SENSOR_OFFLINE",
+                confidence=0.50,
+                description="Ambient temperature sensor is OFFLINE; environmental thermal monitoring discounted.",
+            ))
+        else:
+            if temp_c >= 50.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.TEMPERATURE,
+                    observed_value=temp_c,
+                    threshold_triggered=">= 50.0 °C",
+                    evidence_label="FIRE_ENVIRONMENTAL_TEMPERATURE",
+                    confidence=0.99,
+                    description=f"Extreme ambient temperature ({temp_c:.1f} °C) detected, indicative of immediate fire proximity.",
+                ))
+            if temp_c >= 45.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.TEMPERATURE,
+                    observed_value=temp_c,
+                    threshold_triggered=">= 45.0 °C",
+                    evidence_label="EXTREME_HEATWAVE_TEMPERATURE",
+                    confidence=0.99,
+                    description=f"Critical extreme heatwave temperature reached ({temp_c:.1f} °C). Life-threatening heat stress.",
+                ))
+            elif temp_c >= 40.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.TEMPERATURE,
+                    observed_value=temp_c,
+                    threshold_triggered=">= 40.0 °C",
+                    evidence_label="HIGH_AMBIENT_TEMPERATURE",
+                    confidence=0.95,
+                    description=f"High ambient temperature ({temp_c:.1f} °C) indicating severe heatwave / thermal stress.",
+                ))
+            elif temp_c <= -10.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.TEMPERATURE,
+                    observed_value=temp_c,
+                    threshold_triggered="<= -10.0 °C",
+                    evidence_label="HYPOTHERMIC_AMBIENT_TEMPERATURE",
+                    confidence=0.98,
+                    description=f"Severe sub-zero ambient temperature ({temp_c:.1f} °C) posing imminent hypothermia risk.",
+                ))
+            elif temp_c <= 0.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.TEMPERATURE,
+                    observed_value=temp_c,
+                    threshold_triggered="<= 0.0 °C",
+                    evidence_label="FREEZING_AMBIENT_TEMPERATURE",
+                    confidence=0.96,
+                    description=f"Freezing ambient air temperature ({temp_c:.1f} °C) detected.",
+                ))
+
+            if temp_trend and (getattr(temp_trend, "rate_of_change_per_cycle", 0.0) >= 2.5 or getattr(temp_trend, "trend", "") in ("RAPIDLY_RISING",)):
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.TEMPERATURE,
+                    observed_value=getattr(temp_trend, "rate_of_change_per_cycle", 0.0),
+                    threshold_triggered=">= 2.5 °C/cycle rise",
+                    evidence_label="RAPID_TEMPERATURE_RISE",
+                    confidence=0.95,
+                    description=f"Ambient temperature is rising rapidly (+{getattr(temp_trend, 'rate_of_change_per_cycle', 0.0):.1f} °C/cycle).",
+                ))
+
+        # 11. Relative Atmospheric Humidity Evidence
+        humid_readings = [r for r in readings if r.sensor_type == SensorType.HUMIDITY]
+        if humid_readings:
+            humidity_pct = max(r.value for r in humid_readings)
+            humid_status = humid_readings[0].status
+        else:
+            humidity_pct = float(env_report.get("humidity_pct", 50.0))
+            humid_status = env_report.get("humidity_status", "ONLINE")
+
+        humid_trend = trend_map.get(SensorType.HUMIDITY)
+
+        if humid_status in ("OFFLINE", "ERROR", SensorHealthStatus.OFFLINE):
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.HUMIDITY,
+                observed_value=0.0,
+                threshold_triggered="OFFLINE / SENSOR ERROR",
+                evidence_label="HUMIDITY_SENSOR_OFFLINE",
+                confidence=0.50,
+                description="Atmospheric humidity sensor is OFFLINE; humidity corroboration discounted.",
+            ))
+        else:
+            if humidity_pct >= 90.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.HUMIDITY,
+                    observed_value=humidity_pct,
+                    threshold_triggered=">= 90.0 %",
+                    evidence_label="SATURATED_ATMOSPHERIC_HUMIDITY",
+                    confidence=0.98,
+                    description=f"Near-saturated atmospheric moisture ({humidity_pct:.1f}%) indicating torrential storm/flood environment.",
+                ))
+            elif humidity_pct >= 80.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.HUMIDITY,
+                    observed_value=humidity_pct,
+                    threshold_triggered=">= 80.0 %",
+                    evidence_label="HIGH_ATMOSPHERIC_HUMIDITY",
+                    confidence=0.95,
+                    description=f"High atmospheric humidity ({humidity_pct:.1f}%) supporting active precipitation / cyclone.",
+                ))
+            elif humidity_pct <= 25.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.HUMIDITY,
+                    observed_value=humidity_pct,
+                    threshold_triggered="<= 25.0 %",
+                    evidence_label="ARID_DRY_ATMOSPHERE",
+                    confidence=0.94,
+                    description=f"Very dry, arid atmospheric humidity ({humidity_pct:.1f}%) amplifying wildfire vulnerability.",
+                ))
+
+            # Compound Heat + Humidity
+            if temp_c >= 35.0 and humidity_pct >= 70.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.HUMIDITY,
+                    observed_value=humidity_pct,
+                    threshold_triggered="Temp >= 35.0 C AND Humidity >= 70.0 %",
+                    evidence_label="COMPOUND_HEAT_HUMIDITY_HAZARD",
+                    confidence=0.97,
+                    description=f"Extreme compound heat-humidity hazard ({temp_c:.1f}°C, {humidity_pct:.1f}% RH): severe wet-bulb heatstroke risk.",
+                ))
+
+            # Compound Rain + Humidity
+            if humidity_pct >= 85.0 and rain_mm_hr >= 25.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.HUMIDITY,
+                    observed_value=humidity_pct,
+                    threshold_triggered="Humidity >= 85.0 % AND Rainfall >= 25.0 mm/h",
+                    evidence_label="COMPOUND_HUMIDITY_RAINFALL_FLOOD_TRIGGER",
+                    confidence=0.98,
+                    description="Coupled saturated air and torrential downpour confirming active flash flood / cloudburst conditions.",
+                ))
+
+        # 12. GPS Positioning & Kinematics Evidence
+        gps_readings = [r for r in readings if r.sensor_type == SensorType.GPS]
+        if gps_readings:
+            gps_r = gps_readings[0]
+            gps_status = gps_r.status
+            raw = gps_r.raw_data or {}
+            sats = int(raw.get("satellites", gps_r.value if gps_r.value else 12))
+            acc = float(raw.get("accuracy_m", 2.5))
+            spd = float(raw.get("speed_mps", 0.0))
+            mov_state = raw.get("movement_state", "STATIONARY")
+            if hasattr(mov_state, "value"):
+                mov_state = mov_state.value
+        else:
+            gps_status = env_report.get("gps_status", "ONLINE")
+            sats = int(env_report.get("satellites", 12))
+            acc = float(env_report.get("accuracy_m", 2.5))
+            spd = float(env_report.get("speed_mps", 0.0))
+            mov_state = env_report.get("movement_state", "STATIONARY")
+
+        if gps_status in ("OFFLINE", "ERROR", SensorHealthStatus.OFFLINE) or sats == 0 or mov_state == "SIGNAL_LOSS":
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.GPS,
+                observed_value=0.0,
+                threshold_triggered="0 satellites / OFFLINE",
+                evidence_label="GPS_SIGNAL_OFFLINE",
+                confidence=0.98,
+                description="GPS satellite fix lost / receiver offline; spatial tracking unavailable, relying on dead reckoning / last known coordinates.",
+            ))
+        elif gps_status == "DEGRADED" or acc > 15.0 or sats < 4:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.GPS,
+                observed_value=acc,
+                threshold_triggered="Accuracy > 15.0m or Sats < 4",
+                evidence_label="GPS_SIGNAL_DEGRADED",
+                confidence=0.92,
+                description=f"Degraded GNSS positioning geometry ({sats} satellites, ±{acc:.1f}m accuracy); spatial margin enlarged.",
+            ))
+        else:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.GPS,
+                observed_value=acc,
+                threshold_triggered="Accuracy <= 5.0m and Sats >= 4",
+                evidence_label="GPS_SIGNAL_AVAILABLE",
+                confidence=0.99,
+                description=f"High-precision 3D GNSS fix acquired ({sats} satellites lock, ±{acc:.1f}m accuracy).",
+            ))
+
+        if mov_state == "JUMP_ANOMALY":
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.GPS,
+                observed_value=spd,
+                threshold_triggered="Kinematic Jump Anomaly / Impossible Displacement",
+                evidence_label="GPS_MOVEMENT_ANOMALY",
+                confidence=0.95,
+                description="GPS telemetry anomaly detected: impossible kinematic position jump (>1km/cycle or >50 m/s). Possible multipath/spoofing.",
+            ))
+        elif mov_state == "RAPID_MOVEMENT" or spd >= 10.0:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.GPS,
+                observed_value=spd,
+                threshold_triggered="Speed >= 10.0 m/s",
+                evidence_label="GPS_RAPID_DEVICE_MOVEMENT",
+                confidence=0.94,
+                description=f"Rapid responder transit / aerial drone reconnaissance underway ({spd:.1f} m/s).",
+            ))
+
         return evidence_list
 
 
@@ -1774,6 +2132,9 @@ class DisasterScenarioInferenceEngine:
             if "HIGH_VELOCITY_FLOOD_CURRENT" in ev_labels:
                 score += 15.0
                 matched_ev.append("Swift water current")
+            if "COMPOUND_HUMIDITY_RAINFALL_FLOOD_TRIGGER" in ev_labels or "SATURATED_ATMOSPHERIC_HUMIDITY" in ev_labels:
+                score += 15.0
+                matched_ev.append("Saturated atmospheric humidity corroborating flood environment")
             action = "Deploy swift-water rescue teams, motorized inflatable rescue boats, and high-ground staging."
 
         elif scenario_id == "cyclone":
@@ -1783,6 +2144,9 @@ class DisasterScenarioInferenceEngine:
             if "TORRENTIAL_PRECIPITATION" in ev_labels or rain >= 30.0:
                 score += 30.0
                 matched_ev.append("Extreme precipitation rate")
+            if "HIGH_ATMOSPHERIC_HUMIDITY" in ev_labels or "SATURATED_ATMOSPHERIC_HUMIDITY" in ev_labels:
+                score += 15.0
+                matched_ev.append("High atmospheric humidity supporting storm front")
             action = "Activate storm surge defenses, order mandatory coastal evacuation, and secure high-wind shelters."
 
         elif scenario_id == "landslide":
@@ -1816,30 +2180,33 @@ class DisasterScenarioInferenceEngine:
             action = "Deploy canine search teams, structural shoring teams, and fiber-optic search cameras."
 
         elif scenario_id == "urban_fire":
-            if "EXTREME_THERMAL_SIGNATURE" in ev_labels or temp >= 45.0:
+            if "EXTREME_THERMAL_SIGNATURE" in ev_labels or "FIRE_ENVIRONMENTAL_TEMPERATURE" in ev_labels or temp >= 45.0:
                 score += 45.0
-                matched_ev.append("High ambient thermal radiation")
+                matched_ev.append("High ambient thermal radiation / fire heat")
             if "DENSE_SMOKE_OBSCURATION" in ev_labels or "CRITICAL_SMOKE_OBSCURATION" in ev_labels or smoke >= 20.0:
                 score += 30.0
                 matched_ev.append("Dense particulate smoke obscuration")
             if "TOXIC_COMBUSTIBLE_GAS_ALERT" in ev_labels or gas >= 30.0:
                 score += 15.0
                 matched_ev.append("Combustion gas byproducts detected")
+            if "RAPID_TEMPERATURE_RISE" in ev_labels:
+                score += 15.0
+                matched_ev.append("Rapidly spiking ambient temperature")
             if temp < 35.0 and smoke < 15.0:
                 # Gas alone without heat or smoke is not fire
                 score = min(score, 15.0)
             action = "Deploy fire suppression units, establish water relays, and deploy positive-pressure ventilation."
 
         elif scenario_id == "wildfire":
-            if "EXTREME_THERMAL_SIGNATURE" in ev_labels or temp >= 40.0:
+            if "EXTREME_THERMAL_SIGNATURE" in ev_labels or "FIRE_ENVIRONMENTAL_TEMPERATURE" in ev_labels or temp >= 40.0:
                 score += 40.0
                 matched_ev.append("Intense vegetation heat signature")
             if "DENSE_SMOKE_OBSCURATION" in ev_labels or "CRITICAL_SMOKE_OBSCURATION" in ev_labels or smoke >= 25.0:
                 score += 35.0
                 matched_ev.append("Widespread smoke plume")
-            if soil <= 40.0 and rain <= 5.0:
+            if "ARID_DRY_ATMOSPHERE" in ev_labels or (soil <= 40.0 and rain <= 5.0):
                 score += 15.0
-                matched_ev.append("Arid dry soil and vegetation conditions")
+                matched_ev.append("Arid dry atmospheric / soil conditions")
             action = "Establish containment perimeter, deploy aerial water drops, and initiate wilderness evacuation."
 
         elif scenario_id == "chemical_leak":
@@ -1870,7 +2237,7 @@ class DisasterScenarioInferenceEngine:
             action = "Isolate industrial plant valves, deploy foam suppression, and search factory floor."
 
         elif scenario_id == "avalanche":
-            if "HYPOTHERMIC_THERMAL_SIGNATURE" in ev_labels or temp <= 0.0:
+            if "HYPOTHERMIC_THERMAL_SIGNATURE" in ev_labels or "FREEZING_AMBIENT_TEMPERATURE" in ev_labels or "HYPOTHERMIC_AMBIENT_TEMPERATURE" in ev_labels or temp <= 0.0:
                 score += 45.0
                 matched_ev.append("Sub-freezing ambient temperature and cold signatures")
             if "SURVIVOR_VITALS_CONFIRMED" in ev_labels:
@@ -1894,18 +2261,30 @@ class DisasterScenarioInferenceEngine:
             if "TORRENTIAL_PRECIPITATION" in ev_labels and rain >= 40.0:
                 score += 65.0
                 matched_ev.append("Extreme precipitation rate (cloudburst threshold)")
+            if "SATURATED_ATMOSPHERIC_HUMIDITY" in ev_labels or "COMPOUND_HUMIDITY_RAINFALL_FLOOD_TRIGGER" in ev_labels:
+                score += 15.0
+                matched_ev.append("Saturated atmospheric humidity corroborating cloudburst")
             action = "Alert hillside communities, clear stormwater catchments, and rescue flash torrent victims."
 
-        elif scenario_id == "heatwave":
-            if temp >= 42.0:
-                score += 60.0
-                matched_ev.append("Extreme ambient air temperature anomaly")
+        elif scenario_id in ("heatwave", "extreme_heat"):
+            if "EXTREME_HEATWAVE_TEMPERATURE" in ev_labels or temp >= 45.0:
+                score += 65.0
+                matched_ev.append("Critical extreme heatwave temperature anomaly (>= 45°C)")
+            elif "HIGH_AMBIENT_TEMPERATURE" in ev_labels or temp >= 40.0:
+                score += 50.0
+                matched_ev.append("High ambient air temperature anomaly (>= 40°C)")
+            if "COMPOUND_HEAT_HUMIDITY_HAZARD" in ev_labels:
+                score += 25.0
+                matched_ev.append("Dangerous compound heat and humidity (wet-bulb stress)")
             action = "Deploy mobile hydration stations, cooling centers, and vulnerable citizen checkups."
 
         elif scenario_id == "drought":
             if temp >= 35.0 and rain <= 0.5:
                 score += 35.0
                 matched_ev.append("Protracted arid heat with zero rainfall")
+            if "ARID_DRY_ATMOSPHERE" in ev_labels:
+                score += 20.0
+                matched_ev.append("Severely depleted atmospheric relative humidity")
             action = "Coordinate bulk potable water distribution and agricultural emergency logistics."
 
         elif scenario_id == "stampede":
@@ -2013,15 +2392,21 @@ class AlertLifecycleManager:
     def sync_alerts(
         self,
         session_id: str,
-        primary_scenario: ScenarioInferenceResult,
-        secondary_scenarios: List[ScenarioInferenceResult],
-        evidence: List[SensorEvidence],
+        primary_scenario: Optional[ScenarioInferenceResult] = None,
+        secondary_scenarios: Optional[List[ScenarioInferenceResult]] = None,
+        evidence: Optional[List[SensorEvidence]] = None,
     ) -> List[Dict[str, Any]]:
-        active_alerts: List[Dict[str, Any]] = []
+        active_keys: set[str] = set()
+        if isinstance(primary_scenario, list) and evidence is None:
+            evidence = primary_scenario
+            primary_scenario = None
+        sec_list = secondary_scenarios or []
+        ev_list = evidence or []
 
         # 1. Primary Scenario Alert
-        if primary_scenario.confidence_pct >= 40.0:
+        if primary_scenario and hasattr(primary_scenario, "confidence_pct") and primary_scenario.confidence_pct >= 40.0:
             alert_key = f"{session_id}-{primary_scenario.scenario_id}"
+            active_keys.add(alert_key)
             title = f"DISASTER ALERT: {primary_scenario.scenario_name.upper()}"
             summary = "; ".join(primary_scenario.primary_evidence) if primary_scenario.primary_evidence else primary_scenario.recommended_action
             db.upsert_active_alert(
@@ -2035,11 +2420,12 @@ class AlertLifecycleManager:
             )
 
         # 2. Secondary High-Confidence Cascading Alerts
-        for sec in secondary_scenarios:
-            if sec.confidence_pct >= 60.0 and sec.scenario_id != primary_scenario.scenario_id:
+        for sec in sec_list:
+            if sec.confidence_pct >= 60.0 and (not primary_scenario or sec.scenario_id != primary_scenario.scenario_id):
                 alert_key = f"{session_id}-{sec.scenario_id}"
+                active_keys.add(alert_key)
                 title = f"CASCADING HAZARD: {sec.scenario_name.upper()}"
-                summary = "; ".join(sec.primary_evidence) if sec.primary_evidence else f"Secondary risk resulting from {primary_scenario.scenario_name}."
+                summary = "; ".join(sec.primary_evidence) if sec.primary_evidence else f"Secondary risk resulting from {primary_scenario.scenario_name if primary_scenario else 'incident'}."
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2051,9 +2437,10 @@ class AlertLifecycleManager:
                 )
 
         # 3. Life-Safety Survivor Hazard Alert
-        for ev in evidence:
+        for ev in ev_list:
             if ev.evidence_label == "HAZARDOUS_AREA_SURVIVOR_DETECTED":
                 alert_key = f"{session_id}-survivor-hazard"
+                active_keys.add(alert_key)
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2068,6 +2455,7 @@ class AlertLifecycleManager:
         for ev in evidence:
             if ev.evidence_label in ("CRITICAL_BAROMETRIC_PRESSURE_PLUNGE", "SEVERE_BAROMETRIC_PRESSURE_DROP"):
                 alert_key = f"{session_id}-pressure-severe-drop"
+                active_keys.add(alert_key)
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2079,6 +2467,7 @@ class AlertLifecycleManager:
                 )
             elif ev.evidence_label == "RAPID_PRESSURE_DROP_DETECTED":
                 alert_key = f"{session_id}-pressure-rapid-drop"
+                active_keys.add(alert_key)
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2090,6 +2479,7 @@ class AlertLifecycleManager:
                 )
             elif ev.evidence_label == "PRESSURE_WEATHER_DETERIORATION":
                 alert_key = f"{session_id}-pressure-weather-deterioration"
+                active_keys.add(alert_key)
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2100,46 +2490,53 @@ class AlertLifecycleManager:
                     evidence_summary=ev.description,
                 )
 
-        # 5. Dedicated Landslide & Slope Hazard Warnings
-        for ev in evidence:
-            if ev.evidence_label == "LANDSLIDE_HAZARD_CRITICAL":
-                alert_key = f"{session_id}-landslide-critical"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="landslide_critical",
-                    alert_title="EARLY WARNING: CRITICAL LANDSLIDE RISK & SLOPE SHEAR",
-                    severity="CRITICAL",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
-            elif ev.evidence_label == "LANDSLIDE_EARLY_WARNING":
-                alert_key = f"{session_id}-landslide-early-warning"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="landslide_early_warning",
-                    alert_title="HAZARD ALERT: ELEVATED SLOPE INSTABILITY & LANDSLIDE RISK",
-                    severity="HIGH",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
-            elif ev.evidence_label == "SOIL_SATURATION_INSTABILITY":
-                alert_key = f"{session_id}-landslide-watch"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="soil_saturation_watch",
-                    alert_title="HAZARD WATCH: CRITICAL SOIL WATER SATURATION",
-                    severity="MEDIUM",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
+        # 5. Dedicated Landslide & Slope Hazard Warnings (Mutually Exclusive Hierarchy)
+        ev_map = {e.evidence_label: e for e in evidence}
+        if "LANDSLIDE_HAZARD_CRITICAL" in ev_map:
+            ev = ev_map["LANDSLIDE_HAZARD_CRITICAL"]
+            alert_key = f"{session_id}-landslide-critical"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="landslide_critical",
+                alert_title="EARLY WARNING: CRITICAL LANDSLIDE RISK & SLOPE SHEAR",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "LANDSLIDE_EARLY_WARNING" in ev_map:
+            ev = ev_map["LANDSLIDE_EARLY_WARNING"]
+            alert_key = f"{session_id}-landslide-early-warning"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="landslide_early_warning",
+                alert_title="HAZARD ALERT: ELEVATED SLOPE INSTABILITY & LANDSLIDE RISK",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "SOIL_SATURATION_INSTABILITY" in ev_map:
+            ev = ev_map["SOIL_SATURATION_INSTABILITY"]
+            alert_key = f"{session_id}-landslide-watch"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="soil_saturation_watch",
+                alert_title="HAZARD WATCH: CRITICAL SOIL WATER SATURATION",
+                severity="MEDIUM",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
 
         # 6. Optical & Thermal Camera Survivor & Hazard Warnings
         for ev in evidence:
             if ev.evidence_label in ("CAMERA_HUMAN_CONFIRMED", "QUAD_SENSOR_CORROBORATION_CONFIRMED", "STRONG_SURVIVOR_CORROBORATION"):
                 alert_key = f"{session_id}-cam-human-{ev.evidence_label.lower()}"
+                active_keys.add(alert_key)
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2151,6 +2548,7 @@ class AlertLifecycleManager:
                 )
             elif ev.evidence_label == "THERMAL_FIRE_HOTSPOT":
                 alert_key = f"{session_id}-thermal-fire-hotspot"
+                active_keys.add(alert_key)
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2162,6 +2560,7 @@ class AlertLifecycleManager:
                 )
             elif ev.evidence_label == "CAMERA_THERMAL_FALSE_POSITIVE_WARNING":
                 alert_key = f"{session_id}-cam-false-positive"
+                active_keys.add(alert_key)
                 db.upsert_active_alert(
                     alert_key=alert_key,
                     session_id=session_id,
@@ -2172,63 +2571,165 @@ class AlertLifecycleManager:
                     evidence_summary=ev.description,
                 )
 
-        # 7. Dedicated Rainfall & Severe Weather Alerts
-        for ev in evidence:
-            if ev.evidence_label == "RAINFALL_EXTREME_CLOUD_BURST_DETECTED":
-                alert_key = f"{session_id}-rainfall-cloudburst"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="rainfall_cloudburst",
-                    alert_title="METEOROLOGICAL ALERT: EXTREME TORRENTIAL CLOUDBURST",
-                    severity="CRITICAL",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
-            elif ev.evidence_label == "RAINFALL_VERY_HEAVY_DOWNPOUR":
-                alert_key = f"{session_id}-rainfall-very-heavy"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="rainfall_very_heavy",
-                    alert_title="WEATHER WARNING: VERY HEAVY PRECIPITATION DOWNPOUR",
-                    severity="HIGH",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
-            elif ev.evidence_label in ("RAINFALL_HEAVY_PRECIPITATION", "TORRENTIAL_PRECIPITATION"):
-                alert_key = f"{session_id}-rainfall-heavy"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="rainfall_heavy",
-                    alert_title="PRECIPITATION WARNING: HEAVY RAINFALL",
-                    severity="HIGH",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
-            elif ev.evidence_label == "RAINFALL_WATER_COMPOUND_FLASH_FLOOD_TRIGGER":
-                alert_key = f"{session_id}-rainfall-compound-flood"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="compound_flood_risk",
-                    alert_title="COMPOUND FLOOD RISK: RAINFALL DRIVING RAPID WATER INUNDATION",
-                    severity="CRITICAL",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
-            elif ev.evidence_label == "RAINFALL_SOIL_COMPOUND_LANDSLIDE_TRIGGER":
-                alert_key = f"{session_id}-rainfall-compound-landslide"
-                db.upsert_active_alert(
-                    alert_key=alert_key,
-                    session_id=session_id,
-                    hazard_type="compound_landslide_risk",
-                    alert_title="COMPOUND LANDSLIDE RISK: RAINFALL SATURATING UNSTABLE SLOPE",
-                    severity="CRITICAL",
-                    confidence_pct=ev.confidence * 100.0,
-                    evidence_summary=ev.description,
-                )
+        # 7. Dedicated Rainfall & Severe Weather Alerts (Priority / Mutually Exclusive Intensity)
+        ev_map = {e.evidence_label: e for e in evidence}
+        if "RAINFALL_EXTREME_CLOUD_BURST_DETECTED" in ev_map:
+            ev = ev_map["RAINFALL_EXTREME_CLOUD_BURST_DETECTED"]
+            alert_key = f"{session_id}-rainfall-cloudburst"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="rainfall_cloudburst",
+                alert_title="METEOROLOGICAL ALERT: EXTREME TORRENTIAL CLOUDBURST",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "RAINFALL_VERY_HEAVY_DOWNPOUR" in ev_map:
+            ev = ev_map["RAINFALL_VERY_HEAVY_DOWNPOUR"]
+            alert_key = f"{session_id}-rainfall-very-heavy"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="rainfall_very_heavy",
+                alert_title="WEATHER WARNING: VERY HEAVY PRECIPITATION DOWNPOUR",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "RAINFALL_HEAVY_PRECIPITATION" in ev_map or "TORRENTIAL_PRECIPITATION" in ev_map:
+            ev = ev_map.get("RAINFALL_HEAVY_PRECIPITATION") or ev_map.get("TORRENTIAL_PRECIPITATION")
+            alert_key = f"{session_id}-rainfall-heavy"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="rainfall_heavy",
+                alert_title="PRECIPITATION WARNING: HEAVY RAINFALL",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "RAINFALL_WATER_COMPOUND_FLASH_FLOOD_TRIGGER" in ev_map:
+            ev = ev_map["RAINFALL_WATER_COMPOUND_FLASH_FLOOD_TRIGGER"]
+            alert_key = f"{session_id}-rainfall-compound-flood"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="compound_flood_risk",
+                alert_title="COMPOUND FLOOD RISK: RAINFALL DRIVING RAPID WATER INUNDATION",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "RAINFALL_SOIL_COMPOUND_LANDSLIDE_TRIGGER" in ev_map:
+            ev = ev_map["RAINFALL_SOIL_COMPOUND_LANDSLIDE_TRIGGER"]
+            alert_key = f"{session_id}-rainfall-compound-landslide"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="compound_landslide_risk",
+                alert_title="COMPOUND LANDSLIDE RISK: RAINFALL SATURATING UNSTABLE SLOPE",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        # 8. Dedicated Temperature & Thermal Heat Warnings
+        if "EXTREME_HEATWAVE_TEMPERATURE" in ev_map or "FIRE_ENVIRONMENTAL_TEMPERATURE" in ev_map:
+            ev = ev_map.get("EXTREME_HEATWAVE_TEMPERATURE") or ev_map.get("FIRE_ENVIRONMENTAL_TEMPERATURE")
+            alert_key = f"{session_id}-temperature-extreme-heat"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="extreme_heatwave",
+                alert_title="EXTREME THERMAL ALERT: LIFE-THREATENING HEATWAVE TEMPERATURE",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "HIGH_AMBIENT_TEMPERATURE" in ev_map:
+            ev = ev_map["HIGH_AMBIENT_TEMPERATURE"]
+            alert_key = f"{session_id}-temperature-high-heat"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="high_temperature",
+                alert_title="THERMAL ADVISORY: SEVERE HIGH AMBIENT TEMPERATURE",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "COMPOUND_HEAT_HUMIDITY_HAZARD" in ev_map:
+            ev = ev_map["COMPOUND_HEAT_HUMIDITY_HAZARD"]
+            alert_key = f"{session_id}-heat-humidity-compound"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="compound_heat_humidity",
+                alert_title="COMPOUND HAZARD ALERT: SEVERE WET-BULB HEAT STRESS",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        # 9. Dedicated GPS Positioning & Kinematic Alerts
+        if "GPS_SIGNAL_OFFLINE" in ev_map:
+            ev = ev_map["GPS_SIGNAL_OFFLINE"]
+            alert_key = f"{session_id}-gps-signal-loss"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="gps_signal_loss",
+                alert_title="NAVIGATION ALERT: TOTAL GNSS SATELLITE SIGNAL LOSS",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "GPS_SIGNAL_DEGRADED" in ev_map:
+            ev = ev_map["GPS_SIGNAL_DEGRADED"]
+            alert_key = f"{session_id}-gps-degraded"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="gps_degraded_fix",
+                alert_title="NAVIGATION ADVISORY: DEGRADED GNSS POSITIONING ACCURACY",
+                severity="MEDIUM",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "GPS_MOVEMENT_ANOMALY" in ev_map:
+            ev = ev_map["GPS_MOVEMENT_ANOMALY"]
+            alert_key = f"{session_id}-gps-jump-anomaly"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="gps_jump_anomaly",
+                alert_title="SENSOR ANOMALY: IMPOSSIBLE KINEMATIC POSITION JUMP / SPOOFING",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        # 10. Auto-resolve inactive alerts for this session
+        existing_active = db.list_active_alerts(session_id=session_id, status="ACTIVE")
+        for alert in existing_active:
+            if alert["alert_key"] not in active_keys:
+                db.resolve_active_alert(alert["alert_key"])
 
         # Retrieve active alerts from DB
         return db.list_active_alerts(session_id=session_id, status="ACTIVE")
@@ -2252,6 +2753,8 @@ class ScenarioIntelligenceEngine:
         self.alert_manager = AlertLifecycleManager()
         self.camera_thermal_analyzer = CameraThermalAnalyzer(history_window=30)
         self.rainfall_analyzer = RainfallAnalyzer(history_window=60)
+        self.gps_analyzer = GPSAnalyzer(history_window=60)
+        self.latest_trends: List[SensorTrend] = []
 
     def process_cycle(
         self,
@@ -2264,6 +2767,7 @@ class ScenarioIntelligenceEngine:
     ) -> DisasterAssessment:
         # Step 1: Push trends for all incoming readings
         trends: List[SensorTrend] = [self.trend_tracker.push_reading(r) for r in readings]
+        self.latest_trends = trends
 
         # Step 2: Health evaluation per node
         health_records: List[SensorHealth] = []

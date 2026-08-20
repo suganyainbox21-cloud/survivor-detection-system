@@ -49,6 +49,7 @@
     cold_exposure: "Cold exposure",
     heat_humidity_compound: "Heat × humidity",
     kit_imu: "Kit disturbed (IMU)",
+    pressure_drop: "Barometric pressure drop",
   };
 
   // ------------------------------------------------------------------ //
@@ -146,6 +147,14 @@
       const rainRes = await apiGet("/sensors/rainfall/current").catch(() => null);
       if (rainRes) {
         renderRainfallLogic(rainRes, f);
+      }
+      const baroRes = await apiGet("/sensors/pressure/current").catch(() => null);
+      if (baroRes) {
+        renderBaroLogic(baroRes, f);
+      }
+      const gasSmokeRes = await apiGet("/sensors/gas-smoke/current").catch(() => null);
+      if (gasSmokeRes) {
+        renderGasSmokeLogic(gasSmokeRes, f);
       }
     } catch (e) {
       state.scenarioRunning = false;
@@ -416,6 +425,107 @@
         ${rate >= 30.0 ? '<span style="font-size: 11px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🌊 COMPOUND FLASH FLOOD HAZARD ACTIVE (Rain &gt; 30 mm/h + Water Level)</span>' : ''}
         ${rate >= 25.0 ? '<span style="font-size: 11px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⛰️ COMPOUND LANDSLIDE HAZARD ACTIVE (Rain &gt; 25 mm/h + Saturated Soil)</span>' : ''}
         ${cumul >= 100.0 ? '<span style="font-size: 11px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 EXTREME PRECIPITATION ACCUMULATION THRESHOLD BREACHED</span>' : ''}
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Step 8 — Barometric Atmospheric Pressure & Weather Risk
+  // ------------------------------------------------------------------ //
+
+  function renderBaroLogic(baroData, f) {
+    const elFormula = document.getElementById("logicBaroFormula");
+    if (!elFormula) return;
+
+    const p = (baroData && baroData.pressure) ? baroData.pressure : null;
+    if (!p) {
+      elFormula.innerHTML = '<p class="empty-note">Awaiting barometric telemetry…</p>';
+      return;
+    }
+
+    const pressureHpa = p.pressure_hpa != null ? p.pressure_hpa : 1013.25;
+    const trend = p.trend || "STABLE";
+    const dropSev = p.drop_severity || "NORMAL";
+    const roc = p.rate_of_change != null ? p.rate_of_change : 0.0;
+    const pColor = dropSev === "CRITICAL" ? "#ef4444" : (dropSev === "WARNING" ? "#f97316" : "#38bdf8");
+
+    // Barometric pressure hazard multiplier contribution
+    const pressureDropContribution = (roc <= -3.0 || pressureHpa < 990.0) ? 0.20 : (roc <= -1.5 ? 0.10 : 0.0);
+
+    elFormula.innerHTML = `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Current Barometric Pressure</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${pColor};">${pressureHpa.toFixed(1)} hPa</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Baseline: ${(p.baseline_hpa || 1013.25).toFixed(1)} hPa</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Rate of Pressure Change</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${roc < 0 ? '#ef4444' : '#38bdf8'};">${roc > 0 ? '+' : ''}${roc.toFixed(2)} hPa/cyc</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Trend: <b>${escapeHtml(trend)}</b> (${escapeHtml(dropSev)})</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Hazard Multiplier Share</div>
+          <div style="font-size: 18px; font-weight: 800; color: #f97316;">+${pressureDropContribution.toFixed(2)}x</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Threshold: &Delta; &le; -1.5 hPa/cyc (+0.10x), &le; -3.0 hPa/cyc (+0.20x)</div>
+        </div>
+      </div>
+      <div class="logic-line logic-total" style="font-size: 14px; border-left: 4px solid ${pColor}; padding-left: 10px;">
+        Atmospheric Trend Assessment: <b style="color: ${pColor};">${escapeHtml(trend)}</b> &rarr; <span style="font-weight: 700; color: var(--ink);">${dropSev === 'CRITICAL' ? 'Severe Weather / Storm Surge Threat Vector Active' : 'Normal Atmospheric Equilibrium'}</span>
+      </div>
+      <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+        ${pressureHpa < 990.0 ? '<span style="font-size: 11px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🌪️ SEVERE CYCLONIC DEPRESSION DETECTED (Pressure &lt; 990 hPa)</span>' : ''}
+        ${roc <= -3.0 ? '<span style="font-size: 11px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 RAPID BAROMETRIC PLUNGE (&Delta; &le; -3.0 hPa/cyc)</span>' : ''}
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Step 9 — Hazardous Gas & Toxic Smoke Detection
+  // ------------------------------------------------------------------ //
+
+  function renderGasSmokeLogic(gasSmokeData, f) {
+    const elFormula = document.getElementById("logicGasSmokeFormula");
+    if (!elFormula) return;
+
+    const gs = (gasSmokeData && gasSmokeData.gas_smoke) ? gasSmokeData.gas_smoke : null;
+    if (!gs) {
+      elFormula.innerHTML = '<p class="empty-note">Awaiting gas and smoke telemetry…</p>';
+      return;
+    }
+
+    const gasPpm = gs.gas_concentration_ppm != null ? gs.gas_concentration_ppm : 0.0;
+    const smokePct = gs.smoke_density_pct != null ? gs.smoke_density_pct : 0.0;
+    const gasLevel = gs.gas_level || "NORMAL";
+    const smokeLevel = gs.smoke_level || "LOW";
+
+    const gasColor = gasLevel === "CRITICAL" ? "#ef4444" : (gasLevel === "ELEVATED" ? "#f97316" : "#22c55e");
+    const smokeColor = smokeLevel === "HIGH" ? "#ef4444" : (smokeLevel === "MEDIUM" ? "#f97316" : "#22c55e");
+
+    elFormula.innerHTML = `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Toxic Gas Concentration</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${gasColor};">${gasPpm.toFixed(1)} PPM</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Threshold: &ge;50 PPM (Elevated), &ge;150 PPM (Critical)</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Particulate Smoke Density</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${smokeColor};">${smokePct.toFixed(1)}%</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Threshold: &ge;20% (Medium), &ge;40% (High)</div>
+        </div>
+        <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;">
+          <div style="font-size: 11px; color: var(--ink-dim);">Life Safety Protection Protocol</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${gasPpm >= 100.0 || smokePct >= 40.0 ? '#ef4444' : '#22c55e'};">${gasPpm >= 100.0 || smokePct >= 40.0 ? 'SCBA MANDATORY' : 'STANDARD PPE'}</div>
+          <div style="font-size: 11px; color: var(--ink-dim); margin-top: 2px;">Status: <b>${escapeHtml(gasLevel)} / ${escapeHtml(smokeLevel)}</b></div>
+        </div>
+      </div>
+      <div class="logic-line logic-total" style="font-size: 14px; border-left: 4px solid ${gasColor}; padding-left: 10px;">
+        Atmospheric Safety Doctrine: <b style="color: ${gasColor};">${gasPpm >= 100.0 || smokePct >= 40.0 ? 'IMMEDIATELY DANGEROUS TO LIFE OR HEALTH (IDLH)' : 'NOMINAL SAFE BREATHING AIR'}</b>
+      </div>
+      <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+        ${gasPpm >= 150.0 ? '<span style="font-size: 11px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">☣️ TOXIC CHEMICAL / GAS ESCAPE DETECTED</span>' : ''}
+        ${smokePct >= 40.0 ? '<span style="font-size: 11px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🔥 STRUCTURAL FIRE SMOKE PLUME ACTIVE</span>' : ''}
       </div>
     `;
   }

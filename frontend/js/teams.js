@@ -40,7 +40,7 @@
         tbody.innerHTML = members.map(m => `
           <tr>
             <td>${escapeHtml(m.full_name || "—")}</td>
-            <td>${m.role === "Leader" ? "⭐ Leader" : "Rescuer"}</td>
+            <td>${(m.role && m.role.toLowerCase().includes("leader")) ? `⭐ ${escapeHtml(m.role)}` : escapeHtml(m.role || "Rescuer")}</td>
             <td>${escapeHtml(m.callsign)}</td>
             <td>${escapeHtml(m.team_id)}</td>
             <td><span class="status-pill status-pill-${escapeHtml(m.status)} tm-status-${escapeHtml(m.status)}">${escapeHtml((m.status || "").toUpperCase())}</span></td>

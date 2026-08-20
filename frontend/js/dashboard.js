@@ -31,11 +31,15 @@
     barometric_pressure: { label: "BARO PRESS",unit: "hPa", min: 900, max: 1050 },
     rainfall_intensity:  { label: "RAINFALL",  unit: "mm/h",min: 0,   max: 100 },
     soil_moisture:       { label: "SOIL MOIST",unit: "%",   min: 0,   max: 100 },
+    temperature:         { label: "AIR TEMP",  unit: "°C",  min: -40, max: 85 },
+    humidity:            { label: "HUMIDITY",  unit: "%",   min: 0,   max: 100 },
+    gps:                 { label: "GNSS GPS",  unit: "sats", min: 0,   max: 20 },
   };
   const SENSOR_ORDER = [
     "heart_rate_radar", "thermal_imaging", "acoustic", "co2", "pir_motion", "rgb_camera",
     "imu_tilt", "imu_vibration", "water_level", "water_flow", "gas_concentration",
-    "smoke_density", "barometric_pressure", "rainfall_intensity", "soil_moisture"
+    "smoke_density", "barometric_pressure", "rainfall_intensity", "soil_moisture",
+    "temperature", "humidity", "gps"
   ];
 
   const TRIAGE_COLORS = {

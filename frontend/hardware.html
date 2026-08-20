@@ -126,6 +126,50 @@
       </div>
     </section>
 
+    <!-- Barometric Atmospheric Pressure Station -->
+    <section class="panel hardware-baro-panel" style="margin-top: 14px;">
+      <div class="panel-head">
+        <h2>⏱️ Barometric Atmospheric Station (Digital Piezo-Resistive Barometer)</h2>
+        <span class="panel-head-sub" id="hwBaroSub">surface atmospheric pressure · rate-of-change · weather risk indication</span>
+      </div>
+      <div id="hwBaroGrid" class="hw-baro-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
+        <div class="empty-note">Awaiting barometric pressure telemetry…</div>
+      </div>
+    </section>
+
+    <!-- Hazardous Gas & Smoke Telemetry Station -->
+    <section class="panel hardware-gassmoke-panel" style="margin-top: 14px;">
+      <div class="panel-head">
+        <h2>☣️ Hazardous Gas &amp; Toxic Smoke Station (Multi-Gas Photoionization &amp; Optical Smoke)</h2>
+        <span class="panel-head-sub" id="hwGasSmokeSub">toxic gas concentration (PPM) · optical particulate density · hazardous air alert</span>
+      </div>
+      <div id="hwGasSmokeGrid" class="hw-gassmoke-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
+        <div class="empty-note">Awaiting gas and smoke telemetry…</div>
+      </div>
+    </section>
+
+    <!-- Environmental Ambient Meteorological & Atmospheric Station -->
+    <section class="panel hardware-temphumid-panel" style="margin-top: 14px;">
+      <div class="panel-head">
+        <h2>🌡️ Environmental Ambient Station (Precision Thermistor &amp; Capacitive Hygrometer)</h2>
+        <span class="panel-head-sub" id="hwTempHumidSub">ambient air temperature (°C) · relative humidity (% RH) · thermal index</span>
+      </div>
+      <div id="hwTempHumidGrid" class="hw-temphumid-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
+        <div class="empty-note">Awaiting ambient temperature &amp; humidity telemetry…</div>
+      </div>
+    </section>
+
+    <!-- Dedicated Multi-Constellation GNSS / GPS Positioning Station -->
+    <section class="panel hardware-gps-panel" style="margin-top: 14px;">
+      <div class="panel-head">
+        <h2>🛰️ Multi-Constellation GNSS / GPS Station (Precision Positioning &amp; Kinematics)</h2>
+        <span class="panel-head-sub" id="hwGpsSub">coordinates · 3D fix status · satellite count · kinematics (speed/heading) · spatial accuracy</span>
+      </div>
+      <div id="hwGpsGrid" class="hw-gps-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
+        <div class="empty-note">Awaiting GNSS satellite telemetry &amp; positioning fix…</div>
+      </div>
+    </section>
+
   </main>
 
   <footer class="statusbar">

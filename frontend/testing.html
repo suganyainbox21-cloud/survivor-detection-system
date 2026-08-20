@@ -508,6 +508,67 @@
         </form>
       </section>
 
+      <!-- AMBIENT TEMPERATURE & HUMIDITY SIMULATION CONTROL -->
+      <section class="admin-card">
+        <div class="admin-card-head">
+          <h3 class="admin-card-title">🌡️ Ambient Temperature &amp; Humidity Simulation Profiles</h3>
+          <p class="admin-card-subtitle">Inject deterministic temperature/humidity profiles and custom environmental sensor readings.</p>
+        </div>
+
+        <form id="tempProfileForm" style="margin-bottom: 14px;">
+          <div class="form-group">
+            <label class="form-label" for="tempProfileSelect">Temperature Profile:</label>
+            <div style="display: flex; gap: 8px;">
+              <select id="tempProfileSelect" class="form-select">
+                <option value="NORMAL">☀️ Normal Climate (15°C - 25°C)</option>
+                <option value="EXTREME_HEAT">🔥 Extreme Heatwave (~48°C)</option>
+                <option value="FIRE">💥 Fire Proximity (~62°C)</option>
+                <option value="COLD">❄️ Cold / Avalanche (~ -12°C)</option>
+                <option value="DEGRADED">⚠️ Degraded Sensor</option>
+                <option value="OFFLINE">🚫 Sensor Offline</option>
+              </select>
+              <button type="submit" class="btn btn-primary" style="white-space: nowrap;">⚡ Apply Temp</button>
+            </div>
+          </div>
+          <div id="tempProfileMsg" class="admin-msg-box"></div>
+        </form>
+
+        <form id="humidProfileForm" style="margin-bottom: 14px;">
+          <div class="form-group">
+            <label class="form-label" for="humidProfileSelect">Relative Humidity Profile:</label>
+            <div style="display: flex; gap: 8px;">
+              <select id="humidProfileSelect" class="form-select">
+                <option value="NORMAL">🌤️ Normal Moisture (~50%)</option>
+                <option value="HEAVY_RAIN">🌧️ Heavy Rain Saturation (~88%)</option>
+                <option value="FLOOD">🌊 Flood Environment (~95%)</option>
+                <option value="CYCLONE">🌀 Cyclone Storm Front (~92%)</option>
+                <option value="ARID">🌵 Arid Wildfire Conditions (~18%)</option>
+                <option value="DEGRADED">⚠️ Degraded Hygrometer</option>
+                <option value="OFFLINE">🚫 Sensor Offline</option>
+              </select>
+              <button type="submit" class="btn btn-primary" style="white-space: nowrap;">⚡ Apply Humid</button>
+            </div>
+          </div>
+          <div id="humidProfileMsg" class="admin-msg-box"></div>
+        </form>
+
+        <form id="manualTempHumidForm">
+          <label class="form-label" style="margin-bottom: 6px;">Manual Sensor Reading Ingestion (IoT Ingest):</label>
+          <div class="form-grid-2" style="margin-bottom: 8px;">
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label" for="manTempC" style="font-size: 11px;">Temp (°C)</label>
+              <input type="number" id="manTempC" class="form-input" min="-60" max="100" step="0.1" value="22.5" required>
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label" for="manHumidPct" style="font-size: 11px;">Humidity (%)</label>
+              <input type="number" id="manHumidPct" class="form-input" min="0" max="100" step="0.1" value="65.0" required>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-secondary" style="width: 100%;">📡 Ingest Temp &amp; Humidity Readings</button>
+          <div id="manualTempHumidMsg" class="admin-msg-box"></div>
+        </form>
+      </section>
+
     </div>
 
     <!-- LEDGER QUICK LINKS -->

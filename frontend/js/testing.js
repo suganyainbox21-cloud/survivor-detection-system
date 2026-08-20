@@ -437,6 +437,80 @@
     });
   }
 
+  // Temperature & Humidity Profile and Ingestion Handlers
+  const tempProfileForm = document.getElementById("tempProfileForm");
+  const tempProfileSelect = document.getElementById("tempProfileSelect");
+  const tempProfileMsg = document.getElementById("tempProfileMsg");
+
+  if (tempProfileForm) {
+    tempProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const profile = tempProfileSelect.value;
+      try {
+        await TestingCommon.testingFetch("/sensors/temperature/simulate", {
+          method: "POST",
+          body: JSON.stringify({ profile }),
+        });
+        showMessage(tempProfileMsg, `Applied temperature profile: ${profile}`);
+      } catch (err) {
+        showMessage(tempProfileMsg, err.message, true);
+      }
+    });
+  }
+
+  const humidProfileForm = document.getElementById("humidProfileForm");
+  const humidProfileSelect = document.getElementById("humidProfileSelect");
+  const humidProfileMsg = document.getElementById("humidProfileMsg");
+
+  if (humidProfileForm) {
+    humidProfileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const profile = humidProfileSelect.value;
+      try {
+        await TestingCommon.testingFetch("/sensors/humidity/simulate", {
+          method: "POST",
+          body: JSON.stringify({ profile }),
+        });
+        showMessage(humidProfileMsg, `Applied humidity profile: ${profile}`);
+      } catch (err) {
+        showMessage(humidProfileMsg, err.message, true);
+      }
+    });
+  }
+
+  const manualTempHumidForm = document.getElementById("manualTempHumidForm");
+  const manualTempHumidMsg = document.getElementById("manualTempHumidMsg");
+
+  if (manualTempHumidForm) {
+    manualTempHumidForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const temp_c = parseFloat(document.getElementById("manTempC").value);
+      const humid_pct = parseFloat(document.getElementById("manHumidPct").value);
+      try {
+        await Promise.all([
+          TestingCommon.testingFetch("/sensors/temperature/readings", {
+            method: "POST",
+            body: JSON.stringify({
+              temperature_c: temp_c,
+              ambient_temp_c: temp_c,
+              unit: "°C",
+            }),
+          }),
+          TestingCommon.testingFetch("/sensors/humidity/readings", {
+            method: "POST",
+            body: JSON.stringify({
+              humidity_pct: humid_pct,
+              unit: "%",
+            }),
+          })
+        ]);
+        showMessage(manualTempHumidMsg, `Ingested Temp: ${temp_c}°C, Humidity: ${humid_pct}%`);
+      } catch (err) {
+        showMessage(manualTempHumidMsg, err.message, true);
+      }
+    });
+  }
+
   // Initialize
   fetchTestingStats();
   pollRescueStatus();

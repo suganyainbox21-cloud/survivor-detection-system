@@ -144,6 +144,28 @@
       </div>
     </section>
 
+    <!-- Step 8: Barometric Atmospheric Pressure & Weather Risk Engine -->
+    <section class="panel logic-baro-panel" style="margin-top: 14px;">
+      <div class="panel-head">
+        <h2>⏱️ Step 8 — Barometric Atmospheric Pressure &amp; Cyclone Detection Engine</h2>
+        <span class="panel-head-sub" id="logicBaroSub">Dynamic Baseline Drift · Z-Score Anomaly · Plunge Rate (&le; -3.0 hPa/cyc) · Cyclonic Depression (&le; 990 hPa)</span>
+      </div>
+      <div id="logicBaroFormula" class="logic-formula" style="padding: 16px;">
+        <p class="empty-note">Awaiting barometric telemetry…</p>
+      </div>
+    </section>
+
+    <!-- Step 9: Hazardous Gas & Toxic Atmosphere Safety Engine -->
+    <section class="panel logic-gassmoke-panel" style="margin-top: 14px;">
+      <div class="panel-head">
+        <h2>☣️ Step 9 — Hazardous Gas &amp; Toxic Atmosphere Safety Assessment</h2>
+        <span class="panel-head-sub" id="logicGasSmokeSub">Toxic Gas Concentration (&ge;100 PPM) · Particulate Smoke Density (&ge;40%) · SCBA Life Safety Protocol</span>
+      </div>
+      <div id="logicGasSmokeFormula" class="logic-formula" style="padding: 16px;">
+        <p class="empty-note">Awaiting gas and smoke telemetry…</p>
+      </div>
+    </section>
+
   </main>
 
   <footer class="statusbar">

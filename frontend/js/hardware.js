@@ -33,6 +33,9 @@
     barometric_pressure: { name: "BMP280 Barometer",         role: "Atmospheric pressure / cyclone",      icon: "🧭" },
     rainfall_intensity: { name: "Optical Rain Gauge",        role: "Precipitation rate",                  icon: "🌧️" },
     soil_moisture:    { name: "FDR Soil Saturation Probe",   role: "Volumetric soil moisture",            icon: "🌱" },
+    temperature:      { name: "Precision Thermistor / BME280", role: "Ambient Air Temperature",          icon: "🌡️" },
+    humidity:         { name: "Capacitive Hygrometer / BME280", role: "Atmospheric Relative Humidity",    icon: "💧" },
+    gps:              { name: "NEO-M9N GNSS Receiver",        role: "3D Coordinates & Kinematics",       icon: "🛰️" },
   };
   // Channel order + min/max, mirrors dashboard.js SENSOR_META (used only to
   // scale the live value into a readable fixed-point string).
@@ -52,11 +55,15 @@
     barometric_pressure: { unit: "hPa", min: 900, max: 1050 },
     rainfall_intensity: { unit: "mm/hr", min: 0, max: 100 },
     soil_moisture:    { unit: "%",   min: 0,   max: 100 },
+    temperature:      { unit: "°C",  min: -40, max: 85 },
+    humidity:         { unit: "%",   min: 0,   max: 100 },
+    gps:              { unit: "sats",min: 0,   max: 20 },
   };
   const SENSOR_ORDER = [
     "heart_rate_radar", "thermal_imaging", "acoustic", "co2", "pir_motion", "rgb_camera",
     "imu_tilt", "imu_vibration", "water_level", "water_flow", "gas_concentration",
-    "smoke_density", "barometric_pressure", "rainfall_intensity", "soil_moisture"
+    "smoke_density", "barometric_pressure", "rainfall_intensity", "soil_moisture",
+    "temperature", "humidity", "gps"
   ];
 
   const EDGE_STAGES = [
@@ -154,6 +161,12 @@
       const camRes = await apiGet("/sensors/cameras").catch(() => null);
       const thmRes = await apiGet("/sensors/thermal").catch(() => null);
       const rainRes = await apiGet("/sensors/rainfall/current").catch(() => null);
+      const baroRes = await apiGet("/sensors/pressure/current").catch(() => null);
+      const gasSmokeRes = await apiGet("/sensors/gas-smoke/current").catch(() => null);
+      const tempRes = await apiGet("/sensors/temperature/current").catch(() => null);
+      const humidRes = await apiGet("/sensors/humidity/current").catch(() => null);
+      const gpsRes = await apiGet("/sensors/gps/current").catch(() => null);
+      const gpsHealthRes = await apiGet("/sensors/gps/health").catch(() => null);
       const corrRes = state.selectedVictimId ? await apiGet(`/sensors/camera-thermal/correlation?victim_id=${encodeURIComponent(state.selectedVictimId)}`).catch(() => null) : null;
       state.scenarioRunning = true;
 
@@ -173,6 +186,18 @@
       renderCameraThermal(camRes, thmRes, corrRes);
       if (rainRes) {
         renderRainfallStation(rainRes);
+      }
+      if (baroRes) {
+        renderBaroStation(baroRes);
+      }
+      if (gasSmokeRes) {
+        renderGasSmokeStation(gasSmokeRes);
+      }
+      if (tempRes || humidRes) {
+        renderTempHumidStation(tempRes, humidRes);
+      }
+      if (gpsRes) {
+        renderGpsStation(gpsRes, gpsHealthRes);
       }
     } catch (e) {
       state.scenarioRunning = false;
@@ -531,6 +556,305 @@
           ${rate >= 30.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⚠️ FLOOD TRIGGER ACTIVE</span>' : ''}
           ${rate >= 25.0 ? '<span style="font-size: 10px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⛰️ LANDSLIDE SATURATION RISK</span>' : ''}
           ${cumul >= 100.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 CRITICAL ACCUMULATION THRESHOLD</span>' : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Barometric Atmospheric Pressure Telemetry Station
+  // ------------------------------------------------------------------ //
+
+  function renderBaroStation(baroData) {
+    const container = document.getElementById("hwBaroGrid");
+    if (!container) return;
+
+    const p = (baroData && baroData.pressure) ? baroData.pressure : null;
+    if (!p) {
+      container.innerHTML = '<div class="empty-note">Awaiting barometric pressure telemetry…</div>';
+      return;
+    }
+
+    const isOnline = p.status === "ONLINE" || p.status === "HEALTHY";
+    const statusColor = isOnline ? "#22c55e" : "#ef4444";
+    const pressureHpa = p.pressure_hpa != null ? p.pressure_hpa : 1013.25;
+    const trend = p.trend || "STABLE";
+    const dropSev = p.drop_severity || "NORMAL";
+    const roc = p.rate_of_change != null ? p.rate_of_change : 0.0;
+
+    const trendIcon = trend.includes("FALLING") ? "↘️" : (trend.includes("RISING") ? "↗️" : "➡️");
+    const pColor = dropSev === "CRITICAL" ? "#ef4444" : (dropSev === "WARNING" ? "#f97316" : "#38bdf8");
+
+    container.innerHTML = `
+      <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="font-weight: 700; font-size: 15px; color: var(--ink);">
+            ⏱️ ${escapeHtml(p.sensor_id || "ENV-BARO-01")} <span style="font-size: 11px; color: var(--ink-dim);">(Digital Piezo Barometer)</span>
+          </div>
+          <span class="badge" style="background: ${pColor}22; color: ${pColor}; border: 1px solid ${pColor}55; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 6px;">
+            ${escapeHtml(trend)} (${escapeHtml(dropSev)})
+          </span>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Atmospheric Pressure</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${pColor};">${pressureHpa.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">hPa</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Trend: ${trendIcon} ${escapeHtml(trend)}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Rate of Change</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${roc < 0 ? '#ef4444' : '#38bdf8'};">${roc > 0 ? '+' : ''}${roc.toFixed(2)} <span style="font-size: 12px; color: var(--ink-dim);">hPa/cyc</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Baseline: ${(p.baseline_hpa || 1013.25).toFixed(1)} hPa</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Hardware Health</div>
+            <div style="font-size: 20px; font-weight: 800; color: #a855f7;">${Math.round((p.confidence || 0.98) * 100)}%</div>
+            <div style="font-size: 10px; color: ${statusColor}; font-weight: 600; margin-top: 2px;">Status: ${escapeHtml(p.status || "ONLINE")}</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          ${pressureHpa < 990.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🌪️ SEVERE CYCLONIC DEPRESSION</span>' : ''}
+          ${dropSev === "CRITICAL" ? '<span style="font-size: 10px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 RAPID BAROMETRIC PLUNGE</span>' : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Hazardous Gas & Toxic Smoke Telemetry Station
+  // ------------------------------------------------------------------ //
+
+  function renderGasSmokeStation(gasSmokeData) {
+    const container = document.getElementById("hwGasSmokeGrid");
+    if (!container) return;
+
+    const gs = (gasSmokeData && gasSmokeData.gas_smoke) ? gasSmokeData.gas_smoke : null;
+    if (!gs) {
+      container.innerHTML = '<div class="empty-note">Awaiting gas and smoke telemetry…</div>';
+      return;
+    }
+
+    const isOnline = gs.status === "ONLINE" || gs.status === "HEALTHY";
+    const statusColor = isOnline ? "#22c55e" : "#ef4444";
+    const gasPpm = gs.gas_concentration_ppm != null ? gs.gas_concentration_ppm : 0.0;
+    const smokePct = gs.smoke_density_pct != null ? gs.smoke_density_pct : 0.0;
+    const gasLevel = gs.gas_level || "NORMAL";
+    const smokeLevel = gs.smoke_level || "LOW";
+
+    const gasColor = gasLevel === "CRITICAL" ? "#ef4444" : (gasLevel === "ELEVATED" ? "#f97316" : "#22c55e");
+    const smokeColor = smokeLevel === "HIGH" ? "#ef4444" : (smokeLevel === "MEDIUM" ? "#f97316" : "#22c55e");
+
+    container.innerHTML = `
+      <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="font-weight: 700; font-size: 15px; color: var(--ink);">
+            ☣️ ${escapeHtml(gs.sensor_id || "ENV-GAS-01")} <span style="font-size: 11px; color: var(--ink-dim);">(${escapeHtml(gs.gas_type || "MULTI_GAS")})</span>
+          </div>
+          <span class="badge" style="background: ${gasColor}22; color: ${gasColor}; border: 1px solid ${gasColor}55; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 6px;">
+            GAS: ${escapeHtml(gasLevel)} · SMOKE: ${escapeHtml(smokeLevel)}
+          </span>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Gas Concentration</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${gasColor};">${gasPpm.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">PPM</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Level: ${escapeHtml(gasLevel)}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Smoke Density</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${smokeColor};">${smokePct.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">%</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Level: ${escapeHtml(smokeLevel)}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Air Safety Assessment</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${gasPpm > 100.0 || smokePct > 40.0 ? '#ef4444' : '#22c55e'};">${gasPpm > 100.0 || smokePct > 40.0 ? 'HAZARDOUS' : 'NOMINAL'}</div>
+            <div style="font-size: 10px; color: ${statusColor}; font-weight: 600; margin-top: 2px;">Status: ${escapeHtml(gs.status || "ONLINE")}</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          ${gasPpm >= 150.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 600;">☣️ TOXIC GAS ALERT — SCBA REQUIRED</span>' : ''}
+          ${smokePct >= 40.0 ? '<span style="font-size: 10px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🔥 HEAVY SMOKE OBSCURATION</span>' : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Environmental Ambient Temperature & Humidity Station
+  // ------------------------------------------------------------------ //
+
+  function renderTempHumidStation(tempData, humidData) {
+    const container = document.getElementById("hwTempHumidGrid");
+    if (!container) return;
+
+    const t = (tempData && tempData.temperature) ? tempData.temperature : null;
+    const h = (humidData && humidData.humidity) ? humidData.humidity : null;
+
+    if (!t && !h) {
+      container.innerHTML = '<div class="empty-note">Awaiting ambient temperature &amp; humidity telemetry…</div>';
+      return;
+    }
+
+    const tempVal = t && (t.temperature_c != null ? t.temperature_c : t.ambient_temp_c) != null ? (t.temperature_c != null ? t.temperature_c : t.ambient_temp_c) : 15.0;
+    const humidVal = h && h.humidity_pct != null ? h.humidity_pct : 50.0;
+
+    const tempTrend = t ? (t.trend || "STABLE") : "STABLE";
+    const humidTrend = h ? (h.trend || "STABLE") : "STABLE";
+
+    const isTempOnline = t ? (t.status === "ONLINE") : true;
+    const isHumidOnline = h ? (h.status === "ONLINE") : true;
+
+    const tempStatusColor = isTempOnline ? "#22c55e" : "#ef4444";
+    const humidStatusColor = isHumidOnline ? "#22c55e" : "#ef4444";
+
+    const tempColor = tempVal >= 45.0 ? "#ef4444" :
+                      tempVal >= 38.0 ? "#f97316" :
+                      tempVal <= 0.0 ? "#38bdf8" : "#22c55e";
+
+    const humidColor = humidVal >= 85.0 ? "#38bdf8" :
+                       humidVal <= 25.0 ? "#eab308" : "#22c55e";
+
+    const tempTrendIcon = tempTrend.includes("RISING") ? "↗️" :
+                          tempTrend.includes("FALLING") ? "↘️" : "➡️";
+    const humidTrendIcon = humidTrend.includes("RISING") ? "↗️" :
+                           humidTrend.includes("FALLING") ? "↘️" : "➡️";
+
+    container.innerHTML = `
+      <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="font-weight: 700; font-size: 15px; color: var(--ink);">
+            🌡️ ${escapeHtml(t && t.sensor_id ? t.sensor_id : "ENV-TEMP-01")} <span style="font-size: 11px; color: var(--ink-dim);">(Precision Ambient Thermistor)</span>
+          </div>
+          <span class="badge" style="background: ${tempColor}22; color: ${tempColor}; border: 1px solid ${tempColor}55; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 6px;">
+            ${tempVal.toFixed(1)} °C
+          </span>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Air Temperature</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${tempColor};">${tempVal.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">°C</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Trend: ${tempTrendIcon} ${escapeHtml(tempTrend)}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Rate of Change</div>
+            <div style="font-size: 20px; font-weight: 800; color: #a855f7;">${t && t.rate_of_change > 0 ? '+' : ''}${(t ? t.rate_of_change || 0 : 0).toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">°C/cyc</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Baseline: 15.0 °C</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Probe Status</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${tempStatusColor};">${t && t.status ? escapeHtml(t.status) : 'ONLINE'}</div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Confidence: ${Math.round((t ? t.confidence || 0.98 : 0.98) * 100)}%</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          ${tempVal >= 45.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 EXTREME HEATWAVE / FIRE PROXIMITY</span>' : ''}
+          ${tempVal >= 38.0 && tempVal < 45.0 ? '<span style="font-size: 10px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⚠️ HIGH AMBIENT THERMAL STRESS</span>' : ''}
+          ${tempVal <= 0.0 ? '<span style="font-size: 10px; background: rgba(56,189,248,0.15); color: #38bdf8; padding: 3px 8px; border-radius: 4px; font-weight: 600;">❄️ FREEZING / HYPOTHERMIA RISK</span>' : ''}
+        </div>
+      </div>
+
+      <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="font-weight: 700; font-size: 15px; color: var(--ink);">
+            💧 ${escapeHtml(h && h.sensor_id ? h.sensor_id : "ENV-HUMID-01")} <span style="font-size: 11px; color: var(--ink-dim);">(Capacitive Hygrometer Probe)</span>
+          </div>
+          <span class="badge" style="background: ${humidColor}22; color: ${humidColor}; border: 1px solid ${humidColor}55; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 6px;">
+            ${humidVal.toFixed(1)} % RH
+          </span>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Relative Humidity</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${humidColor};">${humidVal.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">%</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Trend: ${humidTrendIcon} ${escapeHtml(humidTrend)}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Rate of Change</div>
+            <div style="font-size: 20px; font-weight: 800; color: #a855f7;">${h && h.rate_of_change > 0 ? '+' : ''}${(h ? h.rate_of_change || 0 : 0).toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">%/cyc</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Baseline: 50.0 %</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Hygrometer Status</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${humidStatusColor};">${h && h.status ? escapeHtml(h.status) : 'ONLINE'}</div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Confidence: ${Math.round((h ? h.confidence || 0.98 : 0.98) * 100)}%</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          ${humidVal >= 85.0 ? '<span style="font-size: 10px; background: rgba(56,189,248,0.15); color: #38bdf8; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🌧️ NEAR-SATURATED ATMOSPHERE</span>' : ''}
+          ${humidVal <= 25.0 ? '<span style="font-size: 10px; background: rgba(234,179,8,0.15); color: #eab308; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🌵 ARID AIR — WILDFIRE VULNERABILITY</span>' : ''}
+          ${tempVal >= 35.0 && humidVal >= 70.0 ? '<span style="font-size: 10px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 COMPOUND HEAT-HUMIDITY STRESS</span>' : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Render: Multi-Constellation GNSS / GPS Positioning Station
+  // ------------------------------------------------------------------ //
+
+  function renderGpsStation(gpsData, gpsHealth) {
+    const container = document.getElementById("hwGpsGrid");
+    if (!container) return;
+
+    const g = (gpsData && gpsData.gps) ? gpsData.gps : null;
+    if (!g) {
+      container.innerHTML = '<div class="empty-note">Awaiting GNSS satellite telemetry &amp; positioning fix…</div>';
+      return;
+    }
+
+    const isOnline = g.status === "ONLINE" || g.status === "HEALTHY";
+    const statusColor = isOnline ? "#22c55e" : (g.status === "DEGRADED" ? "#f97316" : "#ef4444");
+    const lat = g.latitude != null ? g.latitude : 32.3739;
+    const lon = g.longitude != null ? g.longitude : 77.2491;
+    const alt = g.altitude_m != null ? g.altitude_m : 3950.0;
+    const acc = g.accuracy_m != null ? g.accuracy_m : 2.5;
+    const spd = g.speed_mps != null ? g.speed_mps : 0.0;
+    const hdg = g.heading_deg != null ? g.heading_deg : 0.0;
+    const sats = g.satellites != null ? g.satellites : 12;
+    const movState = g.movement_state || "STATIONARY";
+    const fixQuality = g.fix_quality || (sats >= 4 ? "3D_FIX_PRECISION" : (sats > 0 ? "DEGRADED_FIX" : "NO_FIX"));
+
+    const movColor = movState === "JUMP_ANOMALY" ? "#ef4444" :
+                     movState === "RAPID_MOVEMENT" ? "#f97316" :
+                     movState === "SIGNAL_LOSS" ? "#ef4444" : "#38bdf8";
+
+    container.innerHTML = `
+      <div class="stat-card" style="background: var(--surface-card, #121826); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+          <div style="font-weight: 700; font-size: 15px; color: var(--ink);">
+            🛰️ ${escapeHtml(g.sensor_id || "DEV-GPS-01")} <span style="font-size: 11px; color: var(--ink-dim);">(NEO-M9N Multi-GNSS L1/L5 Receiver)</span>
+          </div>
+          <span class="badge" style="background: ${statusColor}22; color: ${statusColor}; border: 1px solid ${statusColor}55; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 6px;">
+            ${escapeHtml(fixQuality)} (${sats} Sats)
+          </span>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Coordinates</div>
+            <div style="font-size: 15px; font-weight: 800; color: #38bdf8;">${lat.toFixed(5)}°, ${lon.toFixed(5)}°</div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Alt: ${alt.toFixed(1)} m</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Accuracy (CEP)</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${acc <= 3.0 ? '#22c55e' : (acc <= 10.0 ? '#eab308' : '#ef4444')};">±${acc.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">m</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">GPS/GAL/GLO</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Kinematic Speed</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${movColor};">${spd.toFixed(1)} <span style="font-size: 12px; color: var(--ink-dim);">m/s</span></div>
+            <div style="font-size: 10px; color: var(--ink-dim); margin-top: 2px;">Heading: ${hdg.toFixed(0)}° · ${escapeHtml(movState)}</div>
+          </div>
+          <div style="background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px;">
+            <div style="font-size: 10px; color: var(--ink-dim); text-transform: uppercase;">Locked Satellites</div>
+            <div style="font-size: 20px; font-weight: 800; color: ${sats >= 4 ? '#22c55e' : '#ef4444'};">${sats} <span style="font-size: 12px; color: var(--ink-dim);">SV</span></div>
+            <div style="font-size: 10px; color: ${statusColor}; font-weight: 600; margin-top: 2px;">Health: ${escapeHtml(g.status || 'ONLINE')}</div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          ${sats === 0 || g.status === 'OFFLINE' ? '<span style="font-size: 10px; background: rgba(239,68,68,0.15); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 TOTAL GNSS SIGNAL LOSS / NO FIX</span>' : ''}
+          ${acc > 15.0 ? '<span style="font-size: 10px; background: rgba(249,115,22,0.15); color: #f97316; padding: 3px 8px; border-radius: 4px; font-weight: 600;">⚠️ DEGRADED POSITIONING ACCURACY</span>' : ''}
+          ${movState === 'JUMP_ANOMALY' ? '<span style="font-size: 10px; background: rgba(239,68,68,0.2); color: #ef4444; padding: 3px 8px; border-radius: 4px; font-weight: 700;">🚨 IMPOSSIBLE KINEMATIC POSITION JUMP / SPOOFING</span>' : ''}
+          ${movState === 'RAPID_MOVEMENT' ? '<span style="font-size: 10px; background: rgba(56,189,248,0.15); color: #38bdf8; padding: 3px 8px; border-radius: 4px; font-weight: 600;">🚁 RAPID RESPONDER / DRONE TRANSIT</span>' : ''}
         </div>
       </div>
     `;

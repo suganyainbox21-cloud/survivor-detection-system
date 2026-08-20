@@ -766,6 +766,9 @@
 
     // Meteorological Rainfall & Precipitation Analytics
     renderRainfallAnalytics();
+
+    // Ambient Temperature & Humidity Analytics
+    renderTempHumidAnalytics();
   }
 
   async function refresh(isManual = false) {
@@ -919,6 +922,43 @@
       if (elCumul) elCumul.textContent = a.cumulative_rainfall_mm != null ? `${a.cumulative_rainfall_mm.toFixed(1)} mm` : "0.0 mm";
       if (elUptime) elUptime.textContent = a.uptime_pct != null ? `${a.uptime_pct.toFixed(0)}%` : "100%";
       if (elHealth) elHealth.innerHTML = `Sensor Status: <b style="color: #22c55e;">${a.uptime_pct >= 95 ? "Nominal Operational" : "Degraded"}</b> · Peak: ${a.max_rainfall_rate_mm_h ? a.max_rainfall_rate_mm_h.toFixed(1) : 0} mm/h`;
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  async function renderTempHumidAnalytics() {
+    try {
+      const [tRes, hRes] = await Promise.all([
+        fetch(`${apiBase}/analytics/temperature`).catch(() => null),
+        fetch(`${apiBase}/analytics/humidity`).catch(() => null)
+      ]);
+
+      const tData = tRes && tRes.ok ? await tRes.json() : null;
+      const hData = hRes && hRes.ok ? await hRes.json() : null;
+
+      const ta = (tData && tData.analytics) ? tData.analytics : {};
+      const ha = (hData && hData.analytics) ? hData.analytics : {};
+
+      const elTempAvg = document.getElementById("analyticsTempAvg");
+      const elTempPeakMin = document.getElementById("analyticsTempPeakMin");
+      const elHumidAvg = document.getElementById("analyticsHumidAvg");
+      const elHumidPeak = document.getElementById("analyticsHumidPeak");
+      const elHealth = document.getElementById("analyticsTempHumidHealth");
+      const elStatus = document.getElementById("analyticsTempHumidStatus");
+
+      if (elTempAvg) elTempAvg.textContent = ta.average_temperature_c != null ? `${ta.average_temperature_c.toFixed(1)}°C` : "15.0°C";
+      if (elTempPeakMin) elTempPeakMin.textContent = `${ta.max_temperature_c != null ? ta.max_temperature_c.toFixed(1) : 15.0}° / ${ta.min_temperature_c != null ? ta.min_temperature_c.toFixed(1) : 15.0}°`;
+      if (elHumidAvg) elHumidAvg.textContent = ha.average_humidity_pct != null ? `${ha.average_humidity_pct.toFixed(1)}%` : "50.0%";
+      if (elHumidPeak) elHumidPeak.textContent = ha.max_humidity_pct != null ? `${ha.max_humidity_pct.toFixed(1)}%` : "50.0%";
+      if (elHealth) {
+        const u = Math.min(ta.uptime_pct != null ? ta.uptime_pct : 100, ha.uptime_pct != null ? ha.uptime_pct : 100);
+        elHealth.textContent = `${Math.round(u)}%`;
+      }
+      if (elStatus) {
+        const isAnomaly = (ta.max_temperature_c != null && ta.max_temperature_c >= 45.0) || (ha.max_humidity_pct != null && ha.max_humidity_pct >= 90.0);
+        elStatus.innerHTML = `Environment: <b style="color: ${isAnomaly ? '#ef4444' : '#22c55e'};">${isAnomaly ? "Thermal / Moisture Alert" : "Nominal Climate"}</b>`;
+      }
     } catch (e) {
       /* ignore */
     }

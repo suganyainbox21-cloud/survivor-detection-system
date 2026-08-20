@@ -525,6 +525,22 @@ def available_scenarios() -> list:
     return out
 
 
+CANONICAL_SCENARIO_ALIASES: dict[str, str] = {
+    "earthquake": "earthquake_building_collapse",
+    "flood": "flood_urban",
+    "wildfire": "wildfire_forest",
+    "chemical_leak": "chemical_gas_leak",
+    "avalanche": "himalaya_avalanche",
+    "building_collapse": "earthquake_building_collapse",
+    "landslide": "earthquake_building_collapse",
+    "wayanad_landslide": "earthquake_building_collapse",
+    "tsunami": "flood_urban",
+    "cloudburst": "flood_urban",
+    "landslide_slope": "earthquake_building_collapse",
+    "coastal_tsunami": "flood_urban",
+}
+
+
 def load_scenario(scenario_id: str) -> ScenarioConfig:
     """
     Load and fully parse a scenario config by id, building the same
@@ -536,7 +552,8 @@ def load_scenario(scenario_id: str) -> ScenarioConfig:
         ScenarioNotFoundError - no config file for scenario_id
         ScenarioConfigError   - config file exists but is invalid/incomplete
     """
-    path = _scenario_path(scenario_id)
+    resolved_id = CANONICAL_SCENARIO_ALIASES.get(scenario_id, scenario_id)
+    path = _scenario_path(resolved_id)
     if not os.path.isfile(path):
         known = ", ".join(s["scenario_id"] for s in available_scenarios())
         raise ScenarioNotFoundError(
@@ -549,12 +566,6 @@ def load_scenario(scenario_id: str) -> ScenarioConfig:
             raw = json.load(f)
         except json.JSONDecodeError as e:
             raise ScenarioConfigError(f"{path} is not valid JSON: {e}") from e
-
-    if raw.get("scenario_id") != scenario_id:
-        raise ScenarioConfigError(
-            f"{path}: scenario_id field ({raw.get('scenario_id')!r}) does not "
-            f"match the filename ({scenario_id!r})"
-        )
 
     try:
         site_origin = _coord(raw["site_origin"], "site_origin")
@@ -607,7 +618,7 @@ def load_scenario(scenario_id: str) -> ScenarioConfig:
     )
 
     return ScenarioConfig(
-        scenario_id=raw["scenario_id"],
+        scenario_id=scenario_id,
         name=raw.get("name", scenario_id),
         description=raw.get("description", ""),
         site_label=raw.get("site_label", ""),

@@ -76,12 +76,27 @@ from models import (
     RainfallConfig,
     RAINFALL_CONFIG,
     RainfallReading,
+    TemperatureTrend,
+    HumidityTrend,
+    TemperatureConfig,
+    TEMPERATURE_CONFIG,
+    HumidityConfig,
+    HUMIDITY_CONFIG,
+    TemperatureReading,
+    HumidityReading,
+    GPSMovementState,
+    GPSConfig,
+    GPS_CONFIG,
+    GPSReading,
+    SensorValidator,
+    RejectedSensorReading,
 )
 from scenario_intelligence import (
     LandslideRiskAnalyzer,
     BarometricPressureAnalyzer,
     CameraThermalAnalyzer,
     RainfallAnalyzer,
+    GPSAnalyzer,
 )
 from sensor_simulator import SensorSimulator
 from sensor_simulator import DROPOUT_BATTERY_THRESHOLD_PCT as LOW_BATTERY_WARNING_PCT
@@ -90,6 +105,9 @@ from fusion_engine import (
     rank_victims,
     TriageClass,
     HazardContext,
+    calculate_geospatial_distance,
+    find_nearest_survivor,
+    find_nearest_rescue_team,
 )
 from dataclasses import replace as _dataclass_replace
 from rescue_dispatch import RescueDispatchAgent, SECONDS_PER_ADVANCE_STEP, haversine_distance_m, EARTH_RADIUS_M
@@ -246,6 +264,77 @@ class IngestRainfallReadingRequest(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     altitude_m: Optional[float] = None
+
+
+class SimulateTemperatureRequest(BaseModel):
+    profile: Optional[str] = "NORMAL"
+    temperature_c: Optional[float] = None
+
+
+class IngestTemperatureReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "ENV-TEMP-01"
+    device_id: Optional[str] = "DEV-TEMP-01"
+    temperature_c: float = 15.0
+    ambient_temp_c: Optional[float] = None
+    unit: Optional[str] = "°C"
+    rate_of_change: Optional[float] = 0.0
+    trend: Optional[str] = "STABLE"
+    status: Optional[str] = "ONLINE"
+    confidence: Optional[float] = 0.98
+    quality: Optional[float] = 0.98
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    altitude_m: Optional[float] = None
+
+
+class SimulateHumidityRequest(BaseModel):
+    profile: Optional[str] = "NORMAL"
+    humidity_pct: Optional[float] = None
+
+
+class IngestHumidityReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "ENV-HUMID-01"
+    device_id: Optional[str] = "DEV-HUMID-01"
+    humidity_pct: float = 50.0
+    unit: Optional[str] = "%"
+    rate_of_change: Optional[float] = 0.0
+    trend: Optional[str] = "STABLE"
+    status: Optional[str] = "ONLINE"
+    confidence: Optional[float] = 0.98
+    quality: Optional[float] = 0.98
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    altitude_m: Optional[float] = None
+
+
+class SimulateGPSRequest(BaseModel):
+    profile: Optional[str] = "STATIONARY"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    altitude_m: Optional[float] = None
+    accuracy_m: Optional[float] = None
+    speed_mps: Optional[float] = None
+    heading_deg: Optional[float] = None
+    satellites: Optional[int] = None
+
+
+class IngestGPSReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "DEV-GPS-01"
+    device_id: Optional[str] = "RESCUE-KIT-01"
+    latitude: float
+    longitude: float
+    altitude_m: Optional[float] = 3950.0
+    accuracy_m: Optional[float] = 2.5
+    speed_mps: Optional[float] = 0.0
+    heading_deg: Optional[float] = 0.0
+    satellites: Optional[int] = 12
+    movement_state: Optional[str] = "STATIONARY"
+    is_valid_fix: Optional[bool] = True
+    status: Optional[str] = "ONLINE"
+    confidence: Optional[float] = 0.98
+    quality: Optional[float] = 0.98
+    entity_type: Optional[str] = "DEVICE"
+    entity_id: Optional[str] = None
 
 
 # --------------------------------------------------------------------------- #
@@ -607,13 +696,60 @@ class ScenarioState:
     def tick(self):
         if not self.running or self.simulator is None:
             raise RuntimeError("Scenario is not running. Call POST /scenario/start first.")
-        readings = self.simulator.generate_cycle()
+        
+        # 1. Generate survivor and environmental readings
+        raw_victim_readings = self.simulator.generate_cycle()
+        raw_env_readings = self.simulator.generate_environmental_readings()
         self.cycle_count += 1
-        for r in readings:
-            self.history[r.victim_id].append(r)
 
-        env_readings = self.simulator.generate_environmental_readings()
-        all_readings = list(readings) + env_readings
+        # 2. Validation and filtering stage (quarantine invalid readings)
+        valid_victim_readings = []
+        for r in raw_victim_readings:
+            valid, err = SensorValidator.validate_reading(r)
+            if valid:
+                valid_victim_readings.append(r)
+                self.history[r.victim_id].append(r)
+            else:
+                if self.session_id:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type=r.sensor_type.value if hasattr(r.sensor_type, "value") else str(r.sensor_type),
+                            sensor_id=r.device_id,
+                            device_id=r.device_id,
+                            victim_id=r.victim_id,
+                            attempted_value=r.value if isinstance(r.value, (int, float)) else None,
+                            unit=r.unit,
+                            rejection_reason=err or "Survivor reading physical validation failed",
+                            raw_payload=r.to_dict() if hasattr(r, "to_dict") else vars(r),
+                        )
+                    )
+
+        valid_env_readings = []
+        for r in raw_env_readings:
+            valid, err = SensorValidator.validate_reading(r)
+            if valid:
+                valid_env_readings.append(r)
+            else:
+                if self.session_id:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type=r.sensor_type.value if hasattr(r.sensor_type, "value") else str(r.sensor_type),
+                            sensor_id=r.device_id,
+                            device_id=r.device_id,
+                            victim_id=r.victim_id,
+                            attempted_value=r.value if isinstance(r.value, (int, float)) else None,
+                            unit=r.unit,
+                            rejection_reason=err or "Environmental reading physical validation failed",
+                            raw_payload=r.to_dict() if hasattr(r, "to_dict") else vars(r),
+                        )
+                    )
+
+        # 3. Scenario Intelligence and inference processing with verified readings
+        all_valid_readings = list(valid_victim_readings) + valid_env_readings
         env_report = self.simulator.environmental_full_report()
         battery_map = self.simulator.battery_report()
         active_hint = self.config.scenario_id if self.config else None
@@ -621,32 +757,194 @@ class ScenarioState:
         self.latest_assessment = self.intelligence_engine.process_cycle(
             session_id=self.session_id or "default-session",
             cycle=self.cycle_count,
-            readings=all_readings,
+            readings=all_valid_readings,
             env_report=env_report,
             battery_map=battery_map,
             active_scenario_hint=active_hint,
         )
 
+        # 4. Multi-channel database persistence
         if self.session_id:
             fusion_results = self.fuse_current()
             db.log_detection_cycle(
                 session_id=self.session_id,
                 cycle=self.cycle_count,
-                readings=readings,
+                readings=all_valid_readings,
                 fusion_results_by_victim=fusion_results,
             )
+
+            # Persist Optical RGB Camera Telemetry
+            cam_readings = self.simulator.generate_camera_readings() if self.simulator else []
+            for cr in cam_readings:
+                if cr.validate():
+                    db.log_camera_reading(cr, session_id=self.session_id, cycle=self.cycle_count)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="camera",
+                            sensor_id=cr.camera_id,
+                            device_id=cr.device_id,
+                            victim_id=cr.victim_id,
+                            rejection_reason="Camera reading failed physical validation",
+                            raw_payload=cr.to_dict() if hasattr(cr, "to_dict") else vars(cr),
+                        )
+                    )
+
+            # Persist Thermal Infrared Camera Telemetry
+            thm_readings = self.simulator.generate_thermal_readings() if self.simulator else []
+            for tr in thm_readings:
+                if tr.validate():
+                    db.log_thermal_reading(tr, session_id=self.session_id, cycle=self.cycle_count)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="thermal_camera",
+                            sensor_id=tr.camera_id,
+                            device_id=tr.device_id,
+                            victim_id=tr.victim_id,
+                            rejection_reason="Thermal reading failed physical validation",
+                            raw_payload=tr.to_dict() if hasattr(tr, "to_dict") else vars(tr),
+                        )
+                    )
+
             # Persist Gas/Smoke Reading to dedicated table
             gs_readings = self.simulator.generate_gas_smoke_readings() if self.simulator else []
             for gsr in gs_readings:
-                db.log_gas_smoke_reading(gsr, session_id=self.session_id)
+                if gsr.validate():
+                    db.log_gas_smoke_reading(gsr, session_id=self.session_id)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="gas_smoke",
+                            sensor_id=gsr.sensor_id,
+                            device_id=gsr.device_id,
+                            rejection_reason="Gas/smoke reading failed physical validation",
+                            raw_payload=gsr.to_dict() if hasattr(gsr, "to_dict") else vars(gsr),
+                        )
+                    )
+
             # Persist Barometric Pressure Reading to dedicated table
             baro_readings = self.simulator.generate_barometric_readings() if self.simulator else []
             for baro in baro_readings:
-                db.log_barometric_reading(baro, session_id=self.session_id)
+                if baro.validate():
+                    db.log_barometric_reading(baro, session_id=self.session_id)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="barometric_pressure",
+                            sensor_id=baro.sensor_id,
+                            device_id=baro.device_id,
+                            rejection_reason="Barometric reading failed physical validation",
+                            raw_payload=baro.to_dict() if hasattr(baro, "to_dict") else vars(baro),
+                        )
+                    )
+
             # Persist Landslide / Soil Moisture / Tilt Readings to dedicated table
             ls_readings = self.simulator.generate_landslide_readings() if self.simulator else []
             for lsr in ls_readings:
-                db.log_landslide_reading(lsr, session_id=self.session_id)
+                if lsr.validate():
+                    db.log_landslide_reading(lsr, session_id=self.session_id)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="landslide",
+                            sensor_id=lsr.node_id,
+                            device_id=lsr.device_id,
+                            rejection_reason="Landslide assessment failed physical validation",
+                            raw_payload=lsr.to_dict() if hasattr(lsr, "to_dict") else vars(lsr),
+                        )
+                    )
+
+            # Persist Rainfall Reading to dedicated table
+            rain_readings = self.simulator.generate_rainfall_readings() if self.simulator else []
+            for rnr in rain_readings:
+                if rnr.validate():
+                    db.log_rainfall_reading(rnr, session_id=self.session_id, cycle=self.cycle_count)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="rainfall",
+                            sensor_id=rnr.sensor_id,
+                            device_id=rnr.device_id,
+                            rejection_reason="Rainfall reading failed physical validation",
+                            raw_payload=rnr.to_dict() if hasattr(rnr, "to_dict") else vars(rnr),
+                        )
+                    )
+
+            # Persist Temperature Reading to dedicated table
+            temp_readings = self.simulator.generate_temperature_readings() if self.simulator else []
+            for tmpr in temp_readings:
+                if tmpr.validate():
+                    db.log_temperature_reading(tmpr, session_id=self.session_id, cycle=self.cycle_count)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="temperature",
+                            sensor_id=tmpr.sensor_id,
+                            device_id=tmpr.device_id,
+                            rejection_reason="Temperature reading failed physical validation",
+                            raw_payload=tmpr.to_dict() if hasattr(tmpr, "to_dict") else vars(tmpr),
+                        )
+                    )
+
+            # Persist Humidity Reading to dedicated table
+            humid_readings = self.simulator.generate_humidity_readings() if self.simulator else []
+            for hmdr in humid_readings:
+                if hmdr.validate():
+                    db.log_humidity_reading(hmdr, session_id=self.session_id, cycle=self.cycle_count)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="humidity",
+                            sensor_id=hmdr.sensor_id,
+                            device_id=hmdr.device_id,
+                            rejection_reason="Humidity reading failed physical validation",
+                            raw_payload=hmdr.to_dict() if hasattr(hmdr, "to_dict") else vars(hmdr),
+                        )
+                    )
+
+            # Persist GPS Reading to dedicated table
+            gps_readings = self.simulator.generate_gps_readings() if self.simulator else []
+            for gps_r in gps_readings:
+                if gps_r.validate():
+                    db.log_gps_reading(gps_r, session_id=self.session_id, cycle=self.cycle_count)
+                else:
+                    db.log_rejected_reading(
+                        RejectedSensorReading(
+                            session_id=self.session_id,
+                            cycle=self.cycle_count,
+                            sensor_type="gps",
+                            sensor_id=gps_r.sensor_id,
+                            device_id=gps_r.device_id,
+                            rejection_reason="GPS reading failed physical validation",
+                            raw_payload=gps_r.to_dict() if hasattr(gps_r, "to_dict") else vars(gps_r),
+                        )
+                    )
+
+            # Persist Sensor Health batch
+            health_records = self.simulator.get_sensor_health_report() if self.simulator else []
+            db.log_sensor_health_batch(health_records, session_id=self.session_id, cycle=self.cycle_count)
+
+            # Persist Sensor Trends batch
+            trends = getattr(self.intelligence_engine, "latest_trends", [])
+            if trends:
+                db.log_sensor_trends_batch(trends, session_id=self.session_id, cycle=self.cycle_count)
 
     def current_readings_by_victim(self) -> dict:
         return {vid: list(buf) for vid, buf in self.history.items()}
@@ -711,6 +1009,7 @@ class ScenarioState:
 
     def scenario_meta(self) -> dict:
         meta = {
+            "session_id": self.session_id,
             "running": self.running,
             "started_at": self.started_at,
             "cycle": self.cycle_count,
@@ -1005,6 +1304,28 @@ class ScenarioState:
                     "category": "system",
                 })
 
+        # Active Hazard Alerts from Active Alerts Ledger
+        if self.session_id:
+            try:
+                active_ledger_alerts = db.list_active_alerts(session_id=self.session_id, status="ACTIVE")
+                for alert in active_ledger_alerts:
+                    add_event({
+                        "id": f"alert_ledger:{alert['alert_key']}",
+                        "timestamp": alert.get("last_updated_at") or self.started_at or datetime.now(timezone.utc).isoformat(),
+                        "time": alert.get("last_updated_at") or self.started_at or datetime.now(timezone.utc).isoformat(),
+                        "severity": alert.get("severity", "CRITICAL").upper(),
+                        "type": alert.get("hazard_type", "Hazard Alert").replace("_", " ").title(),
+                        "message": f"{alert.get('alert_title', 'Hazard Alert')}: {alert.get('evidence_summary', '')}",
+                        "source": "Scenario Intelligence",
+                        "target": "Commander, Rescue Teams",
+                        "action_type": "view_alerts",
+                        "action_label": "View Alert",
+                        "action_url": "alerts.html",
+                        "category": "critical" if alert.get("severity") == "CRITICAL" else "safety",
+                    })
+            except Exception:
+                pass
+
         events.sort(key=lambda e: e["timestamp"], reverse=True)
 
         critical_count = sum(1 for e in events if e["severity"] == "CRITICAL")
@@ -1165,7 +1486,8 @@ def _auto_dispatch(op: ScenarioState, queue: list) -> None:
 # --------------------------------------------------------------------------- #
 
 class ScenarioStartRequest(BaseModel):
-    scenario: str = DEFAULT_SCENARIO_ID   # scenario_id, matches a scenarios/*.json file
+    scenario: Optional[str] = None   # scenario_id, matches a scenarios/*.json file
+    scenario_id: Optional[str] = None
     operation_id: Optional[str] = None
     seed: Optional[int] = None
     enable_degradation: bool = True
@@ -1385,23 +1707,24 @@ def list_operations():
 def scenario_start(req: ScenarioStartRequest = ScenarioStartRequest()):
     """Create and start a new isolated operation run.
 
-    req.scenario can be a built-in scenario_id (backend/scenarios/*.json) or
+    req.scenario or req.scenario_id can be a built-in scenario_id (backend/scenarios/*.json) or
     the id of a custom scenario created via the Testing Console, as long as
     it's currently marked Active in the Scenarios Ledger (see list_scenarios()).
     """
+    target_scenario = req.scenario or req.scenario_id or DEFAULT_SCENARIO_ID
     op_id = req.operation_id.strip() if (req.operation_id and req.operation_id.strip()) else f"op-{uuid.uuid4().hex[:8]}"
     op = ScenarioState()
 
-    ledger_row = db.get_admin_scenario(req.scenario)
+    ledger_row = db.get_admin_scenario(target_scenario)
     if ledger_row:
         status = (ledger_row.get("status") if ledger_row else "Active") or "Active"
         if status.lower() != "active":
             raise HTTPException(
                 status_code=400,
-                detail=f"Scenario '{req.scenario}' is marked Inactive in the Scenarios Ledger.",
+                detail=f"Scenario '{target_scenario}' is marked Inactive in the Scenarios Ledger.",
             )
 
-    custom_config = custom_scenario_configs.get(req.scenario)
+    custom_config = custom_scenario_configs.get(target_scenario)
     if custom_config is None and ledger_row and ledger_row["scenario_ref_id"].startswith("admin_custom_"):
         try:
             custom_config = scenario_loader.build_custom_scenario(
@@ -1428,7 +1751,7 @@ def scenario_start(req: ScenarioStartRequest = ScenarioStartRequest()):
             )
         else:
             op.start(
-                scenario_id=req.scenario,
+                scenario_id=target_scenario,
                 seed=req.seed,
                 enable_degradation=req.enable_degradation,
                 enable_solar_charging=req.enable_solar_charging,
@@ -1439,7 +1762,7 @@ def scenario_start(req: ScenarioStartRequest = ScenarioStartRequest()):
         raise HTTPException(status_code=422, detail=f"Invalid scenario config: {e}")
 
     operations[op_id] = op
-    return {"status": "started", "operation_id": op_id, **op.scenario_meta()}
+    return {"status": "started", "operation_id": op_id, "session_id": op.session_id, **op.scenario_meta()}
 
 
 @app.post("/operations/{operation_id}/stop")
@@ -2849,11 +3172,21 @@ def get_scenario_assessment(operation_id: Optional[str] = None):
     _require_running(op)
     if not op.latest_assessment:
         op.tick()
+    assess_dict = op.latest_assessment.to_dict() if op.latest_assessment else {}
+    rec_actions = [assess_dict["recommended_action"]] if assess_dict.get("recommended_action") else []
+    for s in assess_dict.get("secondary_scenarios", []):
+        if s.get("recommended_action") and s["recommended_action"] not in rec_actions:
+            rec_actions.append(s["recommended_action"])
     return {
         "operation_id": _op_id(op, operation_id),
         "session_id": op.session_id,
         "cycle": op.cycle_count,
-        "assessment": op.latest_assessment.to_dict() if op.latest_assessment else {},
+        "assessment": assess_dict,
+        "overall_risk": assess_dict.get("overall_risk", "LOW"),
+        "confidence_pct": assess_dict.get("confidence_pct", 0.0),
+        "active_evidence": assess_dict.get("active_evidence", []),
+        "recommended_actions": rec_actions,
+        "cascading_disasters": assess_dict.get("secondary_scenarios", []),
     }
 
 
@@ -3447,6 +3780,8 @@ def get_sensors_camera_history(
 
 @app.get("/sensors/cameras")
 @app.get("/operations/{operation_id}/sensors/cameras")
+@app.get("/sensors/camera/all")
+@app.get("/operations/{operation_id}/sensors/camera/all")
 def get_sensors_cameras_all(operation_id: Optional[str] = None):
     """Retrieve all active optical camera telemetry channels."""
     op = _get_operation(operation_id)
@@ -3458,6 +3793,20 @@ def get_sensors_cameras_all(operation_id: Optional[str] = None):
         "cameras": rep.get("cameras", {}),
         "camera_count": rep.get("camera_count", 0),
         "profile": rep.get("profile", "AUTO"),
+    }
+
+
+@app.get("/analytics/camera")
+@app.get("/operations/{operation_id}/analytics/camera")
+def get_camera_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical aggregations and historical analytics for Optical Cameras."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_camera_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
     }
 
 
@@ -3580,6 +3929,8 @@ def get_sensors_thermal_history(
 
 @app.get("/sensors/thermal")
 @app.get("/operations/{operation_id}/sensors/thermal")
+@app.get("/sensors/thermal/all")
+@app.get("/operations/{operation_id}/sensors/thermal/all")
 def get_sensors_thermal_all(operation_id: Optional[str] = None):
     """Retrieve all active thermal infrared camera channels."""
     op = _get_operation(operation_id)
@@ -3591,6 +3942,20 @@ def get_sensors_thermal_all(operation_id: Optional[str] = None):
         "thermal_cameras": rep.get("thermal_cameras", {}),
         "thermal_count": rep.get("thermal_count", 0),
         "profile": rep.get("profile", "AUTO"),
+    }
+
+
+@app.get("/analytics/thermal")
+@app.get("/operations/{operation_id}/analytics/thermal")
+def get_thermal_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical aggregations and historical analytics for Thermal Cameras."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_thermal_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
     }
 
 
@@ -3645,6 +4010,8 @@ def ingest_thermal_reading(req: IngestThermalReadingRequest, operation_id: Optio
 
 @app.get("/sensors/camera-thermal/correlation")
 @app.get("/operations/{operation_id}/sensors/camera-thermal/correlation")
+@app.get("/sensors/camera-thermal/correlation/{victim_id}")
+@app.get("/operations/{operation_id}/sensors/camera-thermal/correlation/{victim_id}")
 def get_camera_thermal_correlation(victim_id: str = "V1", operation_id: Optional[str] = None):
     """Retrieve explainable Optical + Thermal cross-modal correlation analysis for a victim."""
     op = _get_operation(operation_id)
@@ -3775,6 +4142,591 @@ def get_rainfall_analytics(operation_id: Optional[str] = None):
         "operation_id": _op_id(op, operation_id) if op else "default",
         "session_id": session_id,
         "analytics": analytics,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Dedicated Ambient Temperature Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/temperature/current")
+@app.get("/operations/{operation_id}/sensors/temperature/current")
+def get_sensors_temperature_current(operation_id: Optional[str] = None):
+    """Retrieve current ambient Temperature telemetry and trend analysis."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.temperature_report() if op.simulator else {}
+    session_id = op.session_id if (op and op.session_id) else None
+    if rep:
+        db.log_temperature_reading(rep, session_id=session_id or "default", cycle=op.cycle_count)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "temperature": rep,
+    }
+
+
+@app.get("/sensors/temperature/history")
+@app.get("/operations/{operation_id}/sensors/temperature/history")
+def get_sensors_temperature_history(
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve historical Temperature telemetry from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_temperature_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/temperature/health")
+@app.get("/operations/{operation_id}/sensors/temperature/health")
+def get_sensors_temperature_health(operation_id: Optional[str] = None):
+    """Retrieve diagnostic health status for the temperature probe."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    health = None
+    if op.simulator and hasattr(op.simulator, "temperature_adapter"):
+        health = op.simulator.temperature_adapter.get_health().to_dict()
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "health": health,
+    }
+
+
+@app.get("/sensors/temperature/trend")
+@app.get("/operations/{operation_id}/sensors/temperature/trend")
+def get_sensors_temperature_trend(operation_id: Optional[str] = None):
+    """Retrieve rate-of-change and trend classification for ambient temperature."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.temperature_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "trend": rep.get("trend", "STABLE"),
+        "rate_of_change": rep.get("rate_of_change", 0.0),
+        "temperature_c": rep.get("temperature_c", 15.0),
+    }
+
+
+@app.post("/sensors/temperature/simulate")
+@app.post("/operations/{operation_id}/sensors/temperature/simulate")
+def simulate_temperature_profile(req: SimulateTemperatureRequest, operation_id: Optional[str] = None):
+    """Set simulation thermal profile for the Temperature sensor."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "temperature_adapter"):
+        op.simulator.temperature_adapter.set_simulation_profile(req.profile or "NORMAL")
+        if req.temperature_c is not None:
+            op.simulator.temperature_adapter._temperature_c = req.temperature_c
+            op.simulator._ambient_temp_c = req.temperature_c
+    return {"status": "ok", "profile": (req.profile or "NORMAL").upper()}
+
+
+@app.post("/sensors/temperature/readings")
+@app.post("/operations/{operation_id}/sensors/temperature/readings")
+def ingest_temperature_reading(req: IngestTemperatureReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Temperature sensor telemetry."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m) if (req.latitude is not None and req.longitude is not None) else None
+    tr_tp = TemperatureTrend(req.trend) if req.trend in TemperatureTrend._value2member_map_ else TemperatureTrend.STABLE
+    h_tp = SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE
+
+    reading = TemperatureReading(
+        sensor_id=req.sensor_id or "ENV-TEMP-01",
+        device_id=req.device_id or "DEV-TEMP-01",
+        temperature_c=req.temperature_c,
+        ambient_temp_c=req.ambient_temp_c if req.ambient_temp_c is not None else req.temperature_c,
+        unit=req.unit or "°C",
+        rate_of_change=req.rate_of_change or 0.0,
+        trend=tr_tp,
+        location=loc,
+        status=h_tp,
+        confidence=req.confidence if req.confidence is not None else 0.98,
+        quality=req.quality if req.quality is not None else 0.98,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid temperature reading: out-of-bounds, NaN, or corrupted values rejected.")
+
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_temperature_reading(reading, session_id=session_id)
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+@app.get("/analytics/temperature")
+@app.get("/operations/{operation_id}/analytics/temperature")
+def get_temperature_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical and audit analytics for ambient temperature."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_temperature_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Dedicated Atmospheric Humidity Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/humidity/current")
+@app.get("/operations/{operation_id}/sensors/humidity/current")
+def get_sensors_humidity_current(operation_id: Optional[str] = None):
+    """Retrieve current atmospheric Relative Humidity telemetry and trend analysis."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.humidity_report() if op.simulator else {}
+    session_id = op.session_id if (op and op.session_id) else None
+    if rep:
+        db.log_humidity_reading(rep, session_id=session_id or "default", cycle=op.cycle_count)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "humidity": rep,
+    }
+
+
+@app.get("/sensors/humidity/history")
+@app.get("/operations/{operation_id}/sensors/humidity/history")
+def get_sensors_humidity_history(
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve historical Relative Humidity telemetry from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_humidity_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/humidity/health")
+@app.get("/operations/{operation_id}/sensors/humidity/health")
+def get_sensors_humidity_health(operation_id: Optional[str] = None):
+    """Retrieve diagnostic health status for the hygrometer probe."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    health = None
+    if op.simulator and hasattr(op.simulator, "humidity_adapter"):
+        health = op.simulator.humidity_adapter.get_health().to_dict()
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "health": health,
+    }
+
+
+@app.get("/sensors/humidity/trend")
+@app.get("/operations/{operation_id}/sensors/humidity/trend")
+def get_sensors_humidity_trend(operation_id: Optional[str] = None):
+    """Retrieve rate-of-change and trend classification for relative humidity."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.humidity_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "trend": rep.get("trend", "STABLE"),
+        "rate_of_change": rep.get("rate_of_change", 0.0),
+        "humidity_pct": rep.get("humidity_pct", 50.0),
+    }
+
+
+@app.post("/sensors/humidity/simulate")
+@app.post("/operations/{operation_id}/sensors/humidity/simulate")
+def simulate_humidity_profile(req: SimulateHumidityRequest, operation_id: Optional[str] = None):
+    """Set simulation atmospheric moisture profile for the Humidity sensor."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "humidity_adapter"):
+        op.simulator.humidity_adapter.set_simulation_profile(req.profile or "NORMAL")
+        if req.humidity_pct is not None:
+            op.simulator.humidity_adapter._humidity_pct = req.humidity_pct
+            op.simulator._humidity_pct = req.humidity_pct
+    return {"status": "ok", "profile": (req.profile or "NORMAL").upper()}
+
+
+@app.post("/sensors/humidity/readings")
+@app.post("/operations/{operation_id}/sensors/humidity/readings")
+def ingest_humidity_reading(req: IngestHumidityReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Relative Humidity sensor telemetry."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m) if (req.latitude is not None and req.longitude is not None) else None
+    tr_tp = HumidityTrend(req.trend) if req.trend in HumidityTrend._value2member_map_ else HumidityTrend.STABLE
+    h_tp = SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE
+
+    reading = HumidityReading(
+        sensor_id=req.sensor_id or "ENV-HUMID-01",
+        device_id=req.device_id or "DEV-HUMID-01",
+        humidity_pct=req.humidity_pct,
+        unit=req.unit or "%",
+        rate_of_change=req.rate_of_change or 0.0,
+        trend=tr_tp,
+        location=loc,
+        status=h_tp,
+        confidence=req.confidence if req.confidence is not None else 0.98,
+        quality=req.quality if req.quality is not None else 0.98,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid humidity reading: negative, >100%, NaN, or corrupted values rejected.")
+
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_humidity_reading(reading, session_id=session_id)
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+@app.get("/analytics/humidity")
+@app.get("/operations/{operation_id}/analytics/humidity")
+def get_humidity_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical and audit analytics for atmospheric relative humidity."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_humidity_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Dedicated GPS & Geospatial Intelligence Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/gps/current")
+@app.get("/operations/{operation_id}/sensors/gps/current")
+def get_sensors_gps_current(operation_id: Optional[str] = None):
+    """Retrieve current GPS telemetry, coordinates, accuracy, satellites, and kinematic movement."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.gps_report() if op.simulator else {}
+    session_id = op.session_id if (op and op.session_id) else None
+    if rep:
+        db.log_gps_reading(rep, session_id=session_id or "default", cycle=op.cycle_count)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "gps": rep,
+    }
+
+
+@app.get("/sensors/gps/history")
+@app.get("/operations/{operation_id}/sensors/gps/history")
+def get_sensors_gps_history(
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve historical GPS telemetry log from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_gps_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/gps/health")
+@app.get("/operations/{operation_id}/sensors/gps/health")
+def get_sensors_gps_health(operation_id: Optional[str] = None):
+    """Retrieve diagnostic health status for the GNSS/GPS receiver."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    health = None
+    if op.simulator and hasattr(op.simulator, "gps_adapter"):
+        health = op.simulator.gps_adapter.get_health().to_dict()
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "health": health,
+    }
+
+
+@app.get("/sensors/gps/trail")
+@app.get("/operations/{operation_id}/sensors/gps/trail")
+def get_sensors_gps_trail(
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve GPS breadcrumb trail coordinates for mapping and route tracking."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    trail = db.get_gps_trail(session_id=session_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "trail": trail,
+        "count": len(trail),
+    }
+
+
+@app.post("/sensors/gps/simulate")
+@app.post("/operations/{operation_id}/sensors/gps/simulate")
+def simulate_gps_profile(req: SimulateGPSRequest, operation_id: Optional[str] = None):
+    """Set simulation movement/degradation profile for the GPS sensor."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "gps_adapter"):
+        op.simulator.gps_adapter.set_simulation_profile(req.profile or "STATIONARY")
+        if req.latitude is not None and req.longitude is not None:
+            op.simulator.gps_adapter.set_location(req.latitude, req.longitude, req.altitude_m)
+        if req.accuracy_m is not None:
+            op.simulator.gps_adapter.accuracy_m = req.accuracy_m
+        if req.speed_mps is not None:
+            op.simulator.gps_adapter.speed_mps = req.speed_mps
+        if req.heading_deg is not None:
+            op.simulator.gps_adapter.heading_deg = req.heading_deg
+        if req.satellites is not None:
+            op.simulator.gps_adapter.satellites = req.satellites
+    return {"status": "ok", "profile": (req.profile or "STATIONARY").upper()}
+
+
+@app.post("/sensors/gps/readings")
+@app.post("/operations/{operation_id}/sensors/gps/readings")
+def ingest_gps_reading(req: IngestGPSReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for GPS telemetry."""
+    mov_tp = GPSMovementState(req.movement_state) if req.movement_state in GPSMovementState._value2member_map_ else GPSMovementState.STATIONARY
+    h_tp = SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE
+
+    reading = GPSReading(
+        sensor_id=req.sensor_id or "DEV-GPS-01",
+        device_id=req.device_id or "RESCUE-KIT-01",
+        sensor_type=SensorType.GPS,
+        latitude=req.latitude,
+        longitude=req.longitude,
+        altitude_m=req.altitude_m if req.altitude_m is not None else 3950.0,
+        accuracy_m=req.accuracy_m if req.accuracy_m is not None else 2.5,
+        speed_mps=req.speed_mps if req.speed_mps is not None else 0.0,
+        heading_deg=req.heading_deg if req.heading_deg is not None else 0.0,
+        satellites=req.satellites if req.satellites is not None else 12,
+        movement_state=mov_tp,
+        is_valid_fix=req.is_valid_fix if req.is_valid_fix is not None else True,
+        status=h_tp,
+        confidence=req.confidence if req.confidence is not None else 0.98,
+        quality=req.quality if req.quality is not None else 0.98,
+        entity_type=req.entity_type or "DEVICE",
+        entity_id=req.entity_id,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid GPS reading: latitude/longitude out of range, negative accuracy, or corrupted values rejected.")
+
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_gps_reading(reading, session_id=session_id)
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+@app.get("/analytics/gps")
+@app.get("/operations/{operation_id}/analytics/gps")
+def get_gps_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical and kinematic analytics for GPS positioning and kinematics."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_gps_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
+    }
+
+
+@app.get("/geospatial/distance")
+@app.get("/operations/{operation_id}/geospatial/distance")
+def calculate_distance(
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+    operation_id: Optional[str] = None,
+):
+    """Calculate geodesic Haversine distance in meters and kilometers between two coordinate pairs."""
+    c1 = GPSCoordinate(latitude=lat1, longitude=lon1)
+    c2 = GPSCoordinate(latitude=lat2, longitude=lon2)
+    dist_m = calculate_geospatial_distance(c1, c2)
+    return {
+        "distance_m": round(dist_m, 2),
+        "distance_km": round(dist_m / 1000.0, 3),
+        "point1": {"latitude": lat1, "longitude": lon1},
+        "point2": {"latitude": lat2, "longitude": lon2},
+    }
+
+
+@app.get("/geospatial/nearest-team")
+@app.get("/operations/{operation_id}/geospatial/nearest-team")
+def get_nearest_team(
+    target_lat: float,
+    target_lon: float,
+    operation_id: Optional[str] = None,
+):
+    """Find the nearest available rescue team to a given target coordinate."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    target = GPSCoordinate(latitude=target_lat, longitude=target_lon)
+    teams = {t.team_id: t.location for t in op.rescue_teams}
+    team_id, dist_m = find_nearest_rescue_team(target, teams)
+    team_info = next((t for t in op.rescue_teams if t.team_id == team_id), None) if team_id else None
+    return {
+        "target": {"latitude": target_lat, "longitude": target_lon},
+        "nearest_team_id": team_id,
+        "team_name": team_info.team_name if team_info else None,
+        "distance_m": round(dist_m, 2),
+        "distance_km": round(dist_m / 1000.0, 3),
+        "team_location": team_info.location.to_dict() if (team_info and team_info.location) else None,
+    }
+
+
+@app.get("/geospatial/nearest-survivor")
+@app.get("/operations/{operation_id}/geospatial/nearest-survivor")
+def get_nearest_survivor(
+    ref_lat: float,
+    ref_lon: float,
+    operation_id: Optional[str] = None,
+):
+    """Find the nearest survivor to a given reference coordinate."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    ref = GPSCoordinate(latitude=ref_lat, longitude=ref_lon)
+    survivors = {v.victim_id: v.location for v in op.config.victims} if op.config else {}
+    vid, dist_m = find_nearest_survivor(ref, survivors)
+    return {
+        "reference": {"latitude": ref_lat, "longitude": ref_lon},
+        "nearest_victim_id": vid,
+        "distance_m": round(dist_m, 2),
+        "distance_km": round(dist_m / 1000.0, 3),
+    }
+
+
+@app.get("/geospatial/entities")
+@app.get("/operations/{operation_id}/geospatial/entities")
+def get_geospatial_entities(operation_id: Optional[str] = None):
+    """Retrieve all geospatial entities in the operation: site origin, device GPS, survivors, rescue teams, tracked members."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    site_origin = op.config.site_origin.to_dict() if (op.config and op.config.site_origin) else None
+    device_gps = op.simulator.gps_report() if op.simulator else {}
+
+    victims = []
+    if op.config:
+        for v in op.config.victims:
+            victims.append({
+                "victim_id": v.victim_id,
+                "label": getattr(v, "label", getattr(v, "full_name", v.victim_id)),
+                "location": v.location.to_dict() if v.location else None,
+                "status": v.status.value if hasattr(v.status, "value") else str(getattr(v, "status", "UNKNOWN")),
+            })
+
+    teams = []
+    for t in op.rescue_teams:
+        teams.append({
+            "team_id": t.team_id,
+            "team_name": t.team_name,
+            "location": t.location.to_dict() if t.location else None,
+            "availability": t.availability.value if hasattr(t.availability, "value") else str(t.availability),
+            "members_count": t.members,
+        })
+
+    members = []
+    for tid, m_list in op.team_members.items():
+        for m in m_list:
+            members.append({
+                "member_id": m.member_id,
+                "callsign": m.callsign,
+                "team_id": m.team_id,
+                "status": m.status.value if hasattr(m.status, "value") else str(m.status),
+                "location": m.location.to_dict() if m.location else None,
+                "assigned_victim_id": m.assigned_victim_id,
+            })
+
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "site_origin": site_origin,
+        "device_gps": device_gps,
+        "victims": victims,
+        "teams": teams,
+        "members": members,
+    }
+
+
+# =========================================================================== #
+# SENSOR REJECTIONS & UNIFIED TELEMETRY APIS
+# =========================================================================== #
+
+@app.get("/sensors/rejections")
+@app.get("/operations/{operation_id}/sensors/rejections")
+def get_sensor_rejections(
+    sensor_type: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve quarantine ledger of corrupted or out-of-range sensor readings."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    rejections = db.get_rejected_readings(session_id=session_id, sensor_type=sensor_type, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "rejections": rejections,
+        "count": len(rejections),
+    }
+
+
+@app.get("/analytics/rejections")
+@app.get("/operations/{operation_id}/analytics/rejections")
+def get_rejection_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical aggregations of sensor rejections."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_rejection_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
+    }
+
+
+@app.get("/telemetry/cycle/latest")
+@app.get("/operations/{operation_id}/telemetry/cycle/latest")
+def get_latest_cycle_telemetry(operation_id: Optional[str] = None):
+    """Retrieve unified multi-sensor telemetry snapshot across all channels for current cycle."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+
+    survivor_readings = [r.to_dict() for buf in op.history.values() for r in list(buf)[-1:]]
+    environmental_report = op.simulator.environmental_full_report() if op.simulator else {}
+    camera_report = op.simulator.cameras_all_report() if op.simulator else {}
+    thermal_report = op.simulator.thermal_all_report() if op.simulator else {}
+    gps_report = op.simulator.gps_report() if op.simulator else {}
+    health_report = [h.to_dict() for h in op.simulator.get_sensor_health_report()] if op.simulator else []
+
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "session_id": op.session_id,
+        "survivor_sensors": survivor_readings,
+        "environmental_sensors": environmental_report,
+        "camera_sensors": camera_report,
+        "thermal_sensors": thermal_report,
+        "gps": gps_report,
+        "sensor_health": health_report,
     }
 
 

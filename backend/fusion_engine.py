@@ -646,3 +646,80 @@ def rank_victims(results: Iterable[FusionResult]) -> list:
         results,
         key=lambda r: (TRIAGE_DOCTRINE_ORDER[r.triage_class], -r.sps),
     )
+
+
+# --------------------------------------------------------------------------- #
+# Geospatial Distance & Nearest-Entity Helpers
+# --------------------------------------------------------------------------- #
+
+def calculate_geospatial_distance(
+    loc1: GPSCoordinate | dict | tuple,
+    loc2: GPSCoordinate | dict | tuple,
+) -> float:
+    """Calculate geodesic distance in meters between two coordinates."""
+    def _to_coord(loc):
+        if isinstance(loc, GPSCoordinate):
+            return loc
+        if isinstance(loc, dict):
+            return GPSCoordinate(latitude=loc.get("latitude", 0.0), longitude=loc.get("longitude", 0.0), altitude_m=loc.get("altitude_m"))
+        if isinstance(loc, (list, tuple)) and len(loc) >= 2:
+            return GPSCoordinate(latitude=loc[0], longitude=loc[1])
+        return GPSCoordinate(latitude=0.0, longitude=0.0)
+
+    c1 = _to_coord(loc1)
+    c2 = _to_coord(loc2)
+    return c1.haversine_distance_to(c2)
+
+
+def find_nearest_survivor(
+    reference_coord: GPSCoordinate | dict,
+    survivors: dict | list,
+) -> tuple[Optional[str], float]:
+    """Find the closest survivor to a given reference coordinate. Returns (victim_id, distance_m)."""
+    nearest_id = None
+    min_dist = float("inf")
+
+    if isinstance(survivors, dict):
+        for vid, loc in survivors.items():
+            dist = calculate_geospatial_distance(reference_coord, loc)
+            if dist < min_dist:
+                min_dist = dist
+                nearest_id = vid
+    elif isinstance(survivors, (list, tuple)):
+        for item in survivors:
+            vid = item.get("victim_id") if isinstance(item, dict) else getattr(item, "victim_id", None)
+            loc = item.get("location") if isinstance(item, dict) else getattr(item, "location", None)
+            if loc:
+                dist = calculate_geospatial_distance(reference_coord, loc)
+                if dist < min_dist:
+                    min_dist = dist
+                    nearest_id = vid
+
+    return nearest_id, (min_dist if nearest_id is not None else 0.0)
+
+
+def find_nearest_rescue_team(
+    target_coord: GPSCoordinate | dict,
+    teams: dict | list,
+) -> tuple[Optional[str], float]:
+    """Find the closest rescue team to a target coordinate. Returns (team_id, distance_m)."""
+    nearest_id = None
+    min_dist = float("inf")
+
+    if isinstance(teams, dict):
+        for tid, loc in teams.items():
+            dist = calculate_geospatial_distance(target_coord, loc)
+            if dist < min_dist:
+                min_dist = dist
+                nearest_id = tid
+    elif isinstance(teams, (list, tuple)):
+        for item in teams:
+            tid = item.get("team_id") or item.get("id") if isinstance(item, dict) else getattr(item, "team_id", None)
+            loc = item.get("location") if isinstance(item, dict) else getattr(item, "location", None)
+            if loc:
+                dist = calculate_geospatial_distance(target_coord, loc)
+                if dist < min_dist:
+                    min_dist = dist
+                    nearest_id = tid
+
+    return nearest_id, (min_dist if nearest_id is not None else 0.0)

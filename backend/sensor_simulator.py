@@ -89,6 +89,21 @@ from models import (
     RAINFALL_CONFIG,
     RainfallReading,
     RainfallSensorInterface,
+    TemperatureTrend,
+    HumidityTrend,
+    TemperatureConfig,
+    TEMPERATURE_CONFIG,
+    HumidityConfig,
+    HUMIDITY_CONFIG,
+    TemperatureReading,
+    TemperatureSensorInterface,
+    HumidityReading,
+    HumiditySensorInterface,
+    GPSMovementState,
+    GPSConfig,
+    GPS_CONFIG,
+    GPSReading,
+    GPSSensorInterface,
     RiskLevel,
 )
 from collections import deque
@@ -172,6 +187,9 @@ def _sensor_unit(sensor_type: SensorType) -> str:
         SensorType.BAROMETRIC_PRESSURE: "hPa",
         SensorType.RAINFALL_INTENSITY: "mm/hr",
         SensorType.SOIL_MOISTURE: "%",
+        SensorType.TEMPERATURE: "°C",
+        SensorType.HUMIDITY: "%",
+        SensorType.GPS: "coords",
     }.get(sensor_type, "")
 
 
@@ -700,6 +718,595 @@ class RainfallSimulationAdapter(RainfallSensorInterface):
 
 
 # --------------------------------------------------------------------------- #
+# Dedicated Ambient Temperature & Humidity Simulation Adapters
+# --------------------------------------------------------------------------- #
+
+class TemperatureSimulationAdapter(TemperatureSensorInterface):
+    """
+    Hardware-ready Simulation adapter implementing TemperatureSensorInterface.
+    Provides realistic scenario-driven ambient temperature profiles, rate of change,
+    trend detection (STABLE, RISING, FALLING, RAPIDLY_RISING, RAPIDLY_FALLING),
+    and diagnostic health reporting for precision thermistors / RTDs / BME280.
+    """
+    def __init__(
+        self,
+        sensor_id: str = "ENV-TEMP-01",
+        device_id: str = "DEV-TEMP-01",
+        location: Optional[GPSCoordinate] = None,
+        scenario_profile: str = "AUTO",
+        initial_temp_c: float = 15.0,
+    ):
+        self.sensor_id = sensor_id
+        self.device_id = device_id
+        self.location = location or GPSCoordinate(latitude=32.3740, longitude=77.2490)
+        self.scenario_profile = scenario_profile
+        self.status = SensorHealthStatus.ONLINE
+        self.battery_pct = 99.0
+        self.signal_quality = 0.99
+        self.sampling_interval_s = TEMPERATURE_CONFIG.sampling_interval_seconds
+
+        self._temperature_c = float(initial_temp_c)
+        self._prev_temperature_c = float(initial_temp_c)
+        self._rate_of_change = 0.0
+        self.history: list[TemperatureReading] = []
+        self._history_deque: deque[float] = deque(maxlen=TEMPERATURE_CONFIG.history_window_size)
+        self._history_deque.append(self._temperature_c)
+
+    def set_status(self, status: SensorHealthStatus) -> None:
+        self.status = status
+
+    def set_simulation_profile(self, profile_name: str) -> None:
+        self.scenario_profile = profile_name
+        p_up = profile_name.upper()
+        if p_up in ("OFFLINE", "SENSOR_FAILURE", "TEMP_SENSOR_FAILURE"):
+            self.status = SensorHealthStatus.OFFLINE
+        elif p_up in ("DEGRADED", "NOISY"):
+            self.status = SensorHealthStatus.DEGRADED
+        elif self.status in (SensorHealthStatus.OFFLINE, SensorHealthStatus.DEGRADED):
+            self.status = SensorHealthStatus.ONLINE
+
+    def step(
+        self,
+        rng: Optional[random.Random] = None,
+        base_temp_hint: Optional[float] = None,
+        diurnal_offset: float = 0.0,
+        cycle: int = 1,
+        **kwargs,
+    ) -> TemperatureReading:
+        r = rng or random
+        self._prev_temperature_c = self._temperature_c
+        prof = self.scenario_profile.upper()
+
+        if prof in ("NORMAL", "NORMAL_WEATHER", "STABLE"):
+            target = 15.0 + diurnal_offset
+            self._temperature_c = self._temperature_c + 0.15 * (target - self._temperature_c) + r.uniform(-0.3, 0.3)
+        elif prof in ("EXTREME_HEAT", "HEATWAVE", "HEAT"):
+            target = 46.0 + r.uniform(0.0, 4.0)
+            self._temperature_c = max(43.0, min(58.0, self._temperature_c + r.uniform(1.2, 2.8)))
+        elif prof in ("FIRE", "WILDFIRE", "URBAN_FIRE"):
+            target = 65.0 + r.uniform(0.0, 15.0)
+            self._temperature_c = max(52.0, min(95.0, self._temperature_c + r.uniform(3.0, 6.5)))
+        elif prof in ("COLD", "FREEZING", "AVALANCHE", "HIMALAYA_AVALANCHE"):
+            target = -8.0 + diurnal_offset
+            self._temperature_c = min(-2.0, self._temperature_c + 0.3 * (target - self._temperature_c) + r.uniform(-0.4, 0.4))
+        elif prof in ("HEAVY_RAIN", "FLOOD"):
+            target = 18.0 + diurnal_offset
+            self._temperature_c = self._temperature_c + 0.15 * (target - self._temperature_c) + r.uniform(-0.3, 0.3)
+        elif prof in ("CYCLONE", "STORM"):
+            target = 22.0 + diurnal_offset
+            self._temperature_c = self._temperature_c + 0.15 * (target - self._temperature_c) + r.uniform(-0.5, 0.5)
+        elif prof in ("DEGRADED", "NOISY"):
+            self.status = SensorHealthStatus.DEGRADED
+            self._temperature_c += r.uniform(-3.5, 3.5)
+        elif prof in ("OFFLINE", "SENSOR_FAILURE", "TEMP_SENSOR_FAILURE"):
+            self.status = SensorHealthStatus.OFFLINE
+        else:
+            # AUTO / scenario-hint driven
+            if base_temp_hint is not None:
+                self._temperature_c = base_temp_hint + r.uniform(-0.2, 0.2)
+            else:
+                self._temperature_c += r.uniform(-0.2, 0.2)
+
+        self._temperature_c = max(TEMPERATURE_CONFIG.min_temp_c, min(TEMPERATURE_CONFIG.max_temp_c, self._temperature_c))
+        self._rate_of_change = round(self._temperature_c - self._prev_temperature_c, 3)
+        self._history_deque.append(self._temperature_c)
+
+        return self.read_sensor()
+
+    def read_sensor(self) -> TemperatureReading:
+        rate = self._rate_of_change
+        if rate >= TEMPERATURE_CONFIG.rapid_rising_rate_threshold_c_per_cycle:
+            trend = TemperatureTrend.RAPIDLY_RISING
+        elif rate >= TEMPERATURE_CONFIG.rising_rate_threshold_c_per_cycle:
+            trend = TemperatureTrend.RISING
+        elif rate <= -TEMPERATURE_CONFIG.rapid_rising_rate_threshold_c_per_cycle:
+            trend = TemperatureTrend.RAPIDLY_FALLING
+        elif rate <= -TEMPERATURE_CONFIG.rising_rate_threshold_c_per_cycle:
+            trend = TemperatureTrend.FALLING
+        else:
+            trend = TemperatureTrend.STABLE
+
+        reading = TemperatureReading(
+            sensor_id=self.sensor_id,
+            device_id=self.device_id,
+            temperature_c=round(self._temperature_c, 2),
+            ambient_temp_c=round(self._temperature_c, 2),
+            unit="°C",
+            rate_of_change=rate,
+            trend=trend,
+            location=self.location,
+            status=self.status,
+            confidence=0.98 if self.status == SensorHealthStatus.ONLINE else (0.50 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            quality=self.signal_quality if self.status == SensorHealthStatus.ONLINE else (0.45 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            metadata={"mode": "SIMULATED", "profile": self.scenario_profile},
+        )
+        self.history.append(reading)
+        if len(self.history) > 100:
+            self.history.pop(0)
+        return reading
+
+    def get_health(self) -> SensorHealth:
+        from datetime import datetime, timezone
+        err = None
+        if self.status == SensorHealthStatus.OFFLINE:
+            err = "Temperature probe offline / communication loss"
+        elif self.status == SensorHealthStatus.DEGRADED:
+            err = "Thermal sensor signal degraded / high noise"
+        return SensorHealth(
+            sensor_id=self.sensor_id,
+            sensor_type=SensorType.TEMPERATURE,
+            status=self.status,
+            battery_pct=round(self.battery_pct, 1),
+            signal_quality=round(self.signal_quality if self.status == SensorHealthStatus.ONLINE else 0.45, 2),
+            error_message=err,
+            last_heartbeat=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+class HumiditySimulationAdapter(HumiditySensorInterface):
+    """
+    Hardware-ready Simulation adapter implementing HumiditySensorInterface.
+    Provides realistic scenario-driven relative humidity profiles, rate of change,
+    trend detection (STABLE, RISING, FALLING, RAPIDLY_RISING, RAPIDLY_FALLING),
+    and diagnostic health reporting for capacitive hygrometers / BME280.
+    """
+    def __init__(
+        self,
+        sensor_id: str = "ENV-HUMID-01",
+        device_id: str = "DEV-HUMID-01",
+        location: Optional[GPSCoordinate] = None,
+        scenario_profile: str = "AUTO",
+        initial_humidity_pct: float = 50.0,
+    ):
+        self.sensor_id = sensor_id
+        self.device_id = device_id
+        self.location = location or GPSCoordinate(latitude=32.3740, longitude=77.2490)
+        self.scenario_profile = scenario_profile
+        self.status = SensorHealthStatus.ONLINE
+        self.battery_pct = 99.0
+        self.signal_quality = 0.99
+        self.sampling_interval_s = HUMIDITY_CONFIG.sampling_interval_seconds
+
+        self._humidity_pct = float(initial_humidity_pct)
+        self._prev_humidity_pct = float(initial_humidity_pct)
+        self._rate_of_change = 0.0
+        self.history: list[HumidityReading] = []
+        self._history_deque: deque[float] = deque(maxlen=HUMIDITY_CONFIG.history_window_size)
+        self._history_deque.append(self._humidity_pct)
+
+    def set_status(self, status: SensorHealthStatus) -> None:
+        self.status = status
+
+    def set_simulation_profile(self, profile_name: str) -> None:
+        self.scenario_profile = profile_name
+        p_up = profile_name.upper()
+        if p_up in ("OFFLINE", "SENSOR_FAILURE", "HUMID_SENSOR_FAILURE"):
+            self.status = SensorHealthStatus.OFFLINE
+        elif p_up in ("DEGRADED", "NOISY"):
+            self.status = SensorHealthStatus.DEGRADED
+        elif self.status in (SensorHealthStatus.OFFLINE, SensorHealthStatus.DEGRADED):
+            self.status = SensorHealthStatus.ONLINE
+
+    def step(
+        self,
+        rng: Optional[random.Random] = None,
+        base_humidity_hint: Optional[float] = None,
+        rainfall_rate_mm_h: float = 0.0,
+        rainfall_mm_hr: Optional[float] = None,
+        cycle: int = 1,
+        **kwargs,
+    ) -> HumidityReading:
+        if rainfall_mm_hr is not None:
+            rainfall_rate_mm_h = rainfall_mm_hr
+        r = rng or random
+        self._prev_humidity_pct = self._humidity_pct
+        prof = self.scenario_profile.upper()
+
+        if prof in ("NORMAL", "NORMAL_WEATHER", "STABLE"):
+            target = 50.0
+            self._humidity_pct = self._humidity_pct + 0.15 * (target - self._humidity_pct) + r.uniform(-0.5, 0.5)
+        elif prof in ("HIGH_HUMIDITY", "SATURATED", "TROPICAL"):
+            target = 90.0 + r.uniform(0.0, 5.0)
+            self._humidity_pct = max(85.0, min(100.0, self._humidity_pct + r.uniform(1.5, 3.5)))
+        elif prof in ("FLOOD", "HEAVY_RAIN", "URBAN_FLOOD"):
+            rain_boost = min(35.0, rainfall_rate_mm_h * 0.5) if rainfall_rate_mm_h > 0 else 20.0
+            target = min(98.0, 75.0 + rain_boost)
+            self._humidity_pct = min(100.0, max(82.0, self._humidity_pct + 0.25 * (target - self._humidity_pct) + r.uniform(0.5, 1.8)))
+        elif prof in ("CYCLONE", "STORM", "CLOUDBURST"):
+            target = min(100.0, 92.0 + r.uniform(2.0, 7.0))
+            self._humidity_pct = max(88.0, min(100.0, self._humidity_pct + r.uniform(2.0, 4.5)))
+        elif prof in ("ARID", "DRY", "LOW_HUMIDITY", "WILDFIRE", "FIRE"):
+            target = 18.0 + r.uniform(-2.0, 2.0)
+            self._humidity_pct = min(25.0, max(5.0, self._humidity_pct - r.uniform(1.5, 3.0)))
+        elif prof in ("DEGRADED", "NOISY"):
+            self.status = SensorHealthStatus.DEGRADED
+            self._humidity_pct += r.uniform(-6.0, 6.0)
+        elif prof in ("OFFLINE", "SENSOR_FAILURE", "HUMID_SENSOR_FAILURE"):
+            self.status = SensorHealthStatus.OFFLINE
+        else:
+            # AUTO / scenario-hint driven
+            if base_humidity_hint is not None:
+                rain_boost = min(35.0, rainfall_rate_mm_h * 0.4)
+                target = min(100.0, base_humidity_hint + rain_boost)
+                self._humidity_pct = self._humidity_pct + 0.15 * (target - self._humidity_pct) + r.uniform(-0.4, 0.4)
+            else:
+                rain_effect = min(25.0, rainfall_rate_mm_h * 0.4)
+                self._humidity_pct = min(100.0, self._humidity_pct + rain_effect * 0.1 + r.uniform(-0.5, 0.5))
+
+        self._humidity_pct = max(HUMIDITY_CONFIG.min_humidity_pct, min(HUMIDITY_CONFIG.max_humidity_pct, self._humidity_pct))
+        self._rate_of_change = round(self._humidity_pct - self._prev_humidity_pct, 3)
+        self._history_deque.append(self._humidity_pct)
+
+        return self.read_sensor()
+
+    def read_sensor(self) -> HumidityReading:
+        rate = self._rate_of_change
+        if rate >= HUMIDITY_CONFIG.rapid_rising_rate_threshold_pct_per_cycle:
+            trend = HumidityTrend.RAPIDLY_RISING
+        elif rate >= HUMIDITY_CONFIG.rising_rate_threshold_pct_per_cycle:
+            trend = HumidityTrend.RISING
+        elif rate <= -HUMIDITY_CONFIG.rapid_rising_rate_threshold_pct_per_cycle:
+            trend = HumidityTrend.RAPIDLY_FALLING
+        elif rate <= -HUMIDITY_CONFIG.rising_rate_threshold_pct_per_cycle:
+            trend = HumidityTrend.FALLING
+        else:
+            trend = HumidityTrend.STABLE
+
+        reading = HumidityReading(
+            sensor_id=self.sensor_id,
+            device_id=self.device_id,
+            humidity_pct=round(self._humidity_pct, 2),
+            unit="%",
+            rate_of_change=rate,
+            trend=trend,
+            location=self.location,
+            status=self.status,
+            confidence=0.98 if self.status == SensorHealthStatus.ONLINE else (0.50 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            quality=self.signal_quality if self.status == SensorHealthStatus.ONLINE else (0.45 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            metadata={"mode": "SIMULATED", "profile": self.scenario_profile},
+        )
+        self.history.append(reading)
+        if len(self.history) > 100:
+            self.history.pop(0)
+        return reading
+
+    def get_health(self) -> SensorHealth:
+        from datetime import datetime, timezone
+        err = None
+        if self.status == SensorHealthStatus.OFFLINE:
+            err = "Humidity probe offline / communication loss"
+        elif self.status == SensorHealthStatus.DEGRADED:
+            err = "Hygrometer sensor signal degraded / high noise"
+        return SensorHealth(
+            sensor_id=self.sensor_id,
+            sensor_type=SensorType.HUMIDITY,
+            status=self.status,
+            battery_pct=round(self.battery_pct, 1),
+            signal_quality=round(self.signal_quality if self.status == SensorHealthStatus.ONLINE else 0.45, 2),
+            error_message=err,
+            last_heartbeat=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+class GPSSimulationAdapter(GPSSensorInterface):
+    """
+    Hardware-ready Simulation adapter implementing GPSSensorInterface.
+    Provides realistic GNSS receiver telemetry (latitude, longitude, altitude,
+    accuracy, speed, heading, satellite count, fix status, and movement states).
+
+    Simulation Profiles:
+    - STATIONARY: Fixed site/device position with realistic GNSS micro-jitter (±0.000015° drift, speed < 0.2 m/s).
+    - NORMAL_MOVEMENT: Realistic SAR responder walking patrol (speed 1.2 - 2.5 m/s, bearing updates).
+    - RESCUE_TEAM_MOVEMENT: Directed transit toward designated target coordinates (speed 0.6 - 3.0 m/s).
+    - SURVIVOR_LOCATION: Position fixed on target survivor coordinates with accuracy radius.
+    - GPS_DEGRADED: Low satellite coverage / multipath interference (3 satellites, accuracy > 15m).
+    - GPS_SIGNAL_LOSS: Total satellite loss / tunnel / heavy canopy (0 satellites, OFFLINE status).
+    - GPS_JUMP: Injects single-cycle impossible jump (>1 km) to trigger anomaly detection.
+    - RAPID_MOVEMENT: Fast vehicle / drone transit (speed 15 - 35 m/s).
+    - OFFLINE: Hardware probe disconnected / communication failure.
+    """
+    def __init__(
+        self,
+        sensor_id: str = "DEV-GPS-01",
+        device_id: str = "RESCUE-KIT-01",
+        initial_location: Optional[GPSCoordinate] = None,
+        scenario_profile: str = "STATIONARY",
+        initial_lat: Optional[float] = None,
+        initial_lon: Optional[float] = None,
+        initial_alt: Optional[float] = None,
+        target_lat: Optional[float] = None,
+        target_lon: Optional[float] = None,
+    ):
+        self.sensor_id = sensor_id
+        self.device_id = device_id
+        if initial_lat is not None and initial_lon is not None:
+            loc = GPSCoordinate(latitude=float(initial_lat), longitude=float(initial_lon), altitude_m=float(initial_alt or 3950.0))
+        else:
+            loc = initial_location or GPSCoordinate(latitude=32.3739, longitude=77.2491, altitude_m=3950.0)
+        self._latitude = float(loc.latitude)
+        self._longitude = float(loc.longitude)
+        self._altitude_m = float(loc.altitude_m if loc.altitude_m is not None else 3950.0)
+        self._prev_latitude = self._latitude
+        self._prev_longitude = self._longitude
+        self.target_lat = float(target_lat) if target_lat is not None else None
+        self.target_lon = float(target_lon) if target_lon is not None else None
+
+        self.scenario_profile = scenario_profile
+        self.status = SensorHealthStatus.ONLINE
+        self.accuracy_m = GPS_CONFIG.default_accuracy_m
+        self.speed_mps = 0.0
+        self.heading_deg = 0.0
+        self.satellites = GPS_CONFIG.default_satellites
+        self.battery_pct = 99.0
+        self.signal_quality = 0.99
+        self.is_valid_fix = True
+        self.movement_state = GPSMovementState.STATIONARY
+        self.total_distance_m = 0.0
+        self.anomaly_count = 0
+
+        self.history: list[GPSReading] = []
+        self.trail: list[dict] = []
+        self._history_deque: deque[GPSReading] = deque(maxlen=GPS_CONFIG.history_window_size)
+
+    def set_location(self, latitude: float, longitude: float, altitude_m: Optional[float] = None) -> None:
+        self._latitude = float(latitude)
+        self._longitude = float(longitude)
+        if altitude_m is not None:
+            self._altitude_m = float(altitude_m)
+
+    def set_status(self, status: SensorHealthStatus) -> None:
+        self.status = status
+
+    def set_simulation_profile(self, profile_name: str) -> None:
+        self.scenario_profile = profile_name
+        p_up = profile_name.upper()
+        if p_up in ("OFFLINE", "SIGNAL_LOSS", "GPS_SIGNAL_LOSS", "SENSOR_FAILURE"):
+            self.status = SensorHealthStatus.OFFLINE
+            self.satellites = 0
+            self.is_valid_fix = False
+            self.movement_state = GPSMovementState.SIGNAL_LOSS
+        elif p_up in ("DEGRADED", "GPS_DEGRADED", "POOR_ACCURACY"):
+            self.status = SensorHealthStatus.DEGRADED
+            self.satellites = 3
+            self.accuracy_m = 25.0
+            self.is_valid_fix = True
+        elif self.status in (SensorHealthStatus.OFFLINE, SensorHealthStatus.DEGRADED):
+            self.status = SensorHealthStatus.ONLINE
+            self.satellites = GPS_CONFIG.default_satellites
+            self.accuracy_m = GPS_CONFIG.default_accuracy_m
+            self.is_valid_fix = True
+
+    def detect_impossible_jump(self, lat1: float, lon1: float, lat2: float, lon2: float, dt_s: float = 1.0) -> bool:
+        """Evaluate if displacement between consecutive readings exceeds physical kinematic limits."""
+        c1 = GPSCoordinate(latitude=lat1, longitude=lon1)
+        c2 = GPSCoordinate(latitude=lat2, longitude=lon2)
+        dist_m = c1.haversine_distance_to(c2)
+        if dist_m > GPS_CONFIG.jump_distance_threshold_m:
+            return True
+        calculated_speed = dist_m / max(dt_s, 0.1)
+        return calculated_speed > GPS_CONFIG.max_speed_mps
+
+    def step(
+        self,
+        rng: Optional[random.Random] = None,
+        target_location: Optional[GPSCoordinate] = None,
+        cycle: int = 1,
+        dt_s: float = 1.0,
+        **kwargs,
+    ) -> GPSReading:
+        r = rng or random
+        self._prev_latitude = self._latitude
+        self._prev_longitude = self._longitude
+        prof = self.scenario_profile.upper()
+
+        is_jump = False
+
+        if prof in ("STATIONARY", "FIXED", "NORMAL"):
+            # Micro GNSS jitter (1-2 meters drift)
+            self._latitude += r.gauss(0, 0.00001)
+            self._longitude += r.gauss(0, 0.00001)
+            self.speed_mps = round(r.uniform(0.0, 0.15), 2)
+            self.heading_deg = (self.heading_deg + r.uniform(-5.0, 5.0)) % 360.0
+            self.accuracy_m = round(r.uniform(1.8, 3.2), 1)
+            self.satellites = int(r.randint(10, 14))
+            self.status = SensorHealthStatus.ONLINE
+            self.is_valid_fix = True
+            self.movement_state = GPSMovementState.STATIONARY
+
+        elif prof in ("NORMAL_MOVEMENT", "WALKING", "PATROL"):
+            # Simulated search patrol: move ~1.4 m/s in current heading with slight curves
+            speed = r.uniform(1.2, 2.0)
+            self.speed_mps = round(speed, 2)
+            self.heading_deg = (self.heading_deg + r.uniform(-10.0, 10.0)) % 360.0
+            rad_h = math.radians(self.heading_deg)
+            dx = math.sin(rad_h) * speed * dt_s
+            dy = math.cos(rad_h) * speed * dt_s
+            self._latitude += dy / 111000.0
+            self._longitude += dx / (111000.0 * max(0.1, math.cos(math.radians(self._latitude))))
+            self.accuracy_m = round(r.uniform(2.0, 4.0), 1)
+            self.satellites = int(r.randint(9, 13))
+            self.status = SensorHealthStatus.ONLINE
+            self.is_valid_fix = True
+            self.movement_state = GPSMovementState.MOVING
+
+        elif prof in ("RESCUE_TEAM_MOVEMENT", "DISPATCH_TRANSIT"):
+            # Move toward target location if provided
+            target = target_location or (GPSCoordinate(latitude=self.target_lat, longitude=self.target_lon) if (self.target_lat is not None and self.target_lon is not None) else None)
+            if target:
+                bearing = math.degrees(math.atan2(
+                    target.longitude - self._longitude,
+                    target.latitude - self._latitude
+                )) % 360.0
+                self.heading_deg = round(bearing, 1)
+                curr_c = GPSCoordinate(latitude=self._latitude, longitude=self._longitude)
+                dist_m = curr_c.haversine_distance_to(target)
+                if dist_m > 3.0:
+                    speed = min(dist_m, r.uniform(1.5, 3.5))
+                    self.speed_mps = round(speed, 2)
+                    frac = min(1.0, (speed * dt_s) / max(dist_m, 1.0))
+                    self._latitude += frac * (target.latitude - self._latitude)
+                    self._longitude += frac * (target.longitude - self._longitude)
+                    self.movement_state = GPSMovementState.MOVING
+                else:
+                    self.speed_mps = 0.0
+                    self.movement_state = GPSMovementState.STATIONARY
+            else:
+                self.speed_mps = round(r.uniform(1.0, 2.5), 2)
+                self.movement_state = GPSMovementState.MOVING
+            self.accuracy_m = round(r.uniform(2.0, 3.5), 1)
+            self.satellites = int(r.randint(10, 14))
+            self.status = SensorHealthStatus.ONLINE
+            self.is_valid_fix = True
+
+        elif prof in ("RAPID_MOVEMENT", "VEHICLE", "DRONE"):
+            speed = r.uniform(15.0, 25.0)
+            self.speed_mps = round(speed, 2)
+            rad_h = math.radians(self.heading_deg)
+            dx = math.sin(rad_h) * speed * dt_s
+            dy = math.cos(rad_h) * speed * dt_s
+            self._latitude += dy / 111000.0
+            self._longitude += dx / (111000.0 * max(0.1, math.cos(math.radians(self._latitude))))
+            self.accuracy_m = round(r.uniform(3.0, 6.0), 1)
+            self.satellites = int(r.randint(8, 12))
+            self.status = SensorHealthStatus.ONLINE
+            self.is_valid_fix = True
+            self.movement_state = GPSMovementState.RAPID_MOVEMENT
+
+        elif prof in ("SURVIVOR_LOCATION", "VICTIM_LOCATED"):
+            if target_location:
+                self._latitude = target_location.latitude + r.gauss(0, 0.00001)
+                self._longitude = target_location.longitude + r.gauss(0, 0.00001)
+            self.speed_mps = 0.0
+            self.accuracy_m = round(r.uniform(1.5, 3.0), 1)
+            self.satellites = int(r.randint(11, 15))
+            self.status = SensorHealthStatus.ONLINE
+            self.is_valid_fix = True
+            self.movement_state = GPSMovementState.STATIONARY
+
+        elif prof in ("GPS_DEGRADED", "DEGRADED", "NOISY"):
+            self._latitude += r.gauss(0, 0.0002)
+            self._longitude += r.gauss(0, 0.0002)
+            self.accuracy_m = round(r.uniform(18.0, 35.0), 1)
+            self.satellites = int(r.randint(2, 4))
+            self.status = SensorHealthStatus.DEGRADED
+            self.is_valid_fix = True
+            self.movement_state = GPSMovementState.MOVING if self.speed_mps > 0.5 else GPSMovementState.STATIONARY
+
+        elif prof in ("GPS_SIGNAL_LOSS", "OFFLINE", "SIGNAL_LOSS"):
+            self.satellites = 0
+            self.accuracy_m = 999.0
+            self.status = SensorHealthStatus.OFFLINE
+            self.is_valid_fix = False
+            self.movement_state = GPSMovementState.SIGNAL_LOSS
+
+        elif prof in ("GPS_JUMP", "JUMP_ANOMALY", "SPOOFING"):
+            # Inject jump of ~2-5 km
+            self._latitude += r.uniform(0.02, 0.05)
+            self._longitude += r.uniform(0.02, 0.05)
+            self.speed_mps = 250.0
+            self.movement_state = GPSMovementState.JUMP_ANOMALY
+            self.anomaly_count += 1
+            is_jump = True
+
+        else:
+            self._latitude += r.gauss(0, 0.00001)
+            self._longitude += r.gauss(0, 0.00001)
+
+        # Check for impossible jump
+        if not is_jump and self.detect_impossible_jump(self._prev_latitude, self._prev_longitude, self._latitude, self._longitude, dt_s):
+            self.movement_state = GPSMovementState.JUMP_ANOMALY
+            self.anomaly_count += 1
+
+        # Distance accumulation
+        step_dist = GPSCoordinate(latitude=self._prev_latitude, longitude=self._prev_longitude).haversine_distance_to(
+            GPSCoordinate(latitude=self._latitude, longitude=self._longitude)
+        )
+        if step_dist < GPS_CONFIG.jump_distance_threshold_m:
+            self.total_distance_m += step_dist
+
+        return self.read_sensor()
+
+    def read_sensor(self) -> GPSReading:
+        if self.status == SensorHealthStatus.OFFLINE or self.satellites == 0:
+            fix_quality = "NO_FIX"
+        elif self.status == SensorHealthStatus.DEGRADED or self.satellites < 4 or self.accuracy_m > 15.0:
+            fix_quality = "DEGRADED_FIX"
+        else:
+            fix_quality = "3D_FIX_PRECISION"
+
+        reading = GPSReading(
+            sensor_id=self.sensor_id,
+            device_id=self.device_id,
+            sensor_type=SensorType.GPS,
+            latitude=round(self._latitude, 6),
+            longitude=round(self._longitude, 6),
+            altitude_m=round(self._altitude_m, 1),
+            accuracy_m=round(self.accuracy_m, 2),
+            speed_mps=round(self.speed_mps, 2),
+            heading_deg=round(self.heading_deg, 1),
+            satellites=int(self.satellites),
+            movement_state=self.movement_state,
+            is_valid_fix=bool(self.is_valid_fix),
+            fix_quality=fix_quality,
+            status=self.status,
+            confidence=0.98 if self.status == SensorHealthStatus.ONLINE else (0.50 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            quality=self.signal_quality if self.status == SensorHealthStatus.ONLINE else (0.40 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            metadata={"mode": "SIMULATED", "profile": self.scenario_profile, "total_distance_m": round(self.total_distance_m, 1)},
+        )
+        self.history.append(reading)
+        if len(self.history) > 100:
+            self.history.pop(0)
+
+        self.trail.append({
+            "latitude": reading.latitude,
+            "longitude": reading.longitude,
+            "timestamp": reading.timestamp,
+            "speed_mps": reading.speed_mps,
+        })
+        if len(self.trail) > 200:
+            self.trail.pop(0)
+
+        return reading
+
+    def get_health(self) -> SensorHealth:
+        from datetime import datetime, timezone
+        err = None
+        if self.status == SensorHealthStatus.OFFLINE or not self.is_valid_fix:
+            err = "GPS receiver signal lost / no satellite lock (0 satellites)"
+        elif self.status == SensorHealthStatus.DEGRADED or self.accuracy_m > GPS_CONFIG.degraded_accuracy_m:
+            err = f"Degraded GNSS fix: poor geometry ({self.satellites} satellites, ±{self.accuracy_m:.1f}m accuracy)"
+        return SensorHealth(
+            sensor_id=self.sensor_id,
+            sensor_type=SensorType.GPS,
+            status=self.status,
+            battery_pct=round(self.battery_pct, 1),
+            signal_quality=round(self.signal_quality if self.status == SensorHealthStatus.ONLINE else 0.40, 2),
+            error_message=err,
+            last_heartbeat=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+# --------------------------------------------------------------------------- #
 # Soil Moisture & Tilt Simulation Adapter
 # --------------------------------------------------------------------------- #
 
@@ -907,7 +1514,7 @@ class LandslideSensorSimulationAdapter(SoilMoistureSensorInterface, TiltSensorIn
 
             elif prof in ("INCREASING_MOISTURE", "SATURATING"):
                 node.status = SensorHealthStatus.ONLINE
-                node.soil_moisture_pct = min(88.0, node.soil_moisture_pct + r.uniform(2.5, 4.5))
+                node.soil_moisture_pct = min(88.0, max(58.0, node.soil_moisture_pct + r.uniform(3.0, 5.0)))
                 node.tilt_angle_deg = max(0.0, min(1.3, node.tilt_angle_deg * 0.8 + node.baseline_tilt_deg * 0.2 + r.uniform(-0.03, 0.03)))
 
             elif prof in ("TILT_ANOMALY", "CREEP"):
@@ -918,10 +1525,10 @@ class LandslideSensorSimulationAdapter(SoilMoistureSensorInterface, TiltSensorIn
 
             elif prof in ("EARLY_LANDSLIDE", "EARLY_WARNING"):
                 node.status = SensorHealthStatus.ONLINE
-                target_m = 72.0 + idx * 3.0
-                node.soil_moisture_pct = min(target_m, node.soil_moisture_pct + r.uniform(2.5, 4.0))
-                target_t = 2.4 + idx * 0.4
-                node.tilt_angle_deg = min(target_t, node.tilt_angle_deg + r.uniform(0.3, 0.6))
+                target_m = 75.0 + idx * 3.0
+                node.soil_moisture_pct = min(target_m, max(68.0, node.soil_moisture_pct + r.uniform(3.0, 5.0)))
+                target_t = 3.2 + idx * 0.4
+                node.tilt_angle_deg = min(target_t, max(2.5, node.tilt_angle_deg + r.uniform(0.5, 1.0)))
 
             elif prof in ("CRITICAL_LANDSLIDE", "CRITICAL", "LANDSLIDE"):
                 node.status = SensorHealthStatus.ONLINE
@@ -945,8 +1552,8 @@ class LandslideSensorSimulationAdapter(SoilMoistureSensorInterface, TiltSensorIn
 
             elif prof in ("RECOVERY", "NORMALIZING"):
                 node.status = SensorHealthStatus.ONLINE
-                node.soil_moisture_pct = max(node.baseline_soil_moisture_pct, node.soil_moisture_pct - r.uniform(2.5, 4.5))
-                node.tilt_angle_deg = max(node.baseline_tilt_deg, node.tilt_angle_deg - r.uniform(0.4, 0.8))
+                node.soil_moisture_pct = max(node.baseline_soil_moisture_pct, node.soil_moisture_pct - r.uniform(5.0, 10.0))
+                node.tilt_angle_deg = max(node.baseline_tilt_deg, node.tilt_angle_deg - r.uniform(1.0, 2.0))
 
             # Rates & histories
             node.moisture_rate = round(node.soil_moisture_pct - node.prev_soil_moisture_pct, 3)
@@ -1918,6 +2525,29 @@ class SensorSimulator:
             scenario_profile="AUTO",
             initial_rainfall_rate=self._rain_mm_hr,
         )
+        self.temperature_rng = random.Random((seed or 42) + 404)
+        self.humidity_rng = random.Random((seed or 42) + 505)
+        self.temperature_adapter = TemperatureSimulationAdapter(
+            sensor_id="ENV-TEMP-01",
+            device_id="DEV-TEMP-01",
+            location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
+            scenario_profile="AUTO",
+            initial_temp_c=self._ambient_temp_c,
+        )
+        self.humidity_adapter = HumiditySimulationAdapter(
+            sensor_id="ENV-HUMID-01",
+            device_id="DEV-HUMID-01",
+            location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
+            scenario_profile="AUTO",
+            initial_humidity_pct=self._humidity_pct,
+        )
+        self.gps_rng = random.Random((seed or 42) + 606)
+        self.gps_adapter = GPSSimulationAdapter(
+            sensor_id="DEV-GPS-01",
+            device_id="RESCUE-KIT-01",
+            initial_location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490, altitude_m=3950.0)),
+            scenario_profile="STATIONARY",
+        )
 
     # ------------------------------------------------------------------- #
     # Degradation model
@@ -2315,7 +2945,24 @@ class SensorSimulator:
         self._tilt_deg, tilt_shift_this_cycle = self._step_tilt()
         self._last_tilt_shift = tilt_shift_this_cycle
         self._step_temperature()
+        if hasattr(self, "temperature_adapter"):
+            if self.temperature_adapter.scenario_profile != "AUTO":
+                self.temperature_adapter.step(self.temperature_rng)
+                self._ambient_temp_c = self.temperature_adapter._temperature_c
+            else:
+                diurnal = self.site_environment.temp_diurnal_swing_c * self._solar_irradiance_factor()
+                self.temperature_adapter.step(self.temperature_rng, base_temp_hint=self._ambient_temp_c, diurnal_offset=diurnal)
+                self._ambient_temp_c = self.temperature_adapter._temperature_c
+
         self._step_humidity()
+        if hasattr(self, "humidity_adapter"):
+            if self.humidity_adapter.scenario_profile != "AUTO":
+                self.humidity_adapter.step(self.humidity_rng, rainfall_rate_mm_h=self._rain_mm_hr)
+                self._humidity_pct = self.humidity_adapter._humidity_pct
+            else:
+                self.humidity_adapter.step(self.humidity_rng, base_humidity_hint=self._humidity_pct, rainfall_rate_mm_h=self._rain_mm_hr)
+                self._humidity_pct = self.humidity_adapter._humidity_pct
+
         self._step_gas()
         self._step_smoke()
         self._step_pressure()
@@ -2353,6 +3000,9 @@ class SensorSimulator:
                 ambient_temp_c=self._ambient_temp_c,
                 raw_thermal_temps=raw_thm_map,
             )
+        if hasattr(self, "gps_adapter"):
+            target_loc = self.victims[0].location if self.victims else None
+            self.gps_adapter.step(self.gps_rng, target_location=target_loc, cycle=self.cycle_count)
 
         readings: list[SensorReading] = []
 
@@ -2480,21 +3130,28 @@ class SensorSimulator:
             ))
 
         # Site-wide Environmental Gauges
-        for st, sid in [
-            (SensorType.RAINFALL_INTENSITY, "ENV-RAIN-01"),
-            (SensorType.SOIL_MOISTURE, "ENV-SOIL-01"),
-            (SensorType.BAROMETRIC_PRESSURE, "ENV-BARO-01"),
-            (SensorType.GAS_CONCENTRATION, "ENV-GAS-01"),
-            (SensorType.SMOKE_DENSITY, "ENV-SMOKE-01"),
-        ]:
-            health_list.append(SensorHealth(
-                sensor_id=sid,
-                sensor_type=st,
-                status=SensorHealthStatus.ONLINE,
-                battery_pct=100.0,
-                signal_quality=0.99,
-                error_message=None,
-            ))
+        env_sensors = [
+            (SensorType.RAINFALL_INTENSITY, "ENV-RAIN-01", self.rainfall_adapter if hasattr(self, "rainfall_adapter") else None),
+            (SensorType.SOIL_MOISTURE, "ENV-SOIL-01", None),
+            (SensorType.BAROMETRIC_PRESSURE, "ENV-BARO-01", self.barometric_adapter if hasattr(self, "barometric_adapter") else None),
+            (SensorType.GAS_CONCENTRATION, "ENV-GAS-01", self.gas_smoke_adapter if hasattr(self, "gas_smoke_adapter") else None),
+            (SensorType.SMOKE_DENSITY, "ENV-SMOKE-01", self.gas_smoke_adapter if hasattr(self, "gas_smoke_adapter") else None),
+            (SensorType.TEMPERATURE, "ENV-TEMP-01", self.temperature_adapter if hasattr(self, "temperature_adapter") else None),
+            (SensorType.HUMIDITY, "ENV-HUMID-01", self.humidity_adapter if hasattr(self, "humidity_adapter") else None),
+            (SensorType.GPS, "DEV-GPS-01", self.gps_adapter if hasattr(self, "gps_adapter") else None),
+        ]
+        for st, sid, adapter in env_sensors:
+            if adapter and hasattr(adapter, "get_health"):
+                health_list.append(adapter.get_health())
+            else:
+                health_list.append(SensorHealth(
+                    sensor_id=sid,
+                    sensor_type=st,
+                    status=SensorHealthStatus.ONLINE,
+                    battery_pct=100.0,
+                    signal_quality=0.99,
+                    error_message=None,
+                ))
 
         return health_list
 
@@ -2588,10 +3245,39 @@ class SensorSimulator:
         }
 
     def temperature_report(self) -> dict:
-        return {"ambient_temp_c": round(self._ambient_temp_c, 1)}
+        trend = "STABLE"
+        roc = 0.0
+        status = "ONLINE"
+        if hasattr(self, "temperature_adapter"):
+            r_obj = self.temperature_adapter.read_sensor()
+            trend = r_obj.trend.value if hasattr(r_obj.trend, "value") else str(r_obj.trend)
+            roc = r_obj.rate_of_change
+            status = r_obj.status.value if hasattr(r_obj.status, "value") else str(r_obj.status)
+        return {
+            "ambient_temp_c": round(self._ambient_temp_c, 1),
+            "temperature_c": round(self._ambient_temp_c, 2),
+            "rate_of_change": roc,
+            "trend": trend,
+            "status": status,
+            "unit": "°C",
+        }
 
     def humidity_report(self) -> dict:
-        return {"humidity_pct": round(self._humidity_pct, 1)}
+        trend = "STABLE"
+        roc = 0.0
+        status = "ONLINE"
+        if hasattr(self, "humidity_adapter"):
+            r_obj = self.humidity_adapter.read_sensor()
+            trend = r_obj.trend.value if hasattr(r_obj.trend, "value") else str(r_obj.trend)
+            roc = r_obj.rate_of_change
+            status = r_obj.status.value if hasattr(r_obj.status, "value") else str(r_obj.status)
+        return {
+            "humidity_pct": round(self._humidity_pct, 1),
+            "rate_of_change": roc,
+            "trend": trend,
+            "status": status,
+            "unit": "%",
+        }
 
     def water_flow_report(self) -> dict:
         if not self.enable_water_flow_sensor:
@@ -2608,6 +3294,16 @@ class SensorSimulator:
             r_obj = self.rainfall_adapter.read_sensor()
             rain_cls = r_obj.classification.value if hasattr(r_obj.classification, "value") else str(r_obj.classification)
 
+        temp_trend = "STABLE"
+        if hasattr(self, "temperature_adapter"):
+            t_obj = self.temperature_adapter.read_sensor()
+            temp_trend = t_obj.trend.value if hasattr(t_obj.trend, "value") else str(t_obj.trend)
+
+        humid_trend = "STABLE"
+        if hasattr(self, "humidity_adapter"):
+            h_obj = self.humidity_adapter.read_sensor()
+            humid_trend = h_obj.trend.value if hasattr(h_obj.trend, "value") else str(h_obj.trend)
+
         return {
             "rainfall_mm_hr": round(self._rain_mm_hr, 2),
             "rainfall_rate_mm_h": round(self._rain_mm_hr, 2),
@@ -2619,7 +3315,10 @@ class SensorSimulator:
             "aftershock_active": self._aftershock_active,
             "tilt_deg": round(self._tilt_deg, 2),
             "ambient_temp_c": round(self._ambient_temp_c, 1),
+            "temperature_c": round(self._ambient_temp_c, 2),
+            "temperature_trend": temp_trend,
             "humidity_pct": round(self._humidity_pct, 1),
+            "humidity_trend": humid_trend,
             "gas_concentration_ppm": round(getattr(self, "_gas_ppm", 0.0), 2),
             "smoke_density_pct": round(getattr(self, "_smoke_pct", 0.0), 2),
             "barometric_pressure_hpa": round(getattr(self, "_pressure_hpa", 1013.25), 2),
@@ -2628,6 +3327,8 @@ class SensorSimulator:
     def generate_environmental_readings(self) -> list[SensorReading]:
         """Generate site-wide environmental readings for intelligence and analysis."""
         site_loc = self.victims[0].location if self.victims else GPSCoordinate(0.0, 0.0)
+        temp_status = self.temperature_adapter.status if hasattr(self, "temperature_adapter") else SensorHealthStatus.ONLINE
+        humid_status = self.humidity_adapter.status if hasattr(self, "humidity_adapter") else SensorHealthStatus.ONLINE
         return [
             SensorReading(
                 sensor_type=SensorType.RAINFALL_INTENSITY,
@@ -2680,6 +3381,43 @@ class SensorSimulator:
                 status=SensorHealthStatus.ONLINE,
                 quality=0.95,
             ),
+            SensorReading(
+                sensor_type=SensorType.TEMPERATURE,
+                value=round(self._ambient_temp_c, 2),
+                unit="°C",
+                location=site_loc,
+                device_id="ENV-TEMP-01",
+                confidence=0.98 if temp_status == SensorHealthStatus.ONLINE else (0.50 if temp_status == SensorHealthStatus.DEGRADED else 0.0),
+                status=temp_status,
+                quality=self.temperature_adapter.signal_quality if hasattr(self, "temperature_adapter") else 0.98,
+                raw_data={"rate_of_change": self.temperature_adapter._rate_of_change if hasattr(self, "temperature_adapter") else 0.0},
+            ),
+            SensorReading(
+                sensor_type=SensorType.HUMIDITY,
+                value=round(self._humidity_pct, 2),
+                unit="%",
+                location=site_loc,
+                device_id="ENV-HUMID-01",
+                confidence=0.98 if humid_status == SensorHealthStatus.ONLINE else (0.50 if humid_status == SensorHealthStatus.DEGRADED else 0.0),
+                status=humid_status,
+                quality=self.humidity_adapter.signal_quality if hasattr(self, "humidity_adapter") else 0.98,
+                raw_data={"rate_of_change": self.humidity_adapter._rate_of_change if hasattr(self, "humidity_adapter") else 0.0},
+            ),
+            SensorReading(
+                sensor_type=SensorType.GPS,
+                value=float(self.gps_adapter.satellites if hasattr(self, "gps_adapter") else 12.0),
+                unit="sats",
+                location=GPSCoordinate(
+                    latitude=self.gps_adapter._latitude if hasattr(self, "gps_adapter") else site_loc.latitude,
+                    longitude=self.gps_adapter._longitude if hasattr(self, "gps_adapter") else site_loc.longitude,
+                    altitude_m=self.gps_adapter._altitude_m if hasattr(self, "gps_adapter") else site_loc.altitude_m,
+                ),
+                device_id="DEV-GPS-01",
+                confidence=0.98 if (hasattr(self, "gps_adapter") and self.gps_adapter.status == SensorHealthStatus.ONLINE) else (0.50 if (hasattr(self, "gps_adapter") and self.gps_adapter.status == SensorHealthStatus.DEGRADED) else 0.0),
+                status=self.gps_adapter.status if hasattr(self, "gps_adapter") else SensorHealthStatus.ONLINE,
+                quality=self.gps_adapter.signal_quality if hasattr(self, "gps_adapter") else 0.98,
+                raw_data=self.gps_adapter.read_sensor().to_dict() if hasattr(self, "gps_adapter") else {},
+            ),
         ]
 
     def reset(self) -> None:
@@ -2705,8 +3443,8 @@ class SensorSimulator:
         self._last_tilt_shift = False
         self._gas_ppm = getattr(self.site_environment, "initial_gas_concentration_ppm", 0.0)
         self._smoke_pct = getattr(self.site_environment, "initial_smoke_density_pct", 0.0)
-        self._pressure_hpa = getattr(self.site_environment, "initial_barometric_pressure_hpa", 1013.25)
-
+        self._ambient_temp_c = self.site_environment.initial_ambient_temp_c
+        self._humidity_pct = self.site_environment.initial_humidity_pct
         self.gas_smoke_adapter = GasSmokeSimulationAdapter(
             gas_type=GasType.GENERIC_SMOKE,
             location=getattr(self.site_environment, "site_location", None) or GPSCoordinate(latitude=32.3740, longitude=77.2490),
@@ -2726,6 +3464,47 @@ class SensorSimulator:
             initial_moisture_pct=self._soil_moisture_pct,
             initial_tilt_deg=self._tilt_deg,
         )
+        self.rainfall_adapter = RainfallSimulationAdapter(
+            sensor_id="ENV-RAIN-01",
+            device_id="DEV-RAIN-01",
+            location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
+            scenario_profile="AUTO",
+            initial_rainfall_rate=self._rain_mm_hr,
+        )
+        self.temperature_adapter = TemperatureSimulationAdapter(
+            sensor_id="ENV-TEMP-01",
+            device_id="DEV-TEMP-01",
+            location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
+            scenario_profile="AUTO",
+            initial_temp_c=self._ambient_temp_c,
+        )
+        self.humidity_adapter = HumiditySimulationAdapter(
+            sensor_id="ENV-HUMID-01",
+            device_id="DEV-HUMID-01",
+            location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
+            scenario_profile="AUTO",
+            initial_humidity_pct=self._humidity_pct,
+        )
+        self.gps_adapter = GPSSimulationAdapter(
+            sensor_id="DEV-GPS-01",
+            device_id="RESCUE-KIT-01",
+            initial_location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490, altitude_m=3950.0)),
+            scenario_profile="STATIONARY",
+        )
+
+    def generate_temperature_readings(self) -> list[TemperatureReading]:
+        """Generate one cycle of validated temperature readings."""
+        if hasattr(self, "temperature_adapter"):
+            reading = self.temperature_adapter.read_sensor()
+            return [reading]
+        return []
+
+    def generate_humidity_readings(self) -> list[HumidityReading]:
+        """Generate one cycle of validated humidity readings."""
+        if hasattr(self, "humidity_adapter"):
+            reading = self.humidity_adapter.read_sensor()
+            return [reading]
+        return []
 
     def gas_smoke_report(self) -> dict:
         """Structured comprehensive report from the gas/smoke module."""
@@ -2922,4 +3701,34 @@ class SensorSimulator:
     def generate_rainfall_readings(self) -> list[RainfallReading]:
         """Generate one cycle of validated dedicated Rainfall readings."""
         return [self.rainfall_adapter.read_sensor()]
+
+    def gps_report(self) -> dict:
+        """Convenience accessor for current GPS positioning and kinematic telemetry."""
+        if hasattr(self, "gps_adapter"):
+            return self.gps_adapter.read_sensor().to_dict()
+        loc = getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490, altitude_m=3950.0))
+        return {
+            "sensor_id": "DEV-GPS-01",
+            "device_id": "RESCUE-KIT-01",
+            "sensor_type": "gps",
+            "latitude": round(loc.latitude, 6),
+            "longitude": round(loc.longitude, 6),
+            "altitude_m": round(loc.altitude_m if loc.altitude_m is not None else 3950.0, 1),
+            "accuracy_m": 2.5,
+            "speed_mps": 0.0,
+            "heading_deg": 0.0,
+            "satellites": 12,
+            "movement_state": "STATIONARY",
+            "is_valid_fix": True,
+            "status": "ONLINE",
+            "confidence": 0.98,
+            "quality": 0.98,
+            "metadata": {"mode": "DEFAULT"},
+        }
+
+    def generate_gps_readings(self) -> list[GPSReading]:
+        """Generate one cycle of validated dedicated GPS readings."""
+        if hasattr(self, "gps_adapter"):
+            return [self.gps_adapter.read_sensor()]
+        return []
 
