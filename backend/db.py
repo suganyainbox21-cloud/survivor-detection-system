@@ -493,6 +493,37 @@ CREATE INDEX IF NOT EXISTS idx_humidity_sensor_id
 CREATE INDEX IF NOT EXISTS idx_humidity_timestamp
     ON humidity_readings(timestamp);
 
+CREATE TABLE IF NOT EXISTS water_level_readings (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    reading_id                 TEXT UNIQUE NOT NULL,
+    session_id                 TEXT NOT NULL,
+    cycle                      INTEGER NOT NULL DEFAULT 0,
+    sensor_id                  TEXT NOT NULL DEFAULT 'ENV-WATER-01',
+    device_id                  TEXT NOT NULL DEFAULT 'DEV-WATER-01',
+    water_level_cm             REAL NOT NULL DEFAULT 0.0,
+    water_flow_mps             REAL NOT NULL DEFAULT 0.0,
+    unit                       TEXT NOT NULL DEFAULT 'cm',
+    rate_of_change             REAL NOT NULL DEFAULT 0.0,
+    trend                      TEXT NOT NULL DEFAULT 'STABLE',
+    classification             TEXT NOT NULL DEFAULT 'NORMAL',
+    severity                   TEXT NOT NULL DEFAULT 'LOW',
+    latitude                   REAL,
+    longitude                  REAL,
+    altitude_m                 REAL,
+    status                     TEXT NOT NULL DEFAULT 'ONLINE',
+    confidence                 REAL NOT NULL DEFAULT 0.98,
+    quality                    REAL NOT NULL DEFAULT 0.98,
+    raw_data_json              TEXT,
+    metadata_json              TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_water_level_session
+    ON water_level_readings(session_id);
+CREATE INDEX IF NOT EXISTS idx_water_level_sensor_id
+    ON water_level_readings(sensor_id);
+CREATE INDEX IF NOT EXISTS idx_water_level_timestamp
+    ON water_level_readings(timestamp);
+
 CREATE TABLE IF NOT EXISTS gps_readings (
     id                         INTEGER PRIMARY KEY AUTOINCREMENT,
     reading_id                 TEXT UNIQUE NOT NULL,
@@ -3012,6 +3043,157 @@ def get_humidity_analytics(
             "max_humidity_pct": round(max_humid, 2),
             "min_humidity_pct": round(min_humid, 2),
             "average_humidity_pct": round(avg_humid, 2),
+            "uptime_pct": uptime_pct,
+            "trend_distribution": trend_counts,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# Water-Level & Flow Persistence & Analytics
+# --------------------------------------------------------------------------- #
+
+def log_water_level_reading(
+    reading: Any,
+    session_id: str,
+    cycle: int = 0,
+    db_path: Optional[str] = None,
+) -> int:
+    """Log structured Water-Level & flow telemetry into water_level_readings table."""
+    with _connect(db_path) as conn:
+        r_dict = reading.to_dict() if hasattr(reading, "to_dict") else dict(reading)
+        rid = r_dict.get("reading_id") or f"WTR-{session_id}-{cycle}-{uuid.uuid4().hex[:6]}"
+        sid = r_dict.get("sensor_id", "ENV-WATER-01")
+        did = r_dict.get("device_id", "DEV-WATER-01")
+        w_lvl = float(r_dict.get("water_level_cm", 0.0))
+        w_flow = float(r_dict.get("water_flow_mps", 0.0))
+        unit = str(r_dict.get("unit", "cm"))
+        roc = float(r_dict.get("rate_of_change", 0.0))
+        trend = r_dict.get("trend", "STABLE")
+        if hasattr(trend, "value"):
+            trend = trend.value
+        cls_val = r_dict.get("classification", "NORMAL")
+        if hasattr(cls_val, "value"):
+            cls_val = cls_val.value
+        sev = r_dict.get("severity", "LOW")
+        if hasattr(sev, "value"):
+            sev = sev.value
+
+        loc = r_dict.get("location")
+        lat = loc[0] if isinstance(loc, (list, tuple)) and len(loc) >= 1 else (loc.get("latitude") if isinstance(loc, dict) else None)
+        lon = loc[1] if isinstance(loc, (list, tuple)) and len(loc) >= 2 else (loc.get("longitude") if isinstance(loc, dict) else None)
+        alt = loc[2] if isinstance(loc, (list, tuple)) and len(loc) >= 3 else (loc.get("altitude_m") if isinstance(loc, dict) else None)
+
+        status = r_dict.get("status", "ONLINE")
+        if hasattr(status, "value"):
+            status = status.value
+        conf = float(r_dict.get("confidence", 0.98))
+        qual = float(r_dict.get("quality", 0.98))
+        ts = r_dict.get("timestamp", _now())
+        raw_json = json.dumps(r_dict.get("raw_data", {}))
+        meta_json = json.dumps(r_dict.get("metadata", {}))
+
+        cur = conn.execute(
+            """
+            INSERT OR REPLACE INTO water_level_readings (
+                reading_id, session_id, cycle, sensor_id, device_id,
+                water_level_cm, water_flow_mps, unit, rate_of_change, trend,
+                classification, severity,
+                latitude, longitude, altitude_m, status, confidence, quality,
+                raw_data_json, metadata_json, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rid, session_id, cycle, sid, did,
+                w_lvl, w_flow, unit, roc, str(trend),
+                str(cls_val), str(sev),
+                lat, lon, alt, str(status), conf, qual,
+                raw_json, meta_json, ts
+            )
+        )
+        return cur.lastrowid
+
+
+def get_latest_water_level_reading(
+    session_id: Optional[str] = None,
+    sensor_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM water_level_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if sensor_id:
+            query += " AND sensor_id = ?"
+            params.append(sensor_id)
+        query += " ORDER BY id DESC LIMIT 1"
+
+        row = conn.execute(query, params).fetchone()
+        if not row:
+            return None
+        return dict(row)
+
+
+def get_water_level_history(
+    session_id: Optional[str] = None,
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    db_path: Optional[str] = None,
+) -> List[dict]:
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM water_level_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if sensor_id:
+            query += " AND sensor_id = ?"
+            params.append(sensor_id)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+
+def get_water_level_analytics(
+    session_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> dict:
+    """Compute aggregate analytics for water level and flood dynamics from audit logs."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM water_level_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+        total_readings = len(rows)
+        levels = [r.get("water_level_cm", 0.0) for r in rows]
+        flows = [r.get("water_flow_mps", 0.0) for r in rows]
+        max_level = max(levels) if levels else 0.0
+        min_level = min(levels) if levels else 0.0
+        avg_level = (sum(levels) / total_readings) if total_readings > 0 else 0.0
+        max_flow = max(flows) if flows else 0.0
+        online_count = sum(1 for r in rows if r.get("status") == "ONLINE")
+        uptime_pct = round((online_count / total_readings * 100.0) if total_readings > 0 else 100.0, 1)
+
+        trend_counts = {
+            "STABLE": sum(1 for r in rows if r.get("trend") == "STABLE"),
+            "RISING": sum(1 for r in rows if r.get("trend") == "RISING"),
+            "RAPIDLY_RISING": sum(1 for r in rows if r.get("trend") == "RAPIDLY_RISING"),
+            "FALLING": sum(1 for r in rows if r.get("trend") == "FALLING"),
+            "RAPIDLY_FALLING": sum(1 for r in rows if r.get("trend") == "RAPIDLY_FALLING"),
+        }
+
+        return {
+            "total_readings": total_readings,
+            "max_water_level_cm": round(max_level, 2),
+            "min_water_level_cm": round(min_level, 2),
+            "average_water_level_cm": round(avg_level, 2),
+            "max_flow_velocity_mps": round(max_flow, 2),
             "uptime_pct": uptime_pct,
             "trend_distribution": trend_counts,
         }

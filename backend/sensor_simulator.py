@@ -104,6 +104,12 @@ from models import (
     GPS_CONFIG,
     GPSReading,
     GPSSensorInterface,
+    WaterTrend,
+    WaterLevelClassification,
+    WaterLevelConfig,
+    WATER_LEVEL_CONFIG,
+    WaterLevelReading,
+    WaterLevelSensorInterface,
     RiskLevel,
 )
 from collections import deque
@@ -1000,6 +1006,170 @@ class HumiditySimulationAdapter(HumiditySensorInterface):
         return SensorHealth(
             sensor_id=self.sensor_id,
             sensor_type=SensorType.HUMIDITY,
+            status=self.status,
+            battery_pct=round(self.battery_pct, 1),
+            signal_quality=round(self.signal_quality if self.status == SensorHealthStatus.ONLINE else 0.45, 2),
+            error_message=err,
+            last_heartbeat=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+class WaterLevelSimulationAdapter(WaterLevelSensorInterface):
+    """
+    Hardware-ready Simulation adapter implementing WaterLevelSensorInterface.
+    Provides realistic scenario-driven water depth (cm) and flow velocity (m/s) profiles,
+    rate of change, trend detection (STABLE, RISING, FALLING, RAPIDLY_RISING, RAPIDLY_FALLING),
+    and diagnostic health reporting for hydrostatic level probes and Doppler velocity meters.
+    """
+    def __init__(
+        self,
+        sensor_id: str = "ENV-WATER-01",
+        device_id: str = "DEV-WATER-01",
+        location: Optional[GPSCoordinate] = None,
+        scenario_profile: str = "AUTO",
+        initial_water_level_cm: float = 0.0,
+        initial_flow_mps: float = 0.0,
+    ):
+        self.sensor_id = sensor_id
+        self.device_id = device_id
+        self.location = location or GPSCoordinate(latitude=32.3740, longitude=77.2490)
+        self.scenario_profile = scenario_profile
+        self.status = SensorHealthStatus.ONLINE
+        self.battery_pct = 99.0
+        self.signal_quality = 0.99
+        self.sampling_interval_s = WATER_LEVEL_CONFIG.sampling_interval_seconds
+
+        self._water_level_cm = float(initial_water_level_cm)
+        self._prev_water_level_cm = float(initial_water_level_cm)
+        self._water_flow_mps = float(initial_flow_mps)
+        self._rate_of_change = 0.0
+        self.history: list[WaterLevelReading] = []
+        self._history_deque: deque[float] = deque(maxlen=WATER_LEVEL_CONFIG.history_window_size)
+        self._history_deque.append(self._water_level_cm)
+
+    def set_status(self, status: SensorHealthStatus) -> None:
+        self.status = status
+
+    def set_simulation_profile(self, profile_name: str) -> None:
+        self.scenario_profile = profile_name
+
+    def step(
+        self,
+        rng: Optional[random.Random] = None,
+        base_water_level_hint: Optional[float] = None,
+        rainfall_rate_mm_h: float = 0.0,
+        cycle: int = 0,
+    ) -> WaterLevelReading:
+        r = rng or random
+        self._prev_water_level_cm = self._water_level_cm
+        prof = (self.scenario_profile or "AUTO").upper()
+
+        if prof in ("NORMAL", "STABLE", "BASELINE"):
+            noise = r.uniform(-0.2, 0.2)
+            self._water_level_cm = max(0.0, min(15.0, self._water_level_cm * 0.8 + 2.0 * 0.2 + noise))
+            self._water_flow_mps = max(0.05, min(0.5, 0.15 + r.uniform(-0.05, 0.05)))
+        elif prof in ("FLOOD", "FLOOD_URBAN", "RISING_FLOOD"):
+            rise = r.uniform(4.0, 8.0) + (rainfall_rate_mm_h * 0.08)
+            self._water_level_cm = min(WATER_LEVEL_CONFIG.max_water_level_cm, self._water_level_cm + rise)
+            self._water_flow_mps = max(0.5, min(2.5, 0.8 + self._water_level_cm * 0.01 + r.uniform(-0.1, 0.1)))
+        elif prof in ("FLASH_FLOOD", "CLOUDBURST", "RAPID_FLOOD"):
+            rise = r.uniform(12.0, 22.0) + (rainfall_rate_mm_h * 0.15)
+            self._water_level_cm = min(WATER_LEVEL_CONFIG.max_water_level_cm, self._water_level_cm + rise)
+            self._water_flow_mps = max(1.5, min(4.5, 2.0 + r.uniform(-0.2, 0.5)))
+        elif prof in ("DAM_BREAK", "DAM_FAILURE", "CATASTROPHIC_SURGE"):
+            rise = r.uniform(30.0, 55.0)
+            self._water_level_cm = min(WATER_LEVEL_CONFIG.max_water_level_cm, self._water_level_cm + rise)
+            self._water_flow_mps = max(3.5, min(8.0, 4.5 + r.uniform(-0.5, 1.0)))
+        elif prof in ("TSUNAMI", "TSUNAMI_SURGE"):
+            rise = r.uniform(35.0, 65.0)
+            self._water_level_cm = min(WATER_LEVEL_CONFIG.max_water_level_cm, self._water_level_cm + rise)
+            self._water_flow_mps = max(4.0, min(10.0, 5.0 + r.uniform(-0.5, 1.5)))
+        elif prof in ("STORM_SURGE", "COASTAL_FLOOD"):
+            rise = r.uniform(8.0, 16.0)
+            self._water_level_cm = min(WATER_LEVEL_CONFIG.max_water_level_cm, self._water_level_cm + rise)
+            self._water_flow_mps = max(1.0, min(3.0, 1.5 + r.uniform(-0.2, 0.3)))
+        elif prof in ("FALLING", "RECEDING_FLOOD"):
+            drop = r.uniform(3.0, 7.0)
+            self._water_level_cm = max(0.0, self._water_level_cm - drop)
+            self._water_flow_mps = max(0.1, self._water_flow_mps * 0.9)
+        elif prof in ("OFFLINE", "SENSOR_FAILURE"):
+            self.status = SensorHealthStatus.OFFLINE
+        elif prof == "DEGRADED":
+            self.status = SensorHealthStatus.DEGRADED
+            self.signal_quality = 0.50
+        else:
+            # AUTO mode
+            if base_water_level_hint is not None:
+                noise = r.uniform(-0.5, 0.5)
+                self._water_level_cm = max(0.0, base_water_level_hint + noise)
+            else:
+                rain_rise = (rainfall_rate_mm_h * 0.05) if rainfall_rate_mm_h > 10.0 else 0.0
+                self._water_level_cm = max(0.0, self._water_level_cm + rain_rise + r.uniform(-0.2, 0.2))
+            self._water_flow_mps = max(0.1, min(3.0, 0.2 + (self._water_level_cm * 0.01)))
+
+        self._rate_of_change = round(self._water_level_cm - self._prev_water_level_cm, 3)
+        self._history_deque.append(self._water_level_cm)
+        return self.read_sensor()
+
+    def read_sensor(self) -> WaterLevelReading:
+        rate = self._rate_of_change
+        cum_delta = (self._water_level_cm - self._history_deque[0]) if len(self._history_deque) > 1 else rate
+
+        if rate >= WATER_LEVEL_CONFIG.rapid_rising_rate_cm_per_cycle or cum_delta >= 25.0:
+            trend = WaterTrend.RAPIDLY_RISING
+        elif rate >= 2.0 or cum_delta >= 8.0:
+            trend = WaterTrend.RISING
+        elif rate <= -WATER_LEVEL_CONFIG.rapid_rising_rate_cm_per_cycle or cum_delta <= -25.0:
+            trend = WaterTrend.RAPIDLY_FALLING
+        elif rate <= -2.0 or cum_delta <= -8.0:
+            trend = WaterTrend.FALLING
+        else:
+            trend = WaterTrend.STABLE
+
+        if self._water_level_cm >= WATER_LEVEL_CONFIG.critical_threshold_cm:
+            cls_val = WaterLevelClassification.CRITICAL
+            sev = RiskLevel.CRITICAL
+        elif self._water_level_cm >= WATER_LEVEL_CONFIG.high_threshold_cm:
+            cls_val = WaterLevelClassification.HIGH
+            sev = RiskLevel.HIGH
+        elif self._water_level_cm >= WATER_LEVEL_CONFIG.warning_threshold_cm:
+            cls_val = WaterLevelClassification.WARNING
+            sev = RiskLevel.MEDIUM
+        else:
+            cls_val = WaterLevelClassification.NORMAL
+            sev = RiskLevel.LOW
+
+        reading = WaterLevelReading(
+            sensor_id=self.sensor_id,
+            device_id=self.device_id,
+            water_level_cm=round(self._water_level_cm, 2),
+            water_flow_mps=round(self._water_flow_mps, 2),
+            unit="cm",
+            rate_of_change=rate,
+            trend=trend,
+            classification=cls_val,
+            severity=sev,
+            location=self.location,
+            status=self.status,
+            confidence=0.98 if self.status == SensorHealthStatus.ONLINE else (0.50 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            quality=self.signal_quality if self.status == SensorHealthStatus.ONLINE else (0.45 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+            metadata={"mode": "SIMULATED", "profile": self.scenario_profile},
+        )
+        self.history.append(reading)
+        if len(self.history) > 100:
+            self.history.pop(0)
+        return reading
+
+    def get_health(self) -> SensorHealth:
+        from datetime import datetime, timezone
+        err = None
+        if self.status == SensorHealthStatus.OFFLINE:
+            err = "Water level probe offline / communication loss"
+        elif self.status == SensorHealthStatus.DEGRADED:
+            err = "Hydrostatic level probe degraded / signal attenuation"
+        return SensorHealth(
+            sensor_id=self.sensor_id,
+            sensor_type=SensorType.WATER_LEVEL,
             status=self.status,
             battery_pct=round(self.battery_pct, 1),
             signal_quality=round(self.signal_quality if self.status == SensorHealthStatus.ONLINE else 0.45, 2),
@@ -2548,6 +2718,15 @@ class SensorSimulator:
             initial_location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490, altitude_m=3950.0)),
             scenario_profile="STATIONARY",
         )
+        self.water_level_rng = random.Random((seed or 42) + 707)
+        self.water_level_adapter = WaterLevelSimulationAdapter(
+            sensor_id="ENV-WATER-01",
+            device_id="DEV-WATER-01",
+            location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
+            scenario_profile="AUTO",
+            initial_water_level_cm=0.0,
+            initial_flow_mps=0.0,
+        )
 
     # ------------------------------------------------------------------- #
     # Degradation model
@@ -3003,6 +3182,12 @@ class SensorSimulator:
         if hasattr(self, "gps_adapter"):
             target_loc = self.victims[0].location if self.victims else None
             self.gps_adapter.step(self.gps_rng, target_location=target_loc, cycle=self.cycle_count)
+        if hasattr(self, "water_level_adapter"):
+            if self.water_level_adapter.scenario_profile != "AUTO":
+                self.water_level_adapter.step(self.water_level_rng, rainfall_rate_mm_h=self._rain_mm_hr, cycle=self.cycle_count)
+            else:
+                max_node_w = max((n.tracks[SensorType.WATER_LEVEL].current_value for n in self.nodes.values() if SensorType.WATER_LEVEL in n.tracks), default=0.0)
+                self.water_level_adapter.step(self.water_level_rng, base_water_level_hint=max_node_w, rainfall_rate_mm_h=self._rain_mm_hr, cycle=self.cycle_count)
 
         readings: list[SensorReading] = []
 
@@ -3304,6 +3489,17 @@ class SensorSimulator:
             h_obj = self.humidity_adapter.read_sensor()
             humid_trend = h_obj.trend.value if hasattr(h_obj.trend, "value") else str(h_obj.trend)
 
+        water_lvl = 0.0
+        water_flow = 0.0
+        water_tr = "STABLE"
+        water_cls = "NORMAL"
+        if hasattr(self, "water_level_adapter"):
+            w_obj = self.water_level_adapter.read_sensor()
+            water_lvl = w_obj.water_level_cm
+            water_flow = w_obj.water_flow_mps
+            water_tr = w_obj.trend.value if hasattr(w_obj.trend, "value") else str(w_obj.trend)
+            water_cls = w_obj.classification.value if hasattr(w_obj.classification, "value") else str(w_obj.classification)
+
         return {
             "rainfall_mm_hr": round(self._rain_mm_hr, 2),
             "rainfall_rate_mm_h": round(self._rain_mm_hr, 2),
@@ -3319,6 +3515,10 @@ class SensorSimulator:
             "temperature_trend": temp_trend,
             "humidity_pct": round(self._humidity_pct, 1),
             "humidity_trend": humid_trend,
+            "water_level_cm": round(water_lvl, 2),
+            "water_flow_mps": round(water_flow, 2),
+            "water_level_trend": water_tr,
+            "water_classification": water_cls,
             "gas_concentration_ppm": round(getattr(self, "_gas_ppm", 0.0), 2),
             "smoke_density_pct": round(getattr(self, "_smoke_pct", 0.0), 2),
             "barometric_pressure_hpa": round(getattr(self, "_pressure_hpa", 1013.25), 2),
@@ -3329,6 +3529,9 @@ class SensorSimulator:
         site_loc = self.victims[0].location if self.victims else GPSCoordinate(0.0, 0.0)
         temp_status = self.temperature_adapter.status if hasattr(self, "temperature_adapter") else SensorHealthStatus.ONLINE
         humid_status = self.humidity_adapter.status if hasattr(self, "humidity_adapter") else SensorHealthStatus.ONLINE
+        water_status = self.water_level_adapter.status if hasattr(self, "water_level_adapter") else SensorHealthStatus.ONLINE
+        w_obj = self.water_level_adapter.read_sensor() if hasattr(self, "water_level_adapter") else None
+
         return [
             SensorReading(
                 sensor_type=SensorType.RAINFALL_INTENSITY,
@@ -3402,6 +3605,27 @@ class SensorSimulator:
                 status=humid_status,
                 quality=self.humidity_adapter.signal_quality if hasattr(self, "humidity_adapter") else 0.98,
                 raw_data={"rate_of_change": self.humidity_adapter._rate_of_change if hasattr(self, "humidity_adapter") else 0.0},
+            ),
+            SensorReading(
+                sensor_type=SensorType.WATER_LEVEL,
+                value=round(w_obj.water_level_cm if w_obj else 0.0, 2),
+                unit="cm",
+                location=site_loc,
+                device_id="ENV-WATER-01",
+                confidence=0.98 if water_status == SensorHealthStatus.ONLINE else (0.50 if water_status == SensorHealthStatus.DEGRADED else 0.0),
+                status=water_status,
+                quality=self.water_level_adapter.signal_quality if hasattr(self, "water_level_adapter") else 0.98,
+                raw_data={"rate_of_change": self.water_level_adapter._rate_of_change if hasattr(self, "water_level_adapter") else 0.0, "water_flow_mps": round(w_obj.water_flow_mps if w_obj else 0.0, 2)},
+            ),
+            SensorReading(
+                sensor_type=SensorType.WATER_FLOW,
+                value=round(w_obj.water_flow_mps if w_obj else 0.0, 2),
+                unit="m/s",
+                location=site_loc,
+                device_id="ENV-WATER-01",
+                confidence=0.98 if water_status == SensorHealthStatus.ONLINE else (0.50 if water_status == SensorHealthStatus.DEGRADED else 0.0),
+                status=water_status,
+                quality=self.water_level_adapter.signal_quality if hasattr(self, "water_level_adapter") else 0.98,
             ),
             SensorReading(
                 sensor_type=SensorType.GPS,
@@ -3491,6 +3715,32 @@ class SensorSimulator:
             initial_location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490, altitude_m=3950.0)),
             scenario_profile="STATIONARY",
         )
+        self.water_level_adapter = WaterLevelSimulationAdapter(
+            sensor_id="ENV-WATER-01",
+            device_id="DEV-WATER-01",
+            location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
+            scenario_profile="AUTO",
+            initial_water_level_cm=0.0,
+            initial_flow_mps=0.0,
+        )
+
+    def temperature_report(self) -> dict:
+        """Structured report for ambient temperature."""
+        if hasattr(self, "temperature_adapter"):
+            return self.temperature_adapter.read_sensor().to_dict()
+        return {"temperature_c": self._ambient_temp_c, "trend": "STABLE", "rate_of_change": 0.0}
+
+    def humidity_report(self) -> dict:
+        """Structured report for atmospheric relative humidity."""
+        if hasattr(self, "humidity_adapter"):
+            return self.humidity_adapter.read_sensor().to_dict()
+        return {"humidity_pct": self._humidity_pct, "trend": "STABLE", "rate_of_change": 0.0}
+
+    def water_level_report(self) -> dict:
+        """Structured report for water level and flow telemetry."""
+        if hasattr(self, "water_level_adapter"):
+            return self.water_level_adapter.read_sensor().to_dict()
+        return {"water_level_cm": 0.0, "water_flow_mps": 0.0, "trend": "STABLE", "classification": "NORMAL"}
 
     def generate_temperature_readings(self) -> list[TemperatureReading]:
         """Generate one cycle of validated temperature readings."""
@@ -3503,6 +3753,13 @@ class SensorSimulator:
         """Generate one cycle of validated humidity readings."""
         if hasattr(self, "humidity_adapter"):
             reading = self.humidity_adapter.read_sensor()
+            return [reading]
+        return []
+
+    def generate_water_level_readings(self) -> list[WaterLevelReading]:
+        """Generate one cycle of validated water level readings."""
+        if hasattr(self, "water_level_adapter"):
+            reading = self.water_level_adapter.read_sensor()
             return [reading]
         return []
 

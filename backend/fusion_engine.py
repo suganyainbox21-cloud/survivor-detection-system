@@ -48,7 +48,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Iterable
 
-from models import SensorType, SensorReading, GPSCoordinate
+from models import SensorType, SensorReading, GPSCoordinate, SensorHealthStatus
 
 
 # --------------------------------------------------------------------------- #
@@ -414,14 +414,48 @@ def _clamp01(x: float) -> float:
 
 
 def _average_by_sensor(readings: Iterable[SensorReading]) -> dict:
-    """Average multiple readings of the same sensor type (e.g. across cycles)."""
+    """
+    Average multiple readings of the same sensor type, accounting for sensor
+    health state (ONLINE, DEGRADED, OFFLINE, ERROR).
+    """
     buckets: dict = {}
     for r in readings:
         buckets.setdefault(r.sensor_type, []).append(r)
     averaged = {}
     for stype, rs in buckets.items():
-        avg_value = sum(r.value for r in rs) / len(rs)
-        avg_conf = sum(r.confidence for r in rs) / len(rs)
+        # Exclude readings explicitly marked OFFLINE or ERROR from providing positive values
+        active_rs = [
+            r for r in rs
+            if getattr(r, "status", SensorHealthStatus.ONLINE) not in (
+                SensorHealthStatus.OFFLINE,
+                SensorHealthStatus.ERROR,
+                "OFFLINE",
+                "ERROR",
+            )
+        ]
+        if not active_rs:
+            # All readings for this modality are offline/errored
+            averaged[stype] = (0.0, 0.0)
+            continue
+
+        total_weight = 0.0
+        weighted_val = 0.0
+        weighted_conf = 0.0
+        for r in active_rs:
+            st = getattr(r, "status", SensorHealthStatus.ONLINE)
+            health_factor = 0.5 if st in (SensorHealthStatus.DEGRADED, "DEGRADED") else 1.0
+            conf = max(0.0, min(1.0, getattr(r, "confidence", 1.0))) * health_factor
+            weighted_val += r.value * conf
+            weighted_conf += conf
+            total_weight += conf
+
+        if total_weight > 0.0:
+            avg_value = weighted_val / total_weight
+            avg_conf = weighted_conf / len(active_rs)
+        else:
+            avg_value = sum(r.value for r in active_rs) / len(active_rs)
+            avg_conf = sum(r.confidence for r in active_rs) / len(active_rs)
+
         averaged[stype] = (avg_value, avg_conf)
     return averaged
 
@@ -523,7 +557,8 @@ def fuse_victim(
     # (this is where battery/signal degradation from sensor_simulator.py
     # feeds in - a technically "strong" reading from a nearly-dead battery
     # should not be trusted as much as the same reading from a fresh unit)
-    reliability = sum(conf for _, conf in by_sensor.values()) / len(by_sensor)
+    active_confs = [conf for _, conf in by_sensor.values() if conf > 0.0]
+    reliability = (sum(active_confs) / len(active_confs)) if active_confs else 0.0
 
     confidence_pct = 100.0 * raw_fused * reliability
 
@@ -538,7 +573,24 @@ def fuse_victim(
         and thermal_c >= THERMAL_SAFE_MIN_C
     )
 
-    triage_class, notes = _classify(confidence_pct, tapping_detected, visually_confirmed_safe)
+    # Check for Animal vs Human classification in metadata
+    is_confirmed_animal = False
+    has_human_classification = False
+    for r in readings:
+        raw = getattr(r, "raw_data", {}) or {}
+        cls_str = str(raw.get("classification", "")).upper()
+        det_str = str(raw.get("detection_type", "")).upper()
+        if "ANIMAL" in cls_str or "ANIMAL" in det_str:
+            is_confirmed_animal = True
+        if "HUMAN" in cls_str or "HUMAN" in det_str:
+            has_human_classification = True
+
+    if is_confirmed_animal and not has_human_classification and hr_bpm < HR_NOISE_FLOOR_BPM:
+        confidence_pct = 0.0
+        triage_class = TriageClass.NO_VITAL_SIGNS
+        notes = "Animal signature detected (non-human); survivor classification suppressed."
+    else:
+        triage_class, notes = _classify(confidence_pct, tapping_detected, visually_confirmed_safe)
 
     hazard_breakdown = hazard.multiplier_breakdown()
     hazard_multiplier = hazard.multiplier()

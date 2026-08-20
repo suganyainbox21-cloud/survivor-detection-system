@@ -315,6 +315,48 @@ class HumidityConfig:
 HUMIDITY_CONFIG = HumidityConfig()
 
 
+class WaterTrend(str, Enum):
+    STABLE = "STABLE"
+    RISING = "RISING"
+    RAPIDLY_RISING = "RAPIDLY_RISING"
+    FALLING = "FALLING"
+    RAPIDLY_FALLING = "RAPIDLY_FALLING"
+    UNKNOWN = "UNKNOWN"
+
+
+class WaterLevelClassification(str, Enum):
+    NORMAL = "NORMAL"
+    WARNING = "WARNING"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+@dataclass(frozen=True)
+class WaterLevelConfig:
+    """
+    Centralized configurable simulation, classification, rate thresholds,
+    and decision-support boundaries for Water-Level & Flow monitoring.
+    """
+    min_water_level_cm: float = 0.0
+    max_water_level_cm: float = 2000.0   # 20m max physical flood probe range
+    min_flow_velocity_mps: float = 0.0
+    max_flow_velocity_mps: float = 25.0
+    nominal_baseline_cm: float = 0.0
+    warning_threshold_cm: float = 30.0
+    high_threshold_cm: float = 60.0
+    critical_threshold_cm: float = 100.0
+    rapid_rising_rate_cm_per_cycle: float = 10.0
+    dam_break_rising_rate_cm_per_cycle: float = 25.0
+    tsunami_rising_rate_cm_per_cycle: float = 30.0
+    high_flow_velocity_threshold_mps: float = 1.5
+    extreme_flow_velocity_threshold_mps: float = 3.5
+    history_window_size: int = 60
+    sampling_interval_seconds: float = 4.0
+
+
+WATER_LEVEL_CONFIG = WaterLevelConfig()
+
+
 class GPSMovementState(str, Enum):
     STATIONARY = "STATIONARY"
     MOVING = "MOVING"
@@ -342,9 +384,9 @@ class GPSConfig:
     min_satellites_degraded: int = 3
     stationary_speed_threshold_mps: float = 0.2
     walking_speed_ref_mps: float = 1.4
-    rapid_speed_threshold_mps: float = 12.0
+    rapid_speed_threshold_mps: float = 10.0
     max_speed_mps: float = 50.0
-    jump_distance_threshold_m: float = 500.0   # Max realistic single-step displacement
+    jump_distance_threshold_m: float = 1000.0   # Max realistic single-step displacement
     stale_timeout_seconds: float = 10.0
     history_window_size: int = 100
     sampling_interval_seconds: float = 1.0
@@ -375,6 +417,55 @@ class TeamAvailability(str, Enum):
     EN_ROUTE = "en_route"
     ON_SCENE = "on_scene"
     OFF_DUTY = "off_duty"
+
+
+# --------------------------------------------------------------------------- #
+# GPS Coordinate Model
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class GPSCoordinate:
+    latitude: float
+    longitude: float
+    altitude_m: Optional[float] = None  # useful for avalanche burial depth context
+
+    def as_tuple(self) -> tuple:
+        return (self.latitude, self.longitude)
+
+    def to_dict(self) -> dict:
+        return {
+            "latitude": round(float(self.latitude), 6) if isinstance(self.latitude, (int, float)) else self.latitude,
+            "longitude": round(float(self.longitude), 6) if isinstance(self.longitude, (int, float)) else self.longitude,
+            "altitude_m": round(float(self.altitude_m), 1) if isinstance(self.altitude_m, (int, float)) else self.altitude_m,
+        }
+
+    def as_dict(self) -> dict:
+        return self.to_dict()
+
+    def validate(self) -> bool:
+        """Validate latitude in [-90, 90] and longitude in [-180, 180], reject NaN/Inf."""
+        import math
+        if not isinstance(self.latitude, (int, float)) or not isinstance(self.longitude, (int, float)):
+            return False
+        if math.isnan(self.latitude) or math.isinf(self.latitude) or math.isnan(self.longitude) or math.isinf(self.longitude):
+            return False
+        if self.latitude < -90.0 or self.latitude > 90.0 or self.longitude < -180.0 or self.longitude > 180.0:
+            return False
+        if self.altitude_m is not None:
+            if not isinstance(self.altitude_m, (int, float)) or math.isnan(self.altitude_m) or math.isinf(self.altitude_m):
+                return False
+        return True
+
+    def haversine_distance_to(self, other: "GPSCoordinate") -> float:
+        """Great-circle distance in meters to another GPS coordinate."""
+        import math
+        earth_r = 6371000.0
+        lat1, lon1 = math.radians(self.latitude), math.radians(self.longitude)
+        lat2, lon2 = math.radians(other.latitude), math.radians(other.longitude)
+        dlat = lat2 - lat1
+        dlon = lon2 - lon1
+        h = math.sin(dlat / 2.0) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2.0) ** 2
+        return 2.0 * earth_r * math.asin(min(1.0, math.sqrt(h)))
 
 
 # --------------------------------------------------------------------------- #
@@ -483,55 +574,6 @@ class DisasterAssessment:
             "assessed_at": self.assessed_at,
             "cycle": self.cycle,
         }
-
-
-# --------------------------------------------------------------------------- #
-# GPS helper
-# --------------------------------------------------------------------------- #
-
-@dataclass
-class GPSCoordinate:
-    latitude: float
-    longitude: float
-    altitude_m: Optional[float] = None  # useful for avalanche burial depth context
-
-    def as_tuple(self) -> tuple:
-        return (self.latitude, self.longitude)
-
-    def to_dict(self) -> dict:
-        return {
-            "latitude": round(float(self.latitude), 6) if isinstance(self.latitude, (int, float)) else self.latitude,
-            "longitude": round(float(self.longitude), 6) if isinstance(self.longitude, (int, float)) else self.longitude,
-            "altitude_m": round(float(self.altitude_m), 1) if isinstance(self.altitude_m, (int, float)) else self.altitude_m,
-        }
-
-    def as_dict(self) -> dict:
-        return self.to_dict()
-
-    def validate(self) -> bool:
-        """Validate latitude in [-90, 90] and longitude in [-180, 180], reject NaN/Inf."""
-        import math
-        if not isinstance(self.latitude, (int, float)) or not isinstance(self.longitude, (int, float)):
-            return False
-        if math.isnan(self.latitude) or math.isinf(self.latitude) or math.isnan(self.longitude) or math.isinf(self.longitude):
-            return False
-        if self.latitude < -90.0 or self.latitude > 90.0 or self.longitude < -180.0 or self.longitude > 180.0:
-            return False
-        if self.altitude_m is not None:
-            if not isinstance(self.altitude_m, (int, float)) or math.isnan(self.altitude_m) or math.isinf(self.altitude_m):
-                return False
-        return True
-
-    def haversine_distance_to(self, other: "GPSCoordinate") -> float:
-        """Great-circle distance in meters to another GPS coordinate."""
-        import math
-        earth_r = 6371000.0
-        lat1, lon1 = math.radians(self.latitude), math.radians(self.longitude)
-        lat2, lon2 = math.radians(other.latitude), math.radians(other.longitude)
-        dlat = lat2 - lat1
-        dlon = lon2 - lon1
-        h = math.sin(dlat / 2.0) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2.0) ** 2
-        return 2.0 * earth_r * math.asin(min(1.0, math.sqrt(h)))
 
 
 # --------------------------------------------------------------------------- #
@@ -1384,9 +1426,12 @@ class GPSReading:
     satellites: int = 12
     movement_state: GPSMovementState = GPSMovementState.STATIONARY
     is_valid_fix: bool = True
+    fix_quality: str = "3D_FIX_PRECISION"
     status: SensorHealthStatus = SensorHealthStatus.ONLINE
     confidence: float = 0.98             # 0.0 - 1.0
     quality: float = 0.98                # 0.0 - 1.0
+    entity_type: str = "DEVICE"          # "DEVICE" (rescuer/kit) or "SURVIVOR"
+    entity_id: Optional[str] = None
     raw_data: Dict[str, Any] = field(default_factory=dict)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -1436,9 +1481,12 @@ class GPSReading:
             "satellites": int(self.satellites),
             "movement_state": self.movement_state.value if hasattr(self.movement_state, "value") else str(self.movement_state),
             "is_valid_fix": bool(self.is_valid_fix),
+            "fix_quality": self.fix_quality,
             "status": self.status.value if hasattr(self.status, "value") else str(self.status),
             "confidence": round(self.confidence, 2),
             "quality": round(self.quality, 2),
+            "entity_type": self.entity_type,
+            "entity_id": self.entity_id,
             "raw_data": self.raw_data,
             "metadata": self.metadata,
         }
@@ -1461,6 +1509,104 @@ class GPSSensorInterface(ABC):
     @abstractmethod
     def set_location(self, latitude: float, longitude: float, altitude_m: Optional[float] = None) -> None:
         pass
+
+
+# --------------------------------------------------------------------------- #
+# Water-Level & Flood Telemetry Dedicated Sensor Models & Interfaces
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class WaterLevelReading:
+    """
+    Dedicated structured reading from a Water-Level & Flow velocity sensor
+    (Hydrostatic probe, ultrasonic level sensor, Doppler current meter, or simulation).
+    Enforces normalized depth (cm), velocity (m/s), strict physical validation,
+    rate of rise, trend classification, and operational metadata.
+    """
+    reading_id: str = field(default_factory=lambda: f"WTR-{uuid.uuid4().hex[:8]}")
+    sensor_id: str = "ENV-WATER-01"
+    device_id: str = "DEV-WATER-01"
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    water_level_cm: float = 0.0
+    water_flow_mps: float = 0.0
+    unit: str = "cm"
+    rate_of_change: float = 0.0          # cm delta per cycle
+    trend: WaterTrend = WaterTrend.STABLE
+    classification: WaterLevelClassification = WaterLevelClassification.NORMAL
+    severity: RiskLevel = RiskLevel.LOW
+    location: Optional[GPSCoordinate] = None
+    status: SensorHealthStatus = SensorHealthStatus.ONLINE
+    confidence: float = 0.98             # 0.0 - 1.0
+    quality: float = 0.98                # 0.0 - 1.0
+    raw_data: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.classification == WaterLevelClassification.NORMAL and self.water_level_cm > 0.0:
+            if self.water_level_cm >= WATER_LEVEL_CONFIG.critical_threshold_cm:
+                self.classification = WaterLevelClassification.CRITICAL
+                self.severity = RiskLevel.CRITICAL
+            elif self.water_level_cm >= WATER_LEVEL_CONFIG.high_threshold_cm:
+                self.classification = WaterLevelClassification.HIGH
+                self.severity = RiskLevel.HIGH
+            elif self.water_level_cm >= WATER_LEVEL_CONFIG.warning_threshold_cm:
+                self.classification = WaterLevelClassification.WARNING
+                self.severity = RiskLevel.MEDIUM
+
+    def validate(self) -> bool:
+        """Strict validation rejecting null, empty IDs, NaN, Infinity, negative values, and out-of-bounds corruptions."""
+        import math
+        if not self.sensor_id or not isinstance(self.sensor_id, str) or not self.sensor_id.strip():
+            return False
+        if not self.timestamp or not isinstance(self.timestamp, str) or not self.timestamp.strip():
+            return False
+        floats = [self.water_level_cm, self.water_flow_mps, self.rate_of_change, self.confidence, self.quality]
+        if any(not isinstance(x, (int, float)) or math.isnan(x) or math.isinf(x) for x in floats):
+            return False
+        if self.water_level_cm < WATER_LEVEL_CONFIG.min_water_level_cm or self.water_level_cm > WATER_LEVEL_CONFIG.max_water_level_cm:
+            return False
+        if self.water_flow_mps < WATER_LEVEL_CONFIG.min_flow_velocity_mps or self.water_flow_mps > WATER_LEVEL_CONFIG.max_flow_velocity_mps:
+            return False
+        if self.confidence < 0.0 or self.confidence > 1.0 or self.quality < 0.0 or self.quality > 1.0:
+            return False
+        return True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "reading_id": self.reading_id,
+            "sensor_id": self.sensor_id,
+            "device_id": self.device_id,
+            "timestamp": self.timestamp,
+            "water_level_cm": round(self.water_level_cm, 2),
+            "water_flow_mps": round(self.water_flow_mps, 2),
+            "unit": self.unit,
+            "rate_of_change": round(self.rate_of_change, 3),
+            "trend": self.trend.value if hasattr(self.trend, "value") else str(self.trend),
+            "classification": self.classification.value if hasattr(self.classification, "value") else str(self.classification),
+            "severity": self.severity.value if hasattr(self.severity, "value") else str(self.severity),
+            "location": self.location.as_tuple() if self.location and hasattr(self.location, "as_tuple") else (self.location.to_dict() if self.location and hasattr(self.location, "to_dict") else None),
+            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
+            "confidence": round(self.confidence, 2),
+            "quality": round(self.quality, 2),
+            "raw_data": self.raw_data,
+            "metadata": self.metadata,
+        }
+
+
+class WaterLevelSensorInterface(ABC):
+    """Abstract Hardware / Simulator Interface for Water-Level & Flow monitoring probes."""
+    @abstractmethod
+    def read_sensor(self) -> WaterLevelReading:
+        pass
+
+    @abstractmethod
+    def get_health(self) -> SensorHealth:
+        pass
+
+    @abstractmethod
+    def set_simulation_profile(self, profile_name: str) -> None:
+        pass
+
 
 
 # --------------------------------------------------------------------------- #
@@ -1830,156 +1976,6 @@ class ThermalCameraSensorInterface(ABC):
 
     @abstractmethod
     def get_thermal_health(self, camera_id: Optional[str] = None) -> SensorHealth:
-        pass
-
-
-# --------------------------------------------------------------------------- #
-# Dedicated GNSS / GPS Receiver Telemetry & Movement Models
-# --------------------------------------------------------------------------- #
-
-class GPSMovementState(str, Enum):
-    STATIONARY = "STATIONARY"
-    MOVING = "MOVING"
-    RAPID_MOVEMENT = "RAPID_MOVEMENT"
-    SIGNAL_LOSS = "SIGNAL_LOSS"
-    JUMP_ANOMALY = "JUMP_ANOMALY"
-    UNKNOWN = "UNKNOWN"
-
-
-@dataclass(frozen=True)
-class GPSConfig:
-    """
-    Centralized configurable simulation and validation thresholds for
-    GNSS / GPS positioning, movement profiling, and anomaly detection.
-    """
-    min_latitude: float = -90.0
-    max_latitude: float = 90.0
-    min_longitude: float = -180.0
-    max_longitude: float = 180.0
-    default_accuracy_m: float = 2.5
-    degraded_accuracy_m: float = 15.0
-    critical_accuracy_m: float = 30.0
-    default_satellites: int = 12
-    min_satellites_online: int = 4
-    min_satellites_degraded: int = 3
-    stationary_speed_threshold_mps: float = 0.2
-    walking_speed_ref_mps: float = 1.4
-    rapid_speed_threshold_mps: float = 10.0
-    max_speed_mps: float = 50.0
-    jump_distance_threshold_m: float = 1000.0
-    stale_timeout_seconds: float = 10.0
-    history_window_size: int = 100
-    sampling_interval_seconds: float = 1.0
-
-
-GPS_CONFIG = GPSConfig()
-
-
-@dataclass
-class GPSReading:
-    """
-    Structured GNSS / GPS telemetry reading.
-    Carries coordinate, altitude, estimated accuracy (CEP), ground speed,
-    heading, locked satellite count, fix status, and kinematic movement classification.
-    """
-    reading_id: str = field(default_factory=lambda: f"GPS-{uuid.uuid4().hex[:8]}")
-    sensor_id: str = "DEV-GPS-01"
-    device_id: str = "RESCUE-KIT-01"
-    sensor_type: SensorType = SensorType.GPS
-    latitude: float = 32.3739
-    longitude: float = 77.2491
-    altitude_m: float = 3950.0
-    accuracy_m: float = 2.5
-    speed_mps: float = 0.0
-    heading_deg: float = 0.0
-    satellites: int = 12
-    movement_state: GPSMovementState = GPSMovementState.STATIONARY
-    is_valid_fix: bool = True
-    fix_quality: str = "3D_FIX_PRECISION"
-    status: SensorHealthStatus = SensorHealthStatus.ONLINE
-    confidence: float = 0.98
-    quality: float = 0.98
-    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    entity_type: str = "DEVICE"   # "DEVICE" (rescuer/kit) or "SURVIVOR"
-    entity_id: Optional[str] = None
-    raw_data: Dict[str, Any] = field(default_factory=dict)
-    metadata: Dict[str, Any] = field(default_factory=dict)
-
-    def validate(self) -> bool:
-        """
-        Strict physical and mathematical validation for GPS telemetry:
-        - Latitude in [-90.0, +90.0]
-        - Longitude in [-180.0, +180.0]
-        - Non-negative accuracy and speed
-        - Heading normalized to [0.0, 360.0]
-        - Non-negative satellites
-        - No NaN or Inf values
-        """
-        import math
-        if not isinstance(self.latitude, (int, float)) or not isinstance(self.longitude, (int, float)):
-            return False
-        if any(math.isnan(x) or math.isinf(x) for x in [self.latitude, self.longitude, self.accuracy_m, self.speed_mps, self.heading_deg, self.confidence, self.quality]):
-            return False
-        if self.latitude < -90.0 or self.latitude > 90.0:
-            return False
-        if self.longitude < -180.0 or self.longitude > 180.0:
-            return False
-        if self.accuracy_m < 0.0 or self.speed_mps < 0.0:
-            return False
-        if not isinstance(self.satellites, int) or self.satellites < 0:
-            return False
-        if self.confidence < 0.0 or self.confidence > 1.0 or self.quality < 0.0 or self.quality > 1.0:
-            return False
-        # Normalize heading to [0, 360)
-        self.heading_deg = float(self.heading_deg % 360.0)
-        return True
-
-    def to_coordinate(self) -> GPSCoordinate:
-        return GPSCoordinate(latitude=self.latitude, longitude=self.longitude, altitude_m=self.altitude_m)
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "reading_id": self.reading_id,
-            "sensor_id": self.sensor_id,
-            "device_id": self.device_id,
-            "sensor_type": self.sensor_type.value if hasattr(self.sensor_type, "value") else str(self.sensor_type),
-            "latitude": round(float(self.latitude), 6),
-            "longitude": round(float(self.longitude), 6),
-            "altitude_m": round(float(self.altitude_m), 1),
-            "accuracy_m": round(float(self.accuracy_m), 2),
-            "speed_mps": round(float(self.speed_mps), 2),
-            "heading_deg": round(float(self.heading_deg), 1),
-            "satellites": int(self.satellites),
-            "movement_state": self.movement_state.value if hasattr(self.movement_state, "value") else str(self.movement_state),
-            "is_valid_fix": bool(self.is_valid_fix),
-            "fix_quality": self.fix_quality,
-            "status": self.status.value if hasattr(self.status, "value") else str(self.status),
-            "confidence": round(float(self.confidence), 2),
-            "quality": round(float(self.quality), 2),
-            "timestamp": self.timestamp,
-            "entity_type": self.entity_type,
-            "entity_id": self.entity_id,
-            "raw_data": self.raw_data,
-            "metadata": self.metadata,
-        }
-
-
-class GPSSensorInterface(ABC):
-    """Abstract Hardware / Simulator Interface for GNSS / GPS modules."""
-    @abstractmethod
-    def read_sensor(self) -> GPSReading:
-        pass
-
-    @abstractmethod
-    def get_health(self) -> SensorHealth:
-        pass
-
-    @abstractmethod
-    def set_simulation_profile(self, profile: str) -> None:
-        pass
-
-    @abstractmethod
-    def set_location(self, latitude: float, longitude: float, altitude_m: Optional[float] = None) -> None:
         pass
 
 

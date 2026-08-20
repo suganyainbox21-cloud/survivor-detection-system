@@ -70,6 +70,11 @@ from models import (
     GPSConfig,
     GPS_CONFIG,
     GPSReading,
+    WaterTrend,
+    WaterLevelClassification,
+    WaterLevelConfig,
+    WATER_LEVEL_CONFIG,
+    WaterLevelReading,
 )
 from scenarios_master import DISASTER_SCENARIOS, get_scenario_by_id
 import db
@@ -1312,6 +1317,7 @@ class SensorEvidenceExtractor:
         readings: List[SensorReading],
         trends: Optional[Any] = None,
         env_report: Optional[Dict[str, Any]] = None,
+        trend_map: Optional[Any] = None,
     ) -> List[SensorEvidence]:
         if env_report is None and isinstance(trends, dict):
             env_report = trends
@@ -1324,7 +1330,10 @@ class SensorEvidenceExtractor:
         if env_report is None:
             env_report = {}
         evidence_list: List[SensorEvidence] = []
-        trend_map: Dict[SensorType, SensorTrend] = {t.sensor_type: t for t in trends if hasattr(t, "sensor_type")}
+        if trend_map is None:
+            trend_map = {t.sensor_type: t for t in trends if hasattr(t, "sensor_type")}
+        elif isinstance(trend_map, list):
+            trend_map = {t.sensor_type: t for t in trend_map if hasattr(t, "sensor_type")}
 
         # 1. Thermal & Temperature Evidence
         thermal_readings = [r for r in readings if r.sensor_type == SensorType.THERMAL_IMAGING]
@@ -1454,7 +1463,7 @@ class SensorEvidenceExtractor:
             ))
 
         # 4. Barometric Pressure Drop & Weather Front Evidence
-        baro_hpa = float(env_report.get("barometric_pressure_hpa", 1013.25))
+        baro_hpa = float(env_report.get("barometric_pressure_hpa", env_report.get("pressure_hpa", 1013.25)))
         baro_trend = trend_map.get(SensorType.BAROMETRIC_PRESSURE)
         baro_status = env_report.get("barometric_status", "ONLINE")
 
@@ -1737,7 +1746,29 @@ class SensorEvidenceExtractor:
         cam_readings = [r for r in readings if r.sensor_type == SensorType.RGB_CAMERA]
         thm_readings = [r for r in readings if r.sensor_type == SensorType.THERMAL_IMAGING]
 
-        active_cam_humans = [r for r in cam_readings if r.value >= 0.50]
+        # Check for animal detection in camera or thermal metadata
+        is_animal_cam = False
+        is_animal_thm = False
+        for r in cam_readings:
+            raw = getattr(r, "raw_data", {}) or {}
+            if "ANIMAL" in str(raw.get("classification", "")).upper():
+                is_animal_cam = True
+        for r in thm_readings:
+            raw = getattr(r, "raw_data", {}) or {}
+            if "ANIMAL" in str(raw.get("detection_type", "")).upper() or "ANIMAL" in str(raw.get("classification", "")).upper():
+                is_animal_thm = True
+
+        if is_animal_cam or is_animal_thm:
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.RGB_CAMERA if is_animal_cam else SensorType.THERMAL_IMAGING,
+                observed_value=0.0,
+                threshold_triggered="Animal Classification Signature",
+                evidence_label="ANIMAL_ACTIVITY_DETECTED",
+                confidence=0.95,
+                description="Animal signature detected (non-human movement/heat); filtered out from human survivor detection.",
+            ))
+
+        active_cam_humans = [r for r in cam_readings if r.value >= 0.50 and not is_animal_cam]
         if active_cam_humans:
             max_c_conf = max(r.value for r in active_cam_humans)
             evidence_list.append(SensorEvidence(
@@ -1749,7 +1780,7 @@ class SensorEvidenceExtractor:
                 description=f"Optical camera detected visual human presence ({int(max_c_conf * 100)}% confidence).",
             ))
 
-        active_thm_humans = [r for r in thm_readings if (r.value >= 28.0 and r.value <= 42.0)]
+        active_thm_humans = [r for r in thm_readings if (r.value >= 28.0 and r.value <= 42.0) and not is_animal_thm]
         if active_thm_humans:
             max_t = max(r.value for r in active_thm_humans)
             evidence_list.append(SensorEvidence(
@@ -2014,6 +2045,127 @@ class SensorEvidenceExtractor:
                 confidence=0.94,
                 description=f"Rapid responder transit / aerial drone reconnaissance underway ({spd:.1f} m/s).",
             ))
+
+        # 13. Water-Level & Flow Evidence (Flood / Flash Flood / Dam Break / Tsunami / Storm Surge)
+        water_readings = [r for r in readings if r.sensor_type == SensorType.WATER_LEVEL]
+        flow_readings = [r for r in readings if r.sensor_type == SensorType.WATER_FLOW]
+
+        if water_readings:
+            water_lvl = max(r.value for r in water_readings)
+            water_status = water_readings[0].status
+        else:
+            water_lvl = float(env_report.get("water_level_cm", 0.0))
+            water_status = env_report.get("water_level_status", "ONLINE")
+
+        if flow_readings:
+            water_flow = max(r.value for r in flow_readings)
+        else:
+            water_flow = float(env_report.get("water_flow_mps", 0.0))
+
+        water_trend = trend_map.get(SensorType.WATER_LEVEL)
+        water_rate = getattr(water_trend, "rate_of_change_per_cycle", 0.0) if water_trend else 0.0
+        water_dir = getattr(water_trend, "trend_direction", "STABLE") if water_trend else "STABLE"
+
+        if water_status in ("OFFLINE", "ERROR", SensorHealthStatus.OFFLINE):
+            evidence_list.append(SensorEvidence(
+                sensor_type=SensorType.WATER_LEVEL,
+                observed_value=0.0,
+                threshold_triggered="OFFLINE / SENSOR ERROR",
+                evidence_label="WATER_LEVEL_SENSOR_OFFLINE",
+                confidence=0.50,
+                description="Water-level hydrostatic probe is OFFLINE; flood depth metrics discounted.",
+            ))
+        else:
+            # Water level depth thresholds
+            if water_lvl >= WATER_LEVEL_CONFIG.critical_threshold_cm:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_lvl,
+                    threshold_triggered=f">= {WATER_LEVEL_CONFIG.critical_threshold_cm} cm",
+                    evidence_label="CRITICAL_FLOOD_SUBMERSION",
+                    confidence=0.99,
+                    description=f"Critical flood inundation depth ({water_lvl:.1f} cm) posing extreme life-safety threat.",
+                ))
+            elif water_lvl >= WATER_LEVEL_CONFIG.high_threshold_cm:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_lvl,
+                    threshold_triggered=f">= {WATER_LEVEL_CONFIG.high_threshold_cm} cm",
+                    evidence_label="HIGH_WATER_LEVEL",
+                    confidence=0.96,
+                    description=f"High water level ({water_lvl:.1f} cm) confirming active flood inundation.",
+                ))
+            elif water_lvl >= WATER_LEVEL_CONFIG.warning_threshold_cm:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_lvl,
+                    threshold_triggered=f">= {WATER_LEVEL_CONFIG.warning_threshold_cm} cm",
+                    evidence_label="WATER_LEVEL_WARNING",
+                    confidence=0.92,
+                    description=f"Elevated water level ({water_lvl:.1f} cm) exceeding baseline safety threshold.",
+                ))
+
+            # Water flow velocity threshold
+            if water_flow >= WATER_LEVEL_CONFIG.high_flow_velocity_threshold_mps:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_FLOW,
+                    observed_value=water_flow,
+                    threshold_triggered=f">= {WATER_LEVEL_CONFIG.high_flow_velocity_threshold_mps} m/s",
+                    evidence_label="HIGH_VELOCITY_FLOOD_CURRENT",
+                    confidence=0.95,
+                    description=f"Dangerous fast-moving flood current velocity ({water_flow:.1f} m/s).",
+                ))
+
+            # Rate of rise & trend evidence
+            if water_rate >= WATER_LEVEL_CONFIG.dam_break_rising_rate_cm_per_cycle and water_lvl >= 60.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_rate,
+                    threshold_triggered=f">= {WATER_LEVEL_CONFIG.dam_break_rising_rate_cm_per_cycle} cm/cycle",
+                    evidence_label="DAM_BREAK_WATER_SURGE",
+                    confidence=0.99,
+                    description=f"Catastrophic water surge rate (+{water_rate:.1f} cm/cycle) indicative of structural dam breach / impoundment failure.",
+                ))
+            elif water_rate >= WATER_LEVEL_CONFIG.tsunami_rising_rate_cm_per_cycle or (water_rate >= 20.0 and water_flow >= 3.0):
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_rate,
+                    threshold_triggered="Extreme Surge Rate + High Velocity Current",
+                    evidence_label="TSUNAMI_WATER_ANOMALY",
+                    confidence=0.98,
+                    description=f"Massive oceanic/riverine wave surge (+{water_rate:.1f} cm/cycle at {water_flow:.1f} m/s) consistent with tsunami/surge waveform.",
+                ))
+            elif water_rate >= WATER_LEVEL_CONFIG.rapid_rising_rate_cm_per_cycle or water_dir == "RAPIDLY_RISING":
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_rate,
+                    threshold_triggered=f">= {WATER_LEVEL_CONFIG.rapid_rising_rate_cm_per_cycle} cm/cycle or RAPIDLY_RISING",
+                    evidence_label="RAPID_SURGE_WATER_RISE",
+                    confidence=0.96,
+                    description=f"Rapid rate of water rise (+{water_rate:.1f} cm/cycle) confirming rapid inundation surge.",
+                ))
+
+            # Compound Flash Flood Evidence: Rapid rise / high water + heavy rain
+            if (water_lvl >= 40.0 or water_rate >= 8.0) and rain_mm_hr >= 25.0:
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_lvl,
+                    threshold_triggered="Rising Water >= 40cm + Rain >= 25 mm/h",
+                    evidence_label="FLASH_FLOOD_RISK",
+                    confidence=0.98,
+                    description=f"Intense precipitation ({rain_mm_hr:.1f} mm/h) coupled with rising water ({water_lvl:.1f} cm) confirms active flash flood.",
+                ))
+
+            # Storm Surge Evidence: Low barometric pressure + rising water
+            if baro_hpa <= 995.0 and (water_lvl >= 30.0 or water_rate >= 5.0):
+                evidence_list.append(SensorEvidence(
+                    sensor_type=SensorType.WATER_LEVEL,
+                    observed_value=water_lvl,
+                    threshold_triggered="Barometric Drop <= 995 hPa + Water Rise",
+                    evidence_label="STORM_SURGE_WATER_RISK",
+                    confidence=0.96,
+                    description=f"Cyclonic low pressure ({baro_hpa:.1f} hPa) driving coastal/estuarine storm surge ({water_lvl:.1f} cm).",
+                ))
 
         return evidence_list
 
@@ -2356,13 +2508,19 @@ class MultiHazardCascadeEngine:
             "volcanic_eruption": ["pyroclastic_flow", "lahar", "ash_fall", "toxic_gas"],
         }
 
-    def evaluate_cascades(self, primary_id: str, env_report: Optional[Dict[str, Any]] = None) -> List[str]:
-        candidates = list(self.cascade_map.get(primary_id, ["multi_hazard"]))
-        if env_report:
+    def evaluate_cascades(self, primary_id: Any, env_report: Optional[Any] = None) -> List[str]:
+        actual_id = getattr(primary_id, "scenario_id", primary_id) if not isinstance(primary_id, str) else primary_id
+        candidates = list(self.cascade_map.get(str(actual_id), ["multi_hazard"]))
+        if isinstance(env_report, dict):
             if env_report.get("rainfall_mm_hr", 0) > 30.0 and "landslide" not in candidates:
                 candidates.append("landslide")
             if env_report.get("gas_concentration_ppm", 0) > 100.0 and "chemical_leak" not in candidates:
                 candidates.append("chemical_leak")
+        elif isinstance(env_report, (list, tuple)):
+            for item in env_report:
+                sec_id = getattr(item, "scenario_id", item)
+                if isinstance(sec_id, str) and sec_id not in candidates:
+                    candidates.append(sec_id)
         return candidates
 
 
@@ -2725,7 +2883,118 @@ class AlertLifecycleManager:
                 evidence_summary=ev.description,
             )
 
-        # 10. Auto-resolve inactive alerts for this session
+        # 10. Dedicated Water-Level & Inundation Alerts (Mutually Exclusive Hierarchy)
+        if "CRITICAL_FLOOD_SUBMERSION" in ev_map:
+            ev = ev_map["CRITICAL_FLOOD_SUBMERSION"]
+            alert_key = f"{session_id}-water-critical-flood"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="critical_flood",
+                alert_title="CRITICAL FLOOD ALERT: DANGEROUS SUBMERSION DEPTH",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "HIGH_WATER_LEVEL" in ev_map:
+            ev = ev_map["HIGH_WATER_LEVEL"]
+            alert_key = f"{session_id}-water-high-flood"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="high_water_level",
+                alert_title="HIGH WATER ALERT: FLOOD INUNDATION DETECTED",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+        elif "WATER_LEVEL_WARNING" in ev_map:
+            ev = ev_map["WATER_LEVEL_WARNING"]
+            alert_key = f"{session_id}-water-warning"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="water_level_warning",
+                alert_title="WATER LEVEL ADVISORY: ELEVATED WATER LEVEL",
+                severity="MEDIUM",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "DAM_BREAK_WATER_SURGE" in ev_map:
+            ev = ev_map["DAM_BREAK_WATER_SURGE"]
+            alert_key = f"{session_id}-dam-break-surge"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="dam_break_risk",
+                alert_title="CATASTROPHIC SURGE ALERT: DAM BREAK INUNDATION",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "TSUNAMI_WATER_ANOMALY" in ev_map:
+            ev = ev_map["TSUNAMI_WATER_ANOMALY"]
+            alert_key = f"{session_id}-tsunami-surge"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="tsunami_water_signal",
+                alert_title="OCEANOGRAPHIC SURGE ALERT: TSUNAMI WAVE SURGE",
+                severity="CRITICAL",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "RAPID_SURGE_WATER_RISE" in ev_map and "DAM_BREAK_WATER_SURGE" not in ev_map and "TSUNAMI_WATER_ANOMALY" not in ev_map:
+            ev = ev_map["RAPID_SURGE_WATER_RISE"]
+            alert_key = f"{session_id}-rapid-water-rise"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="rapid_water_rise",
+                alert_title="HYDROLOGICAL WARNING: RAPID WATER LEVEL SURGE",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "FLASH_FLOOD_RISK" in ev_map:
+            ev = ev_map["FLASH_FLOOD_RISK"]
+            alert_key = f"{session_id}-flash-flood-risk"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="flash_flood_risk",
+                alert_title="FLASH FLOOD WARNING: RAPID INUNDATION SURGE",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        if "STORM_SURGE_WATER_RISK" in ev_map:
+            ev = ev_map["STORM_SURGE_WATER_RISK"]
+            alert_key = f"{session_id}-storm-surge-risk"
+            active_keys.add(alert_key)
+            db.upsert_active_alert(
+                alert_key=alert_key,
+                session_id=session_id,
+                hazard_type="storm_surge_risk",
+                alert_title="COASTAL WARNING: CYCLONIC STORM SURGE",
+                severity="HIGH",
+                confidence_pct=ev.confidence * 100.0,
+                evidence_summary=ev.description,
+            )
+
+        # 11. Auto-resolve inactive alerts for this session
         existing_active = db.list_active_alerts(session_id=session_id, status="ACTIVE")
         for alert in existing_active:
             if alert["alert_key"] not in active_keys:
@@ -2801,12 +3070,23 @@ class ScenarioIntelligenceEngine:
         # Step 5: Determine survivor status summary
         has_vitals = any(e.evidence_label == "SURVIVOR_VITALS_CONFIRMED" for e in evidence_list)
         has_motion = any(e.evidence_label == "MOTION_ACTIVITY_DETECTED" for e in evidence_list)
-        if has_vitals and has_motion:
+        has_human_cam = any(e.evidence_label == "CAMERA_HUMAN_CONFIRMED" for e in evidence_list)
+        has_human_thm = any(e.evidence_label == "THERMAL_HUMAN_HEAT_CONFIRMED" for e in evidence_list)
+        has_quad = any(e.evidence_label == "QUAD_SENSOR_CORROBORATION_CONFIRMED" for e in evidence_list)
+        has_animal_only = any(e.evidence_label == "ANIMAL_ACTIVITY_DETECTED" for e in evidence_list) and not (has_vitals or has_human_cam or has_human_thm)
+
+        if has_quad or (has_vitals and has_human_cam and has_human_thm):
+            survivor_status = "CONFIRMED_MULTI_MODAL_SURVIVORS"
+        elif has_vitals and has_motion:
             survivor_status = "DETECTED_ACTIVE_SURVIVORS"
         elif has_vitals:
             survivor_status = "DETECTED_IMMOBILE_SURVIVORS"
-        elif has_motion:
+        elif has_human_cam or has_human_thm:
+            survivor_status = "VISUALLY_CONFIRMED_SURVIVORS"
+        elif has_motion and not has_animal_only:
             survivor_status = "POSSIBLE_SURVIVOR_MOVEMENT"
+        elif has_animal_only:
+            survivor_status = "ANIMAL_ACTIVITY_NON_SURVIVOR"
         else:
             survivor_status = "ACTIVE_SEARCH_IN_PROGRESS"
 

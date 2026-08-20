@@ -186,6 +186,15 @@ class RescueDispatchAgent:
             return candidate
         return None
 
+    def current_target(self) -> Optional[dict]:
+        """Return the dict for the victim currently being walked toward, or None."""
+        return self._current_target()
+
+    def current_target_id(self) -> Optional[str]:
+        """Return the ID of the victim currently being walked toward, or None."""
+        target = self._current_target()
+        return target["victim_id"] if target else None
+
     # ----------------------------------------------------------------- #
     # Simulation step
     # ----------------------------------------------------------------- #

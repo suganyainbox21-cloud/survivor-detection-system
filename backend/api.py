@@ -88,6 +88,11 @@ from models import (
     GPSConfig,
     GPS_CONFIG,
     GPSReading,
+    WaterTrend,
+    WaterLevelClassification,
+    WaterLevelConfig,
+    WATER_LEVEL_CONFIG,
+    WaterLevelReading,
     SensorValidator,
     RejectedSensorReading,
 )
@@ -335,6 +340,30 @@ class IngestGPSReadingRequest(BaseModel):
     quality: Optional[float] = 0.98
     entity_type: Optional[str] = "DEVICE"
     entity_id: Optional[str] = None
+
+
+class SimulateWaterLevelRequest(BaseModel):
+    profile: Optional[str] = "NORMAL"
+    water_level_cm: Optional[float] = None
+    water_flow_mps: Optional[float] = None
+
+
+class IngestWaterLevelReadingRequest(BaseModel):
+    sensor_id: Optional[str] = "ENV-WATER-01"
+    device_id: Optional[str] = "DEV-WATER-01"
+    water_level_cm: float = 0.0
+    water_flow_mps: Optional[float] = 0.0
+    unit: Optional[str] = "cm"
+    rate_of_change: Optional[float] = 0.0
+    trend: Optional[str] = "STABLE"
+    classification: Optional[str] = "NORMAL"
+    severity: Optional[str] = "LOW"
+    status: Optional[str] = "ONLINE"
+    confidence: Optional[float] = 0.98
+    quality: Optional[float] = 0.98
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    altitude_m: Optional[float] = None
 
 
 # --------------------------------------------------------------------------- #
@@ -4397,6 +4426,142 @@ def get_humidity_analytics(operation_id: Optional[str] = None):
     op = _get_operation(operation_id, not_running_status=None)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_humidity_analytics(session_id=session_id)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "analytics": analytics,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Dedicated Water-Level & Flood Telemetry Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/sensors/water-level/current")
+@app.get("/operations/{operation_id}/sensors/water-level/current")
+def get_sensors_water_level_current(operation_id: Optional[str] = None):
+    """Retrieve current Water-Level & Flow velocity telemetry and trend analysis."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.water_level_report() if op.simulator else {}
+    session_id = op.session_id if (op and op.session_id) else None
+    if rep:
+        db.log_water_level_reading(rep, session_id=session_id or "default", cycle=op.cycle_count)
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "water_level": rep,
+    }
+
+
+@app.get("/sensors/water-level/history")
+@app.get("/operations/{operation_id}/sensors/water-level/history")
+def get_sensors_water_level_history(
+    sensor_id: Optional[str] = None,
+    limit: int = 100,
+    operation_id: Optional[str] = None,
+):
+    """Retrieve historical Water-Level telemetry from the audit ledger."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    history = db.get_water_level_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "session_id": session_id,
+        "history": history,
+        "count": len(history),
+    }
+
+
+@app.get("/sensors/water-level/health")
+@app.get("/operations/{operation_id}/sensors/water-level/health")
+def get_sensors_water_level_health(operation_id: Optional[str] = None):
+    """Retrieve diagnostic health status for the hydrostatic level sensor probe."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    health = None
+    if op.simulator and hasattr(op.simulator, "water_level_adapter"):
+        health = op.simulator.water_level_adapter.get_health().to_dict()
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "health": health,
+    }
+
+
+@app.get("/sensors/water-level/trend")
+@app.get("/operations/{operation_id}/sensors/water-level/trend")
+def get_sensors_water_level_trend(operation_id: Optional[str] = None):
+    """Retrieve rate-of-change and trend classification for water level."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    rep = op.simulator.water_level_report() if op.simulator else {}
+    return {
+        "operation_id": _op_id(op, operation_id),
+        "cycle": op.cycle_count,
+        "trend": rep.get("trend", "STABLE"),
+        "rate_of_change": rep.get("rate_of_change", 0.0),
+        "water_level_cm": rep.get("water_level_cm", 0.0),
+        "water_flow_mps": rep.get("water_flow_mps", 0.0),
+    }
+
+
+@app.post("/sensors/water-level/simulate")
+@app.post("/operations/{operation_id}/sensors/water-level/simulate")
+def simulate_water_level_profile(req: SimulateWaterLevelRequest, operation_id: Optional[str] = None):
+    """Set simulation hydrological profile for the Water-Level sensor."""
+    op = _get_operation(operation_id)
+    _require_running(op)
+    if op.simulator and hasattr(op.simulator, "water_level_adapter"):
+        op.simulator.water_level_adapter.set_simulation_profile(req.profile or "NORMAL")
+        if req.water_level_cm is not None:
+            op.simulator.water_level_adapter._water_level_cm = max(0.0, req.water_level_cm)
+        if req.water_flow_mps is not None:
+            op.simulator.water_level_adapter._water_flow_mps = max(0.0, req.water_flow_mps)
+    return {"status": "ok", "profile": (req.profile or "NORMAL").upper()}
+
+
+@app.post("/sensors/water-level/readings")
+@app.post("/operations/{operation_id}/sensors/water-level/readings")
+def ingest_water_level_reading(req: IngestWaterLevelReadingRequest, operation_id: Optional[str] = None):
+    """Hardware / IoT Ingestion Endpoint for Water-Level sensor telemetry."""
+    loc = GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m) if (req.latitude is not None and req.longitude is not None) else None
+    tr_tp = WaterTrend(req.trend) if req.trend in WaterTrend._value2member_map_ else WaterTrend.STABLE
+    cl_tp = WaterLevelClassification(req.classification) if req.classification in WaterLevelClassification._value2member_map_ else WaterLevelClassification.NORMAL
+    sev_tp = RiskLevel(req.severity) if req.severity in RiskLevel._value2member_map_ else RiskLevel.LOW
+    h_tp = SensorHealthStatus(req.status) if req.status in SensorHealthStatus._value2member_map_ else SensorHealthStatus.ONLINE
+
+    reading = WaterLevelReading(
+        sensor_id=req.sensor_id or "ENV-WATER-01",
+        device_id=req.device_id or "DEV-WATER-01",
+        water_level_cm=req.water_level_cm,
+        water_flow_mps=req.water_flow_mps or 0.0,
+        unit=req.unit or "cm",
+        rate_of_change=req.rate_of_change or 0.0,
+        trend=tr_tp,
+        classification=cl_tp,
+        severity=sev_tp,
+        location=loc,
+        status=h_tp,
+        confidence=req.confidence if req.confidence is not None else 0.98,
+        quality=req.quality if req.quality is not None else 0.98,
+    )
+    if not reading.validate():
+        raise HTTPException(status_code=422, detail="Invalid water level reading: negative, out-of-bounds, NaN, or corrupted values rejected.")
+
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else "external-ingest"
+    db.log_water_level_reading(reading, session_id=session_id)
+    return {"logged": True, "reading": reading.to_dict()}
+
+
+@app.get("/analytics/water-level")
+@app.get("/operations/{operation_id}/analytics/water-level")
+def get_water_level_analytics(operation_id: Optional[str] = None):
+    """Retrieve statistical and audit analytics for water level and flood dynamics."""
+    op = _get_operation(operation_id, not_running_status=None)
+    session_id = op.session_id if (op and op.session_id) else None
+    analytics = db.get_water_level_analytics(session_id=session_id)
     return {
         "operation_id": _op_id(op, operation_id) if op else "default",
         "session_id": session_id,

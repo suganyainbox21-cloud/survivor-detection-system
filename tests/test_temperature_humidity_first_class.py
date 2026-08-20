@@ -587,3 +587,97 @@ def test_api_environment_backward_compatibility():
     assert "humidity_pct" in data
     assert isinstance(data["ambient_temp_c"], (int, float))
     assert isinstance(data["humidity_pct"], (int, float))
+
+
+# --------------------------------------------------------------------------- #
+# 23. Stale Sensor Reading Validation
+# --------------------------------------------------------------------------- #
+def test_stale_temperature_and_humidity_reading():
+    """Verify stale readings can be detected and handled."""
+    from datetime import datetime, timezone, timedelta
+    old_time = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat()
+    t_stale = TemperatureReading(temperature_c=25.0, timestamp=old_time)
+    assert t_stale.validate() is True
+    # Stale condition can be checked via timestamp diff
+    dt = datetime.now(timezone.utc) - datetime.fromisoformat(t_stale.timestamp)
+    assert dt.total_seconds() > 60.0
+
+
+# --------------------------------------------------------------------------- #
+# 24. Forest Fire & Wildfire Environmental Evidence
+# --------------------------------------------------------------------------- #
+def test_forest_fire_temp_humidity_evidence():
+    """Verify elevated temperature + arid low humidity triggers wildfire evidence."""
+    extractor = SensorEvidenceExtractor()
+    env_report = {
+        "temperature_c": 42.0,
+        "ambient_temp_c": 42.0,
+        "humidity_pct": 18.0,
+        "rainfall_mm_hr": 0.0,
+        "soil_moisture_pct": 20.0,
+        "smoke_density_pct": 30.0,
+    }
+    evidence = extractor.extract_evidence(readings=[], env_report=env_report)
+    labels = {e.evidence_label for e in evidence}
+    assert "HIGH_AMBIENT_TEMPERATURE" in labels or "EXTREME_HEATWAVE_TEMPERATURE" in labels
+    assert "ARID_DRY_ATMOSPHERE" in labels
+
+
+# --------------------------------------------------------------------------- #
+# 25. Drought Evidence (High Temp + Arid Humidity + Zero Rain)
+# --------------------------------------------------------------------------- #
+def test_drought_temp_humidity_evidence():
+    """Verify high temp + arid low humidity + no rain produces drought evidence."""
+    extractor = SensorEvidenceExtractor()
+    env_report = {
+        "temperature_c": 38.0,
+        "ambient_temp_c": 38.0,
+        "humidity_pct": 15.0,
+        "rainfall_mm_hr": 0.0,
+    }
+    evidence = extractor.extract_evidence(readings=[], env_report=env_report)
+    engine = DisasterScenarioInferenceEngine()
+    results = engine.infer_scenarios(evidence=evidence, env_report=env_report)
+    drought_match = next((r for r in results if r.scenario_id == "drought"), None)
+    assert drought_match is not None
+    assert drought_match.confidence_pct >= 40.0
+
+
+# --------------------------------------------------------------------------- #
+# 26. Temperature & Humidity Fusion Integration
+# --------------------------------------------------------------------------- #
+def test_temperature_humidity_fusion_integration():
+    """Verify temperature and humidity affect hazard multiplier in fusion engine."""
+    from fusion_engine import HazardContext
+    hazard_cold = HazardContext(ambient_temp_c=-15.0, humidity_pct=50.0)
+    assert hazard_cold.multiplier() > 1.0
+
+    hazard_heat_humid = HazardContext(ambient_temp_c=40.0, humidity_pct=85.0)
+    assert hazard_heat_humid.multiplier() > 1.0
+
+
+# --------------------------------------------------------------------------- #
+# 27. Alert Generation & Lifecycle for Temperature / Humidity
+# --------------------------------------------------------------------------- #
+def test_temperature_humidity_alert_generation():
+    """Verify critical heat/fire alerts are generated and synchronized."""
+    extractor = SensorEvidenceExtractor()
+    env_report = {
+        "temperature_c": 52.0,
+        "ambient_temp_c": 52.0,
+        "humidity_pct": 80.0,
+        "smoke_density_pct": 40.0,
+    }
+    evidence = extractor.extract_evidence(readings=[], env_report=env_report)
+    engine = ScenarioIntelligenceEngine()
+    assessment = engine.inference_engine.infer_scenario(evidence=evidence, env_report=env_report)
+    alerts = engine.alert_manager.sync_alerts(
+        session_id="test-temp-alert-sess",
+        primary_scenario=assessment.primary_scenario,
+        secondary_scenarios=assessment.secondary_scenarios,
+        evidence=evidence,
+    )
+    assert len(alerts) >= 1
+    assert any("Fire" in a.get("alert_title", "") or "Heat" in a.get("alert_title", "") or "alert" in str(a).lower() for a in alerts)
+
+
