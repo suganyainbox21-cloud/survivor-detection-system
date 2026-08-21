@@ -1683,10 +1683,34 @@
       await pollLandslideTelemetry();
       await pollCameraThermalTelemetry();
       await pollRainfallTelemetry();
+      await pollWearableBadges();
     } catch (e) {
       /* transient poll failure — retry next cycle */
     }
     setTimeout(poll, POLL_MS);
+  }
+
+  async function pollWearableBadges() {
+    try {
+      const res = await fetch(`${apiBase}/api/wearable/devices`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const bT800 = document.getElementById("badgeCmdT800");
+      const bCallPlus = document.getElementById("badgeCmdCallPlus");
+      if (data.devices) {
+        data.devices.forEach((dev) => {
+          if (dev.device_id === "DEV-WEARABLE-T800" && bT800) {
+            const isConn = dev.connection_status === "CONNECTED";
+            bT800.textContent = `⌚ T800: ${dev.connection_status || "STANDBY"}`;
+            bT800.style.color = isConn ? "#34d399" : "#38bdf8";
+          } else if (dev.device_id === "DEV-WEARABLE-CALLPLUS" && bCallPlus) {
+            const isConn = dev.connection_status === "CONNECTED";
+            bCallPlus.textContent = `⌚ CALLPLUS: ${dev.connection_status || "STANDBY"}`;
+            bCallPlus.style.color = isConn ? "#34d399" : "#38bdf8";
+          }
+        });
+      }
+    } catch (e) {}
   }
 
   // Initialize interactivity and start polling

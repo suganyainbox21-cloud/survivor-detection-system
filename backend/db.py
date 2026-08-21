@@ -589,6 +589,7 @@ def init_db(db_path: Optional[str] = None) -> None:
     with _connect(db_path) as conn:
         conn.executescript(_SCHEMA)
         _ensure_admin_registry_tables(conn)   # Step 29: Personnel/Scenario-history/Teams registry
+        _ensure_wearable_tables(conn)         # Real Wearable IoT & Bridge persistence
         # Migration for DB files created before scenario_id/scenario_name
         # were added to `sessions` (Step 8: scenario config system) -
         # ALTER TABLE ADD COLUMN is a no-op-safe way to upgrade in place.
@@ -3960,6 +3961,432 @@ def export_session_csv_file(session_id: str, path: str, db_path: Optional[str] =
     with open(path, "w", newline="") as f:
         f.write(csv_text)
     return path
+
+
+# --------------------------------------------------------------------------- #
+# Real Wearable IoT & Companion Bridge Persistence Layer
+# --------------------------------------------------------------------------- #
+
+def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
+    """Idempotently create tables for physical smartwatches, rescue commands, and companion bridges."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS wearable_devices (
+            device_id                  TEXT PRIMARY KEY,
+            device_name                TEXT NOT NULL,
+            model                      TEXT NOT NULL,
+            bluetooth_name             TEXT NOT NULL,
+            mac_address                TEXT NOT NULL,
+            serial_number              TEXT,
+            software_version           TEXT,
+            firmware_version           TEXT,
+            hardware_id                TEXT,
+            assigned_team              TEXT,
+            location_source            TEXT DEFAULT 'PHONE_GPS',
+            connection_status          TEXT DEFAULT 'DISCONNECTED',
+            battery_pct                REAL DEFAULT 100.0,
+            capabilities_json          TEXT,
+            diagnostic_report_json     TEXT,
+            last_seen                  TEXT
+        );
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS rescue_commands (
+            command_id                 TEXT PRIMARY KEY,
+            mission_id                 TEXT,
+            scenario_id                TEXT,
+            team_id                    TEXT NOT NULL,
+            member_id                  TEXT,
+            victim_id                  TEXT,
+            destination_latitude       REAL NOT NULL,
+            destination_longitude      REAL NOT NULL,
+            destination_altitude_m     REAL DEFAULT 0.0,
+            destination_label          TEXT,
+            priority                   TEXT DEFAULT 'HIGH',
+            command_type               TEXT DEFAULT 'GO_TO_LOCATION',
+            command_text               TEXT,
+            target_device_id           TEXT,
+            location_source            TEXT DEFAULT 'PHONE_GPS',
+            status                     TEXT DEFAULT 'ASSIGNED',
+            delivery_error             TEXT,
+            created_at                 TEXT NOT NULL,
+            delivered_at               TEXT,
+            acknowledged_at            TEXT,
+            completed_at               TEXT
+        );
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bridge_sessions (
+            session_id                 TEXT PRIMARY KEY,
+            team_id                    TEXT NOT NULL,
+            device_name                TEXT,
+            member_id                  TEXT,
+            bluetooth_state            TEXT DEFAULT 'ENABLED',
+            watch_connected            INTEGER DEFAULT 0,
+            watch_device_id            TEXT,
+            watch_mac                  TEXT,
+            watch_model                TEXT,
+            gps_available              INTEGER DEFAULT 1,
+            location_source            TEXT DEFAULT 'PHONE_GPS',
+            latitude                   REAL,
+            longitude                  REAL,
+            altitude_m                 REAL,
+            status                     TEXT DEFAULT 'ONLINE',
+            notes                      TEXT,
+            last_heartbeat             TEXT NOT NULL
+        );
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS wearable_telemetry (
+            id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id                  TEXT NOT NULL,
+            team_id                    TEXT,
+            session_id                 TEXT,
+            latitude                   REAL NOT NULL,
+            longitude                  REAL NOT NULL,
+            altitude_m                 REAL,
+            accuracy_m                 REAL,
+            speed_mps                  REAL,
+            battery_pct                REAL,
+            heart_rate_bpm             REAL,
+            step_count                 INTEGER,
+            timestamp                  TEXT NOT NULL
+        );
+    """)
+
+    # Ensure all columns exist for existing tables
+    existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(wearable_devices)")}
+    for col, ctype in [
+        ("model", "TEXT"), ("bluetooth_name", "TEXT"), ("serial_number", "TEXT"),
+        ("software_version", "TEXT"), ("firmware_version", "TEXT"), ("hardware_id", "TEXT"),
+        ("assigned_team", "TEXT"), ("location_source", "TEXT DEFAULT 'PHONE_GPS'"),
+        ("connection_status", "TEXT DEFAULT 'DISCONNECTED'"), ("battery_pct", "REAL DEFAULT 100.0"),
+        ("capabilities_json", "TEXT"), ("diagnostic_report_json", "TEXT"), ("last_seen", "TEXT"),
+    ]:
+        if col not in existing_cols:
+            conn.execute(f"ALTER TABLE wearable_devices ADD COLUMN {col} {ctype}")
+
+    existing_cmd_cols = {row["name"] for row in conn.execute("PRAGMA table_info(rescue_commands)")}
+    for col, ctype in [
+        ("mission_id", "TEXT"), ("scenario_id", "TEXT"), ("member_id", "TEXT"),
+        ("victim_id", "TEXT"),
+        ("destination_latitude", "REAL DEFAULT 0.0"), ("destination_longitude", "REAL DEFAULT 0.0"),
+        ("destination_altitude_m", "REAL DEFAULT 0.0"), ("destination_label", "TEXT"),
+        ("latitude", "REAL DEFAULT 0.0"), ("longitude", "REAL DEFAULT 0.0"),
+        ("altitude_m", "REAL DEFAULT 0.0"), ("location_label", "TEXT"),
+        ("priority", "TEXT DEFAULT 'HIGH'"),
+        ("command_type", "TEXT DEFAULT 'GO_TO_LOCATION'"), ("command_text", "TEXT"),
+        ("target_device_id", "TEXT"), ("location_source", "TEXT DEFAULT 'PHONE_GPS'"),
+        ("status", "TEXT DEFAULT 'ASSIGNED'"), ("delivery_error", "TEXT"),
+        ("created_at", "TEXT"), ("delivered_at", "TEXT"), ("acknowledged_at", "TEXT"), ("completed_at", "TEXT"),
+    ]:
+        if col not in existing_cmd_cols:
+            conn.execute(f"ALTER TABLE rescue_commands ADD COLUMN {col} {ctype}")
+
+    # Seed default physical devices if absent
+    count = conn.execute("SELECT COUNT(*) AS c FROM wearable_devices").fetchone()["c"]
+    if count == 0:
+        now = _now()
+        conn.execute("""
+            INSERT OR IGNORE INTO wearable_devices (
+                device_id, device_name, model, bluetooth_name, mac_address,
+                hardware_id, firmware_version, software_version, assigned_team,
+                location_source, connection_status, battery_pct, last_seen
+            ) VALUES (
+                'DEV-WEARABLE-T800', 'T800ultra', 'T800Ultra', 'T800Ultra', '70:20:33:14:11:66',
+                'LY737(G)', 'V18170', 'V18170', 'RESCUE-1',
+                'PHONE_GPS', 'DISCONNECTED', 100.0, ?
+            )
+        """, (now,))
+        conn.execute("""
+            INSERT OR IGNORE INTO wearable_devices (
+                device_id, device_name, model, bluetooth_name, mac_address,
+                serial_number, software_version, firmware_version, hardware_id,
+                assigned_team, location_source, connection_status, battery_pct, last_seen
+            ) VALUES (
+                'DEV-WEARABLE-CALLPLUS', 'Wave Call Plus', 'Wave Call Plus', 'CALLPLUS_7F1B', 'CB:4E:FD:EE:7F:1B',
+                '230105502503539', '6.4.3582.28', '6.4.3582.28', 'Wave Call Plus (230105502503539)',
+                'RESCUE-2', 'PHONE_GPS', 'DISCONNECTED', 100.0, ?
+            )
+        """, (now,))
+
+
+def list_wearable_devices(team_id: Optional[str] = None, db_path: Optional[str] = None) -> List[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        if team_id:
+            rows = conn.execute("SELECT * FROM wearable_devices WHERE assigned_team = ?", (team_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM wearable_devices ORDER BY device_id ASC").fetchall()
+        devices = []
+        for r in rows:
+            d = dict(r)
+            if d.get("capabilities_json"):
+                try:
+                    d["capabilities"] = json.loads(d["capabilities_json"])
+                except Exception:
+                    d["capabilities"] = {}
+            if d.get("diagnostic_report_json"):
+                try:
+                    d["diagnostic_report"] = json.loads(d["diagnostic_report_json"])
+                except Exception:
+                    d["diagnostic_report"] = {}
+            devices.append(d)
+        return devices
+
+
+def get_wearable_device(device_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        row = conn.execute("SELECT * FROM wearable_devices WHERE device_id = ?", (device_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        if d.get("capabilities_json"):
+            try:
+                d["capabilities"] = json.loads(d["capabilities_json"])
+            except Exception:
+                d["capabilities"] = {}
+        if d.get("diagnostic_report_json"):
+            try:
+                d["diagnostic_report"] = json.loads(d["diagnostic_report_json"])
+            except Exception:
+                d["diagnostic_report"] = {}
+        return d
+
+
+def update_wearable_device_status(
+    device_id: str,
+    status: str,
+    battery_pct: Optional[float] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        now = _now()
+        if battery_pct is not None:
+            conn.execute(
+                "UPDATE wearable_devices SET connection_status = ?, battery_pct = ?, last_seen = ? WHERE device_id = ?",
+                (status, battery_pct, now, device_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE wearable_devices SET connection_status = ?, last_seen = ? WHERE device_id = ?",
+                (status, now, device_id),
+            )
+
+
+def assign_wearable_device_to_team(device_id: str, team_id: str, db_path: Optional[str] = None) -> None:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        conn.execute("UPDATE wearable_devices SET assigned_team = ? WHERE device_id = ?", (team_id, device_id))
+
+
+def create_rescue_command(
+    command_id: str,
+    team_id: str,
+    destination_latitude: float,
+    destination_longitude: float,
+    scenario_id: Optional[str] = None,
+    member_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+    destination_altitude_m: float = 0.0,
+    destination_label: Optional[str] = None,
+    priority: str = "HIGH",
+    command_type: str = "GO_TO_LOCATION",
+    command_text: Optional[str] = None,
+    target_device_id: Optional[str] = None,
+    location_source: str = "PHONE_GPS",
+    mission_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> dict:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        now = _now()
+        effective_mission_id = mission_id or f"MSN-{command_id}"
+
+        # Ensure parent rescue_missions entry exists if table exists to satisfy foreign key constraints
+        has_missions_tbl = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rescue_missions'").fetchone()
+        if has_missions_tbl:
+            conn.execute("""
+                INSERT OR IGNORE INTO rescue_missions (
+                    mission_id, team_id, team_name, scenario_id, victim_id,
+                    destination_latitude, destination_longitude, destination_altitude_m,
+                    destination_label, priority, instruction, status, device_id,
+                    created_at, last_updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?, ?, ?)
+            """, (
+                effective_mission_id, team_id, team_id, scenario_id or "default", victim_id,
+                destination_latitude, destination_longitude, destination_altitude_m,
+                destination_label, priority, command_text or f"Proceed to rescue {destination_label or victim_id}",
+                target_device_id, now, now
+            ))
+
+        conn.execute("""
+            INSERT OR REPLACE INTO rescue_commands (
+                command_id, mission_id, scenario_id, team_id, member_id, victim_id,
+                destination_latitude, destination_longitude, destination_altitude_m,
+                destination_label, latitude, longitude, altitude_m, location_label,
+                priority, command_type, command_text, target_device_id,
+                location_source, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?)
+        """, (
+            command_id, effective_mission_id, scenario_id, team_id, member_id, victim_id,
+            destination_latitude, destination_longitude, destination_altitude_m,
+            destination_label, destination_latitude, destination_longitude, destination_altitude_m, destination_label,
+            priority, command_type, command_text, target_device_id,
+            location_source, now
+        ))
+        row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
+        return dict(row) if row else {}
+
+
+def list_rescue_commands(
+    team_id: Optional[str] = None,
+    target_device_id: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 20,
+    db_path: Optional[str] = None,
+) -> List[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        query = "SELECT * FROM rescue_commands WHERE 1=1"
+        params = []
+        if team_id:
+            query += " AND team_id = ?"
+            params.append(team_id)
+        if target_device_id:
+            query += " AND target_device_id = ?"
+            params.append(target_device_id)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+        return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+
+def get_rescue_command(command_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def update_rescue_command_status(
+    command_id: str,
+    status: str,
+    delivery_error: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        now = _now()
+        updates = ["status = ?"]
+        params = [status]
+        if status in ["DELIVERED", "ACCEPTED"]:
+            updates.append("delivered_at = ?")
+            params.append(now)
+        elif status == "ACKNOWLEDGED":
+            updates.append("acknowledged_at = ?")
+            params.append(now)
+        elif status in ["COMPLETED", "RESCUED", "ARRIVED"]:
+            updates.append("completed_at = ?")
+            params.append(now)
+        if delivery_error:
+            updates.append("delivery_error = ?")
+            params.append(delivery_error)
+        params.append(command_id)
+        conn.execute(f"UPDATE rescue_commands SET {', '.join(updates)} WHERE command_id = ?", params)
+        row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def register_or_update_bridge_session(
+    session_id: str,
+    team_id: str,
+    device_name: str = "Android Companion Bridge",
+    member_id: Optional[str] = None,
+    bluetooth_state: str = "ENABLED",
+    watch_connected: bool = False,
+    watch_device_id: Optional[str] = None,
+    watch_mac: Optional[str] = None,
+    watch_model: Optional[str] = None,
+    gps_available: bool = True,
+    location_source: str = "PHONE_GPS",
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    altitude_m: Optional[float] = None,
+    status: str = "ONLINE",
+    notes: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> dict:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        now = _now()
+        conn.execute("""
+            INSERT OR REPLACE INTO bridge_sessions (
+                session_id, team_id, device_name, member_id, bluetooth_state,
+                watch_connected, watch_device_id, watch_mac, watch_model,
+                gps_available, location_source, latitude, longitude, altitude_m,
+                status, notes, last_heartbeat
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            session_id, team_id, device_name, member_id, bluetooth_state,
+            int(watch_connected), watch_device_id, watch_mac, watch_model,
+            int(gps_available), location_source, latitude, longitude, altitude_m,
+            status, notes, now
+        ))
+        row = conn.execute("SELECT * FROM bridge_sessions WHERE session_id = ?", (session_id,)).fetchone()
+        return dict(row) if row else {}
+
+
+def list_bridge_sessions(team_id: Optional[str] = None, db_path: Optional[str] = None) -> List[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        if team_id:
+            rows = conn.execute("SELECT * FROM bridge_sessions WHERE team_id = ? ORDER BY last_heartbeat DESC", (team_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM bridge_sessions ORDER BY last_heartbeat DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def log_wearable_telemetry(
+    device_id: str,
+    latitude: float,
+    longitude: float,
+    altitude_m: Optional[float] = None,
+    accuracy_m: Optional[float] = None,
+    speed_mps: Optional[float] = None,
+    battery_pct: Optional[float] = None,
+    heart_rate_bpm: Optional[float] = None,
+    step_count: Optional[int] = None,
+    team_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> str:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        now = _now()
+        cursor = conn.execute("""
+            INSERT INTO wearable_telemetry (
+                device_id, team_id, session_id, latitude, longitude, altitude_m,
+                accuracy_m, speed_mps, battery_pct, heart_rate_bpm, step_count, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            device_id, team_id, session_id, latitude, longitude, altitude_m,
+            accuracy_m, speed_mps, battery_pct, heart_rate_bpm, step_count, now
+        ))
+        return str(cursor.lastrowid)
+
+
+def get_latest_team_wearable_location(team_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        row = conn.execute(
+            "SELECT * FROM wearable_telemetry WHERE team_id = ? ORDER BY id DESC LIMIT 1",
+            (team_id,),
+        ).fetchone()
+        return dict(row) if row else None
 
 
 if __name__ == "__main__":
