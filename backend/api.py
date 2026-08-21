@@ -21,7 +21,7 @@ import random
 import math
 import asyncio
 from datetime import datetime, timezone
-from typing import Optional, Dict
+from typing import Optional, Dict, Any, List, Union
 from collections import defaultdict, deque
 
 from fastapi import FastAPI, HTTPException
@@ -447,13 +447,17 @@ def _move_along_bearing(loc: GPSCoordinate, bearing_deg: float, distance_m: floa
 # --------------------------------------------------------------------------- #
 
 class ScenarioState:
+    simulator: Any = None
+    config: Any = None
+    latest_assessment: Any = None
+
     def __init__(self):
-        self.simulator: Optional[SensorSimulator] = None
+        self.simulator: Any = None
         self.running: bool = False
         self.started_at: Optional[str] = None
         self.cycle_count: int = 0
         self.history: dict = defaultdict(lambda: deque(maxlen=HISTORY_MAXLEN))
-        self.config: Optional[ScenarioConfig] = None
+        self.config: Any = None
         self.rescue_teams: list = []
         self.team_members: dict = {}   # team_id -> list[TeamMember], the tracked sample
         self.recent_member_arrivals: list = []
@@ -462,7 +466,7 @@ class ScenarioState:
         self.session_id: Optional[str] = None
         self.custom_operational_events: list = []
         self.intelligence_engine: ScenarioIntelligenceEngine = ScenarioIntelligenceEngine()
-        self.latest_assessment = None
+        self.latest_assessment: Any = None
         self.lock = asyncio.Lock()
 
     def _default_teams(self, config: ScenarioConfig) -> list:
@@ -625,6 +629,8 @@ class ScenarioState:
         return team_status
 
     def advance_team_members(self) -> list:
+        if not self.config or not self.config.victims:
+            return []
         victim_locations = {v.victim_id: v.location for v in self.config.victims}
         newly_arrived = []
 
@@ -896,7 +902,7 @@ class ScenarioState:
                             cycle=self.cycle_count,
                             sensor_type="landslide",
                             sensor_id=lsr.node_id,
-                            device_id=lsr.device_id,
+                            device_id=getattr(lsr, "device_id", "DEV-SLOPE-01"),
                             rejection_reason="Landslide assessment failed physical validation",
                             raw_payload=lsr.to_dict() if hasattr(lsr, "to_dict") else vars(lsr),
                         )
@@ -1021,8 +1027,9 @@ class ScenarioState:
 
     def fuse_current(self) -> dict:
         readings_by_victim = self.current_readings_by_victim()
-        for v in self.config.victims:
-            readings_by_victim.setdefault(v.victim_id, [])
+        if self.config and self.config.victims:
+            for v in self.config.victims:
+                readings_by_victim.setdefault(v.victim_id, [])
         return fuse_all(
             readings_by_victim,
             hazard_by_victim=self._live_hazard_by_victim(),
@@ -1049,7 +1056,7 @@ class ScenarioState:
         return new_alerts
 
     def scenario_meta(self) -> dict:
-        meta = {
+        meta: dict[str, object] = {
             "session_id": self.session_id,
             "running": self.running,
             "started_at": self.started_at,
@@ -1461,12 +1468,10 @@ class _StateProxy:
 state = _StateProxy()
 
 
-def _get_operation(operation_id: Optional[str] = None, not_running_status: Optional[int] = 409) -> Optional[ScenarioState]:
+def _get_operation(operation_id: Optional[str] = None, not_running_status: int = 409) -> ScenarioState:
     if operation_id is not None:
         op = operations.get(operation_id)
         if op is None:
-            if not_running_status is None:
-                return None
             if not operations:
                 raise HTTPException(
                     status_code=not_running_status,
@@ -1479,8 +1484,6 @@ def _get_operation(operation_id: Optional[str] = None, not_running_status: Optio
         return op
     else:
         if not operations:
-            if not_running_status is None:
-                return None
             raise HTTPException(
                 status_code=not_running_status,
                 detail="Scenario is not running. Call POST /scenario/start first.",
@@ -1488,12 +1491,19 @@ def _get_operation(operation_id: Optional[str] = None, not_running_status: Optio
         return list(operations.values())[-1]
 
 
-def _op_id(op: ScenarioState, operation_id: Optional[str] = None) -> str:
+def _get_operation_optional(operation_id: Optional[str] = None) -> Optional[ScenarioState]:
+    if operation_id is not None:
+        return operations.get(operation_id)
+    return list(operations.values())[-1] if operations else None
+
+
+def _op_id(op: Optional[ScenarioState], operation_id: Optional[str] = None) -> str:
     if operation_id:
         return operation_id
-    for k, v in operations.items():
-        if v is op:
-            return k
+    if op is not None:
+        for k, v in operations.items():
+            if v is op:
+                return k
     return "default"
 
 
@@ -1866,7 +1876,7 @@ def get_scenario_sensor_profile_endpoint(
     target_id = scenario_id or scenario
     op = None
     if operation_id:
-        op = _get_operation(operation_id, not_running_status=None)
+        op = _get_operation_optional(operation_id)
     elif operations:
         op = list(operations.values())[-1]
 
@@ -2116,7 +2126,7 @@ def admin_add_victim(req: AddVictimRequest, operation_id: Optional[str] = None):
     )
 
     try:
-        op.simulator.add_victim(victim)
+            op.simulator.add_victim(victim)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -2628,7 +2638,7 @@ def commander_eligible_staff(
             target_scenario = job["scenario_id"]
 
     if not target_scenario:
-        op = _get_operation(operation_id, not_running_status=None)
+        op = _get_operation_optional(operation_id)
         if op and op.config:
             target_scenario = op.config.scenario_id or op.config.name
         else:
@@ -2639,7 +2649,7 @@ def commander_eligible_staff(
     all_personnel = db.list_personnel()
     personnel_by_id = {p["person_id"]: p for p in all_personnel}
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     member_by_p_id = {}
     standalone_live_members = []
     if op and op.running:
@@ -2723,7 +2733,7 @@ def commander_assign_job(req: AssignCommanderJobRequest, operation_id: Optional[
     if not job:
         raise HTTPException(status_code=404, detail=f"Job '{req.job_id}' not found")
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     member = None
     if op and op.running:
         member = next(
@@ -2828,7 +2838,7 @@ def staff_update_job_status(
         result_notes=req.result_notes,
     )
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     if op and op.running:
         member = next(
             (m for members in op.team_members.values() for m in members if m.member_id == assignment["member_id"] or m.personnel_id == assignment["personnel_id"]),
@@ -3395,7 +3405,7 @@ def ingest_gas_smoke_reading(req: IngestGasSmokeReadingRequest, operation_id: Op
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid gas/smoke reading: negative, out-of-range, or corrupted values rejected.")
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_gas_smoke_reading(reading, session_id=session_id)
 
@@ -3551,7 +3561,7 @@ def ingest_barometric_pressure_reading(req: IngestBarometricPressureReadingReque
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid barometric pressure reading: out-of-range, NaN, or corrupted values rejected.")
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_barometric_reading(reading, session_id=session_id)
 
@@ -3597,7 +3607,7 @@ def get_sensors_soil_moisture_current(node_id: Optional[str] = None, operation_i
 @app.get("/operations/{operation_id}/sensors/soil-moisture/history")
 def get_sensors_soil_moisture_history(node_id: Optional[str] = None, limit: int = 50, operation_id: Optional[str] = None):
     """Retrieve historical Soil Moisture telemetry records."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_landslide_history(session_id=session_id, node_id=node_id, limit=limit)
     return {
@@ -3643,7 +3653,7 @@ def get_sensors_tilt_current(node_id: Optional[str] = None, operation_id: Option
 @app.get("/operations/{operation_id}/sensors/tilt/history")
 def get_sensors_tilt_history(node_id: Optional[str] = None, limit: int = 50, operation_id: Optional[str] = None):
     """Retrieve historical Inclinometer Tilt telemetry records."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_landslide_history(session_id=session_id, node_id=node_id, limit=limit)
     return {
@@ -3744,7 +3754,7 @@ def get_hazards_landslide_risk(node_id: Optional[str] = None, operation_id: Opti
 @app.get("/operations/{operation_id}/hazards/landslide/history")
 def get_hazards_landslide_history(node_id: Optional[str] = None, limit: int = 100, operation_id: Optional[str] = None):
     """Retrieve historical Landslide Risk records from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_landslide_history(session_id=session_id, node_id=node_id, limit=limit)
     return {
@@ -3785,7 +3795,7 @@ def ingest_soil_moisture_reading(req: IngestSoilMoistureReadingRequest, operatio
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid soil moisture reading: out-of-bounds (0-100%), NaN, or corrupted values rejected.")
     
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_landslide_reading(reading, session_id=session_id)
     if op and op.simulator and hasattr(op.simulator, "landslide_adapter"):
@@ -3815,7 +3825,7 @@ def ingest_tilt_reading(req: IngestTiltReadingRequest, operation_id: Optional[st
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid tilt reading: out-of-bounds (0-90°), NaN, or corrupted values rejected.")
     
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_landslide_reading(reading, session_id=session_id)
     if op and op.simulator and hasattr(op.simulator, "landslide_adapter"):
@@ -3892,7 +3902,7 @@ def get_sensors_camera_history(
     operation_id: Optional[str] = None,
 ):
     """Retrieve historical Optical Camera telemetry from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_camera_history(session_id=session_id, camera_id=camera_id, victim_id=victim_id, limit=limit)
     return {
@@ -3925,7 +3935,7 @@ def get_sensors_cameras_all(operation_id: Optional[str] = None):
 @app.get("/operations/{operation_id}/analytics/camera")
 def get_camera_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical aggregations and historical analytics for Optical Cameras."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_camera_analytics(session_id=session_id)
     return {
@@ -3975,7 +3985,7 @@ def ingest_camera_reading(req: IngestCameraReadingRequest, operation_id: Optiona
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid optical camera reading: out-of-bounds, NaN, or corrupted values rejected.")
     
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_camera_reading(reading, session_id=session_id)
     return {"logged": True, "reading": reading.to_dict()}
@@ -4041,7 +4051,7 @@ def get_sensors_thermal_history(
     operation_id: Optional[str] = None,
 ):
     """Retrieve historical Thermal Camera telemetry from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_thermal_history(session_id=session_id, camera_id=camera_id, victim_id=victim_id, limit=limit)
     return {
@@ -4074,7 +4084,7 @@ def get_sensors_thermal_all(operation_id: Optional[str] = None):
 @app.get("/operations/{operation_id}/analytics/thermal")
 def get_thermal_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical aggregations and historical analytics for Thermal Cameras."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_thermal_analytics(session_id=session_id)
     return {
@@ -4123,7 +4133,7 @@ def ingest_thermal_reading(req: IngestThermalReadingRequest, operation_id: Optio
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid thermal camera reading: out-of-bounds, NaN, or corrupted values rejected.")
     
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_thermal_reading(reading, session_id=session_id)
     return {"logged": True, "reading": reading.to_dict()}
@@ -4154,7 +4164,7 @@ def get_camera_thermal_correlation(victim_id: str = "V1", operation_id: Optional
 @app.get("/operations/{operation_id}/analytics/camera-thermal")
 def get_camera_thermal_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical and audit analytics for optical and thermal cameras."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_camera_thermal_analytics(session_id=session_id)
     return {
@@ -4193,7 +4203,7 @@ def get_sensors_rainfall_history(
     operation_id: Optional[str] = None,
 ):
     """Retrieve historical Rainfall telemetry from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_rainfall_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
     return {
@@ -4250,7 +4260,7 @@ def ingest_rainfall_reading(req: IngestRainfallReadingRequest, operation_id: Opt
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid rainfall reading: negative, out-of-bounds, NaN, or corrupted values rejected.")
     
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_rainfall_reading(reading, session_id=session_id)
     return {"logged": True, "reading": reading.to_dict()}
@@ -4260,7 +4270,7 @@ def ingest_rainfall_reading(req: IngestRainfallReadingRequest, operation_id: Opt
 @app.get("/operations/{operation_id}/analytics/rainfall")
 def get_rainfall_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical and audit analytics for Rainfall / Precipitation."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_rainfall_analytics(session_id=session_id)
     return {
@@ -4299,7 +4309,7 @@ def get_sensors_temperature_history(
     operation_id: Optional[str] = None,
 ):
     """Retrieve historical Temperature telemetry from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_temperature_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
     return {
@@ -4380,7 +4390,7 @@ def ingest_temperature_reading(req: IngestTemperatureReadingRequest, operation_i
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid temperature reading: out-of-bounds, NaN, or corrupted values rejected.")
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_temperature_reading(reading, session_id=session_id)
     return {"logged": True, "reading": reading.to_dict()}
@@ -4390,7 +4400,7 @@ def ingest_temperature_reading(req: IngestTemperatureReadingRequest, operation_i
 @app.get("/operations/{operation_id}/analytics/temperature")
 def get_temperature_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical and audit analytics for ambient temperature."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_temperature_analytics(session_id=session_id)
     return {
@@ -4429,7 +4439,7 @@ def get_sensors_humidity_history(
     operation_id: Optional[str] = None,
 ):
     """Retrieve historical Relative Humidity telemetry from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_humidity_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
     return {
@@ -4509,7 +4519,7 @@ def ingest_humidity_reading(req: IngestHumidityReadingRequest, operation_id: Opt
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid humidity reading: negative, >100%, NaN, or corrupted values rejected.")
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_humidity_reading(reading, session_id=session_id)
     return {"logged": True, "reading": reading.to_dict()}
@@ -4519,7 +4529,7 @@ def ingest_humidity_reading(req: IngestHumidityReadingRequest, operation_id: Opt
 @app.get("/operations/{operation_id}/analytics/humidity")
 def get_humidity_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical and audit analytics for atmospheric relative humidity."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_humidity_analytics(session_id=session_id)
     return {
@@ -4558,7 +4568,7 @@ def get_sensors_water_level_history(
     operation_id: Optional[str] = None,
 ):
     """Retrieve historical Water-Level telemetry from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_water_level_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
     return {
@@ -4645,7 +4655,7 @@ def ingest_water_level_reading(req: IngestWaterLevelReadingRequest, operation_id
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid water level reading: negative, out-of-bounds, NaN, or corrupted values rejected.")
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_water_level_reading(reading, session_id=session_id)
     return {"logged": True, "reading": reading.to_dict()}
@@ -4655,7 +4665,7 @@ def ingest_water_level_reading(req: IngestWaterLevelReadingRequest, operation_id
 @app.get("/operations/{operation_id}/analytics/water-level")
 def get_water_level_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical and audit analytics for water level and flood dynamics."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_water_level_analytics(session_id=session_id)
     return {
@@ -4694,7 +4704,7 @@ def get_sensors_gps_history(
     operation_id: Optional[str] = None,
 ):
     """Retrieve historical GPS telemetry log from the audit ledger."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     history = db.get_gps_history(session_id=session_id, sensor_id=sensor_id, limit=limit)
     return {
@@ -4728,7 +4738,7 @@ def get_sensors_gps_trail(
     operation_id: Optional[str] = None,
 ):
     """Retrieve GPS breadcrumb trail coordinates for mapping and route tracking."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     trail = db.get_gps_trail(session_id=session_id, limit=limit)
     return {
@@ -4789,7 +4799,7 @@ def ingest_gps_reading(req: IngestGPSReadingRequest, operation_id: Optional[str]
     if not reading.validate():
         raise HTTPException(status_code=422, detail="Invalid GPS reading: latitude/longitude out of range, negative accuracy, or corrupted values rejected.")
 
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else "external-ingest"
     db.log_gps_reading(reading, session_id=session_id)
     return {"logged": True, "reading": reading.to_dict()}
@@ -4799,7 +4809,7 @@ def ingest_gps_reading(req: IngestGPSReadingRequest, operation_id: Optional[str]
 @app.get("/operations/{operation_id}/analytics/gps")
 def get_gps_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical and kinematic analytics for GPS positioning and kinematics."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_gps_analytics(session_id=session_id)
     return {
@@ -4939,7 +4949,7 @@ def get_sensor_rejections(
     operation_id: Optional[str] = None,
 ):
     """Retrieve quarantine ledger of corrupted or out-of-range sensor readings."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     rejections = db.get_rejected_readings(session_id=session_id, sensor_type=sensor_type, limit=limit)
     return {
@@ -4954,7 +4964,7 @@ def get_sensor_rejections(
 @app.get("/operations/{operation_id}/analytics/rejections")
 def get_rejection_analytics(operation_id: Optional[str] = None):
     """Retrieve statistical aggregations of sensor rejections."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     session_id = op.session_id if (op and op.session_id) else None
     analytics = db.get_rejection_analytics(session_id=session_id)
     return {
@@ -5001,7 +5011,7 @@ def get_latest_cycle_telemetry(operation_id: Optional[str] = None):
 def get_hardware_inventory_endpoint(operation_id: Optional[str] = None):
     """Retrieve complete hardware equipment inventory including simulated and physical models."""
     inventory = hardware_registry.get_hardware_inventory()
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     scenario_id = op.config.scenario_id if (op and op.config) else None
 
     return {
@@ -5040,7 +5050,7 @@ def get_hardware_topology_endpoint(operation_id: Optional[str] = None):
 @app.get("/operations/{operation_id}/hardware/summary")
 def get_hardware_summary_endpoint(operation_id: Optional[str] = None):
     """Retrieve dynamic hardware summary counts and active scenario state."""
-    op = _get_operation(operation_id, not_running_status=None)
+    op = _get_operation_optional(operation_id)
     scenario_id = op.config.scenario_id if (op and op.config) else None
     summary = hardware_registry.get_hardware_summary(scenario_id)
     return {"status": "success", **summary}
