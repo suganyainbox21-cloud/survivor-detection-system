@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RIDGEWATCH — Android Companion Bridge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<style>
+  .bridge-container {
+    max-width: 600px;
+    margin: 2rem auto;
+    padding: 1.5rem;
+    background: var(--surface, #1e293b);
+    border: 1px solid var(--border, #334155);
+    border-radius: 12px;
+  }
+  .bridge-status-badge {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 0.85rem;
+    margin-bottom: 1rem;
+  }
+  .status-online { background: rgba(52, 211, 153, 0.2); color: #34d399; }
+  .status-offline { background: rgba(239, 68, 68, 0.2); color: #ef4444; }
+  .bridge-control-group {
+    margin-bottom: 1.25rem;
+  }
+  .bridge-control-group label {
+    display: block;
+    font-size: 0.85rem;
+    color: var(--ink-dim, #94a3b8);
+    margin-bottom: 0.25rem;
+  }
+  .bridge-control-group select, .bridge-control-group input {
+    width: 100%;
+    padding: 8px 12px;
+    background: var(--bg, #0f172a);
+    border: 1px solid var(--border, #334155);
+    border-radius: 6px;
+    color: var(--ink, #fff);
+  }
+  .bridge-btn {
+    width: 100%;
+    padding: 10px;
+    background: #3b82f6;
+    color: white;
+    font-weight: 600;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    margin-top: 0.5rem;
+  }
+  .bridge-btn:hover { background: #2563eb; }
+  .bridge-log {
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 0.75rem;
+    font-family: monospace;
+    font-size: 0.8rem;
+    max-height: 180px;
+    overflow-y: auto;
+    color: #38bdf8;
+    margin-top: 1rem;
+  }
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark" aria-hidden="true">▲</span>
+      <div class="brand-text">
+        <span class="brand-name">RIDGEWATCH</span>
+        <span class="brand-sub">Survivor Detection &amp; Rescue</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <a href="index.html" class="sidebar-link">📡 <span>Dashboard</span></a>
+      <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
+      <a href="bridge.html" class="sidebar-link is-active">📲 <span>Bridge</span></a>
+      <a href="teams.html" class="sidebar-link">🚁 <span>Teams</span></a>
+    </nav>
+  </aside>
+
+  <div class="main-content" style="padding: 2rem;">
+    <div class="bridge-container">
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <h2 style="margin: 0; font-size: 1.25rem;">📲 Android Companion BLE Bridge</h2>
+        <span class="bridge-status-badge status-online" id="bridgeStatus">ONLINE</span>
+      </div>
+      <p style="font-size: 0.85rem; color: var(--ink-dim, #94a3b8); margin-top: 0.5rem;">
+        Rescuer phone edge gateway connecting physical smartwatches to RIDGEWATCH backend over Web Bluetooth &amp; GNSS GPS.
+      </p>
+
+      <div class="bridge-control-group">
+        <label>Select Team &amp; Target Smartwatch:</label>
+        <select id="bridgeDeviceSelect">
+          <option value="T800_ALPHA">Team Alpha (RESCUE-1) ➔ T800 Ultra (70:20:33:14:11:66)</option>
+          <option value="CALLPLUS_BRAVO">Team Bravo (RESCUE-2) ➔ Wave Call Plus (CB:4E:FD:EE:7F:1B)</option>
+        </select>
+      </div>
+
+      <div class="bridge-control-group">
+        <label>Phone GPS Location (Tagged <code>PHONE_GPS</code>):</label>
+        <div style="display: flex; gap: 0.5rem;">
+          <input type="text" id="bridgeLat" value="32.3739" placeholder="Latitude">
+          <input type="text" id="bridgeLon" value="77.2491" placeholder="Longitude">
+        </div>
+      </div>
+
+      <button class="bridge-btn" id="btnConnectBle">🔵 Pair Physical Watch via Web Bluetooth</button>
+      <button class="bridge-btn" id="btnSyncGps" style="background: #10b981;">📍 Send Rescuer GPS Heartbeat</button>
+
+      <div class="bridge-log" id="bridgeLog">
+        [SYS] Android companion bridge initialized.<br>
+        [SYS] Web Bluetooth GATT ready (Services: 0x1800, 0x180A, 0xFEE7, 0xFEA0).
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/bridge.js"></script>
+</body>
+</html>

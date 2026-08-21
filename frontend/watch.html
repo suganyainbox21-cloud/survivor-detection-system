@@ -3,11 +3,79 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RIDGEWATCH — Wearable Watch</title>
+<title>RIDGEWATCH — Wearable Watch Console</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
+<style>
+  .watch-devices-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .watch-device-card {
+    background: var(--surface, #1e293b);
+    border: 1px solid var(--border, #334155);
+    border-radius: 8px;
+    padding: 1rem;
+    position: relative;
+  }
+  .watch-device-card.active-device {
+    border-color: var(--accent-ice, #38bdf8);
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.15);
+  }
+  .watch-device-card .dev-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+  }
+  .watch-device-card .dev-title {
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: var(--ink, #f8fafc);
+  }
+  .watch-device-card .dev-badge {
+    font-size: 0.75rem;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+  }
+  .badge-connected { background: rgba(52, 211, 153, 0.2); color: #34d399; }
+  .badge-disconnected { background: rgba(148, 163, 184, 0.2); color: #94a3b8; }
+  .watch-action-bar {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 1rem;
+    justify-content: center;
+  }
+  .watch-btn {
+    padding: 6px 14px;
+    border-radius: 4px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+    transition: all 0.2s ease;
+  }
+  .watch-btn-route { background: #3b82f6; color: white; }
+  .watch-btn-arrive { background: #10b981; color: white; }
+  .watch-btn-rescue { background: #8b5cf6; color: white; }
+  .watch-btn:hover { opacity: 0.9; transform: translateY(-1px); }
+  .watch-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+  .watch-mission-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    background: rgba(239, 68, 68, 0.2);
+    color: #ef4444;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+</style>
 </head>
 <body>
 
@@ -52,11 +120,10 @@
   <header class="topbar">
     <div class="site-tag">
       <span class="site-tag-label">VIEW</span>
-      <span class="site-tag-value">Wearable · Hardware &amp; Live Watch Preview</span>
+      <span class="site-tag-value">Wearable · Real Smartwatch &amp; Live Indication Console</span>
     </div>
     <div class="topbar-right">
-      <input type="text" class="topbar-search" placeholder="Search…" disabled>
-      <span class="topbar-bell" aria-hidden="true">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></span>
+      <a href="bridge.html" class="topbar-link" style="color: var(--accent-ice); margin-right: 1rem; text-decoration: none; font-size: 0.85rem; font-weight: 500;">📲 Open Phone Bridge</a>
       <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
     </div>
   </header>
@@ -65,32 +132,81 @@
   <!-- MAIN LAYOUT                                                   -->
   <!-- ============================================================ -->
 
-  <main class="watch-layout">
-    <section class="panel watch-hardware-panel">
-      <div class="panel-head"><h2>🔧 Wearable Hardware</h2></div>
-      <table class="watch-hw-table">
-        <tr><td>📍 GPS/GNSS module</td><td>u-blox NEO-M9N</td><td>Member's own live location</td></tr>
-        <tr><td>📡 BLE/LoRa receiver</td><td>RFM95 / nRF52 SoC</td><td>Receives site-wide broadcast — no per-device unicast, scales to 500+</td></tr>
-        <tr><td>🖥️ Display</td><td>1.3" OLED (low-power)</td><td>Distance + compass + HOLD/GO status</td></tr>
-        <tr><td>📳 Haptic motor</td><td>Standard vibration motor</td><td>Silent GO alert — audible alerts unreliable in loud disaster zones</td></tr>
-        <tr><td>🔋 Battery + solar patch</td><td>Li-ion + BMS (see Step 3/4)</td><td>Field-duration power</td></tr>
-      </table>
-    </section>
-
-    <section class="panel watch-preview-panel">
-      <div class="panel-head"><h2>📱 Live Watch Preview</h2></div>
-      <label>Preview member: <select id="watchMemberSelect"></select></label>
-
-      <div class="watch-screen" id="watchScreen">
-        <div class="watch-status-icon" id="watchIcon">⏸</div>
-        <div class="watch-status-label" id="watchStatusLabel">HOLD</div>
-        <div class="watch-detail" id="watchDetail">Awaiting CMD leader assignment.</div>
+  <main class="watch-layout" style="padding: 1.5rem;">
+    <!-- Registered Smartwatch Hardware Inventory -->
+    <section class="watch-devices-grid" id="watchDevicesGrid">
+      <!-- Injected dynamically: T800Ultra and Wave Call Plus cards -->
+      <div class="watch-device-card" id="cardT800">
+        <div class="dev-header">
+          <span class="dev-title">⌚ T800 Ultra</span>
+          <span class="dev-badge badge-disconnected" id="badgeT800">STANDBY</span>
+        </div>
+        <div style="font-size: 0.8rem; color: var(--ink-dim, #94a3b8); line-height: 1.5;">
+          <div><strong>MAC:</strong> <code>70:20:33:14:11:66</code> | <strong>FW:</strong> V18170</div>
+          <div><strong>Assigned Team:</strong> Rescue Team Alpha (RESCUE-1)</div>
+          <div><strong>Transport:</strong> Android Companion BLE / Notification Mirroring</div>
+          <div><strong>Location:</strong> <span style="color: #38bdf8;">PHONE_GPS</span> (High Precision GNSS)</div>
+        </div>
       </div>
 
-      <div class="watch-minimap-wrap" id="watchMinimapWrap" hidden>
-        <svg id="watchMinimap" viewBox="0 0 200 200" class="watch-minimap-svg"></svg>
+      <div class="watch-device-card" id="cardCallPlus">
+        <div class="dev-header">
+          <span class="dev-title">⌚ Wave Call Plus (CALLPLUS_7F1B)</span>
+          <span class="dev-badge badge-disconnected" id="badgeCallPlus">STANDBY</span>
+        </div>
+        <div style="font-size: 0.8rem; color: var(--ink-dim, #94a3b8); line-height: 1.5;">
+          <div><strong>MAC:</strong> <code>CB:4E:FD:EE:7F:1B</code> | <strong>SW:</strong> 6.4.3582.28</div>
+          <div><strong>Assigned Team:</strong> Rescue Team Bravo (RESCUE-2)</div>
+          <div><strong>Transport:</strong> Android Companion BLE / PPG Heart Rate Sync</div>
+          <div><strong>Location:</strong> <span style="color: #38bdf8;">PHONE_GPS</span> (High Precision GNSS)</div>
+        </div>
       </div>
     </section>
+
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;">
+      <!-- Live Watch Preview Panel -->
+      <section class="panel watch-preview-panel">
+        <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center;">
+          <h2>📱 Live Smartwatch Screen</h2>
+          <label style="font-size: 0.85rem;">Target Watch: 
+            <select id="watchDeviceSelect" style="padding: 4px 8px; background: var(--bg, #0f172a); color: var(--ink, #fff); border: 1px solid var(--border, #334155); border-radius: 4px;">
+              <option value="DEV-WEARABLE-T800">T800 Ultra (Team Alpha)</option>
+              <option value="DEV-WEARABLE-CALLPLUS">Wave Call Plus (Team Bravo)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="watch-screen" id="watchScreen">
+          <div id="watchMissionBadgeWrap" hidden><span class="watch-mission-badge" id="watchMissionBadge">HIGH PRIORITY</span></div>
+          <div class="watch-status-icon" id="watchIcon">⏸</div>
+          <div class="watch-status-label" id="watchStatusLabel">STANDBY</div>
+          <div class="watch-detail" id="watchDetail">Waiting for Commander assignment.</div>
+        </div>
+
+        <div class="watch-action-bar" id="watchActionBar" hidden>
+          <button class="watch-btn watch-btn-route" id="btnEnRoute">🏃 En Route</button>
+          <button class="watch-btn watch-btn-arrive" id="btnArrive">📍 Arrived</button>
+          <button class="watch-btn watch-btn-rescue" id="btnRescue">✅ Rescued</button>
+        </div>
+
+        <div class="watch-minimap-wrap" id="watchMinimapWrap" hidden>
+          <svg id="watchMinimap" viewBox="0 0 200 200" class="watch-minimap-svg"></svg>
+        </div>
+      </section>
+
+      <!-- Hardware Specs & Protocols Panel -->
+      <section class="panel watch-hardware-panel">
+        <div class="panel-head"><h2>🔧 Wearable Integration &amp; GATT Profile</h2></div>
+        <table class="watch-hw-table">
+          <tr><td>🎯 Architecture</td><td><strong>Isolated Extension Layer</strong> — Disconnected watch NEVER fails Commander</td></tr>
+          <tr><td>📡 Bluetooth BLE</td><td>GATT Services (0x1800 Generic, 0x180A Info, 0xFEE7/0xFEA0 Push)</td></tr>
+          <tr><td>📲 Companion Bridge</td><td>Android Web Bluetooth + Notification Mirroring Relay</td></tr>
+          <tr><td>📍 GNSS Location</td><td>Phone GPS High Precision (Honest tag: <code>PHONE_GPS</code>)</td></tr>
+          <tr><td>💓 Biometrics</td><td>Optical PPG Heart Rate / SpO2 Monitoring (0x180D)</td></tr>
+          <tr><td>📳 Haptic Motor</td><td>Vibration Pulse Alert on GO Assignment</td></tr>
+        </table>
+      </section>
+    </div>
   </main>
   </div>
 
