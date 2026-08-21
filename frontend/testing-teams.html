@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RIDGEWATCH — Rescue Teams Ledger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="app-shell">
+
+  <!-- SIDEBAR NAVIGATION -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark" aria-hidden="true">▲</span>
+      <div class="brand-text">
+        <span class="brand-name">RIDGEWATCH</span>
+        <span class="brand-sub">Survivor Detection &amp; Rescue</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="sidebar-section-title">TESTING</div>
+      <a href="testing.html" class="sidebar-link">📊 <span>Testing Console</span></a>
+      <a href="testing-persons.html" class="sidebar-link">👤 <span>Persons</span></a>
+      <a href="testing-scenarios.html" class="sidebar-link">🗺️ <span>Scenarios</span></a>
+      <a href="testing-teams.html" class="sidebar-link is-active">👥 <span>Rescue Teams</span></a>
+      <a href="victims.html" class="sidebar-link">🩹 <span>Live Victims</span></a>
+
+      <div class="sidebar-section-title">OPERATIONS</div>
+      <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
+      <a href="index.html" class="sidebar-link">📡 <span>Dashboard</span></a>
+      <a href="hardware.html" class="sidebar-link">🔧 <span>Hardware</span></a>
+
+      <div class="sidebar-section-title">SYSTEM</div>
+      <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
+      <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
+      <a href="analytics.html" class="sidebar-link">📈 <span>Analytics</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="sidebar-foot-avatar" aria-hidden="true">T</span>
+      <div class="sidebar-foot-text">
+        <span class="sidebar-foot-name">Testing Controls</span>
+        <span class="sidebar-foot-role">Direct Access · No Login</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-content">
+
+  <!-- TOPBAR HEADER -->
+  <header class="topbar">
+    <div class="site-tag">
+      <span class="site-tag-label">TESTING CONSOLE</span>
+      <span class="site-tag-value">Rescue Teams Ledger (View-Only)</span>
+    </div>
+    <div class="topbar-right">
+      <input type="text" class="topbar-search" id="teamsSearchInput" placeholder="Filter teams…">
+      <span class="topbar-bell" aria-hidden="true">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></span>
+      <span class="topbar-avatar" title="Testing Operations" style="background: var(--accent-ice);">T</span>
+    </div>
+  </header>
+
+  <!-- MAIN PAGE CONTENT -->
+  <main class="page-content" style="padding: 24px;">
+
+    <!-- LEDGER HEADER -->
+    <div class="ledger-header">
+      <div class="ledger-title-group">
+        <h1 class="ledger-title">👥 Rescue Teams Ledger</h1>
+        <span class="ledger-count-badge">Total Teams: <span id="teamsTotalCount">0</span></span>
+      </div>
+    </div>
+
+    <!-- VIEW-ONLY NOTICE BANNER -->
+    <div class="ledger-info-banner">
+      <span class="info-icon">ℹ️</span>
+      <span><strong>This is a view-only ledger of admin-created teams.</strong> To create one, use <a href="testing.html" style="color: var(--accent-ice); font-weight: 600; text-decoration: underline;">Add Rescue Team</a> from the Testing Console. Click any team below to expand its registered personnel roster. Live scenario rescue teams (from a running operation) show on <a href="teams.html" style="color: var(--accent-ice); font-weight: 600; text-decoration: underline;">Rescue Teams</a> under Operations instead.</span>
+    </div>
+
+    <!-- EXPANDABLE TEAM CARDS LIST -->
+    <div id="teamsCardsList" class="team-cards-list">
+      <div class="admin-card" style="text-align: center; color: var(--ink-faint); padding: 32px;">
+        Loading registered rescue teams…
+      </div>
+    </div>
+
+  </main>
+  </div>
+
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/testing-common.js"></script>
+<script src="js/testing-teams.js"></script>
+</body>
+</html>

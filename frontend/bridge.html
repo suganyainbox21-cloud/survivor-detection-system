@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RIDGEWATCH — Android Companion BLE Bridge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<style>
+  /* ==========================================================================
+     RIDGEWATCH Android Bridge — Clean White & Blue Theme
+     ========================================================================== */
+
+  body {
+    background-color: #f0f4f9;
+    color: #0f172a;
+    font-family: var(--font-display, 'Space Grotesk', -apple-system, sans-serif);
+    margin: 0;
+    padding: 0;
+  }
+
+  .app-shell {
+    display: flex;
+    min-height: 100vh;
+    background-color: #f0f4f9;
+  }
+
+  /* Sidebar Styles */
+  .sidebar {
+    width: 230px;
+    min-width: 230px;
+    background: #ffffff;
+    border-right: 1px solid #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 14px;
+    box-shadow: 1px 0 3px rgba(0, 0, 0, 0.02);
+  }
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 24px;
+    padding-left: 6px;
+  }
+  .brand-mark {
+    color: #2563eb;
+    font-size: 18px;
+    font-weight: 800;
+  }
+  .brand-name {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #0f172a;
+    display: block;
+    line-height: 1.2;
+  }
+  .brand-sub {
+    font-size: 10px;
+    color: #64748b;
+    display: block;
+    font-weight: 500;
+  }
+  .sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+  }
+  .sidebar-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    color: #475569;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all 0.15s ease;
+  }
+  .sidebar-link:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+  .sidebar-link.is-active {
+    background: #e0edff;
+    color: #2563eb;
+    font-weight: 700;
+    border-left: 3px solid #2563eb;
+    border-radius: 0 8px 8px 0;
+    padding-left: 9px;
+  }
+  .sidebar-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 6px 0 6px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .sidebar-foot-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #2563eb;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .sidebar-foot-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f172a;
+    display: block;
+  }
+  .sidebar-foot-role {
+    font-size: 10px;
+    color: #64748b;
+    display: block;
+  }
+
+  /* Main Viewport */
+  .main-content {
+    flex: 1;
+    padding: 24px 32px;
+    overflow-y: auto;
+  }
+
+  /* Bridge Container (White Card with Blue Accents) */
+  .bridge-container {
+    max-width: 760px;
+    margin: 0 auto;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 24px 28px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(37, 99, 235, 0.03);
+  }
+
+  .bridge-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+  .bridge-title {
+    margin: 0;
+    font-size: 1.3rem;
+    font-weight: 800;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .bridge-desc {
+    font-size: 0.85rem;
+    color: #64748b;
+    margin: 4px 0 18px 0;
+    line-height: 1.4;
+  }
+
+  .bridge-status-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+  .status-online {
+    background: #dcfce7;
+    color: #16a34a;
+    border: 1px solid #86efac;
+  }
+  .status-offline {
+    background: #fee2e2;
+    color: #ef4444;
+    border: 1px solid #fca5a5;
+  }
+
+  /* Status Cards Grid */
+  .status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin: 14px 0;
+  }
+  .status-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px;
+    text-align: center;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+  }
+  .status-card-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 4px;
+  }
+  .status-card-val {
+    font-size: 0.9rem;
+    font-weight: 700;
+  }
+  .val-ok { color: #16a34a; }
+  .val-warn { color: #d97706; }
+  .val-bad { color: #ef4444; }
+  .val-dim { color: #94a3b8; }
+
+  /* Info Split Grid */
+  .info-split-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  /* Target Smartwatch Card */
+  .target-badge {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1e3a8a;
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-size: 0.88rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .target-badge strong {
+    color: #1e40af;
+  }
+  .target-badge code {
+    background: #dbeafe;
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: #1e3a8a;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.8rem;
+  }
+  .target-badge-status {
+    font-size: 0.75rem;
+    color: #16a34a;
+    font-weight: 700;
+    background: #dcfce7;
+    border: 1px solid #86efac;
+    padding: 3px 8px;
+    border-radius: 12px;
+  }
+
+  /* Form Controls */
+  .bridge-control-group {
+    margin: 14px 0;
+  }
+  .bridge-control-group label {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #334155;
+    margin-bottom: 6px;
+  }
+  .bridge-control-group label code {
+    color: #2563eb;
+    font-family: var(--font-mono, monospace);
+  }
+  .bridge-control-group input,
+  .bridge-control-group select {
+    width: 100%;
+    padding: 10px 12px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    color: #0f172a;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.9rem;
+    box-sizing: border-box;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .bridge-control-group input:focus,
+  .bridge-control-group select:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+  }
+
+  /* Action Buttons */
+  .bridge-btn {
+    width: 100%;
+    padding: 12px;
+    border-radius: 6px;
+    font-size: 0.92rem;
+    font-weight: 700;
+    cursor: pointer;
+    border: none;
+    background: #2563eb;
+    color: #ffffff;
+    margin-top: 10px;
+    transition: all 0.15s ease;
+    box-shadow: 0 1px 3px rgba(37, 99, 235, 0.2);
+  }
+  .bridge-btn:hover {
+    background: #1d4ed8;
+    transform: translateY(-1px);
+    box-shadow: 0 3px 8px rgba(37, 99, 235, 0.3);
+  }
+  .bridge-btn-gps {
+    background: #16a34a;
+    box-shadow: 0 1px 3px rgba(22, 163, 74, 0.2);
+  }
+  .bridge-btn-gps:hover {
+    background: #15803d;
+    box-shadow: 0 3px 8px rgba(22, 163, 74, 0.3);
+  }
+
+  /* Log Console */
+  .bridge-log {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.8rem;
+    color: #1e293b;
+    height: 160px;
+    overflow-y: auto;
+    margin-top: 16px;
+    line-height: 1.6;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.03);
+  }
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+
+  <!-- ============================================================ -->
+  <!-- SIDEBAR                                                      -->
+  <!-- ============================================================ -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark" aria-hidden="true">▲</span>
+      <div class="brand-text">
+        <span class="brand-name">RIDGEWATCH</span>
+        <span class="brand-sub">Survivor Detection &amp; Rescue</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <a href="index.html" class="sidebar-link"><span>📡</span> <span>Dashboard</span></a>
+      <a href="hardware.html" class="sidebar-link"><span>🔧</span> <span>Hardware</span></a>
+      <a href="logic.html" class="sidebar-link"><span>🧠</span> <span>Logic</span></a>
+      <a href="testing.html" class="sidebar-link"><span>📊</span> <span>Testing</span></a>
+      <a href="commander.html" class="sidebar-link"><span>🎖️</span> <span>Commander</span></a>
+      <a href="watch.html" class="sidebar-link"><span>⌚</span> <span>Watch</span></a>
+      <a href="bridge.html" class="sidebar-link is-active"><span>📲</span> <span>Bridge</span></a>
+      <a href="alerts.html" class="sidebar-link"><span>🚨</span> <span>Alerts</span></a>
+      <a href="analytics.html" class="sidebar-link"><span>📊</span> <span>Analytics</span></a>
+      <a href="scenarios.html" class="sidebar-link"><span>🗺️</span> <span>Scenarios</span></a>
+      <a href="victims.html" class="sidebar-link"><span>🧍</span> <span>Victims</span></a>
+      <a href="teams.html" class="sidebar-link"><span>🚁</span> <span>Teams</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="sidebar-foot-avatar" aria-hidden="true">R</span>
+      <div class="sidebar-foot-text">
+        <span class="sidebar-foot-name">RidgeWatch Ops</span>
+        <span class="sidebar-foot-role">Demo build · v1.0</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============================================================ -->
+  <!-- MAIN VIEWPORT                                                -->
+  <!-- ============================================================ -->
+  <div class="main-content">
+    <div class="bridge-container">
+      <div class="bridge-header-row">
+        <h2 class="bridge-title">📲 Android Companion BLE Bridge</h2>
+        <span class="bridge-status-badge status-online" id="bridgeStatus">ONLINE</span>
+      </div>
+      <p class="bridge-desc">
+        Rescuer phone edge gateway connecting Wave Call Plus smartwatch to RIDGEWATCH backend over Web Bluetooth &amp; GNSS GPS.
+      </p>
+
+      <!-- Phase 9 Diagnostic Status Cards -->
+      <div class="status-grid">
+        <div class="status-card">
+          <div class="status-card-label">RIDGEWATCH CONNECTION</div>
+          <div class="status-card-val val-ok" id="statBackendConn">● CONNECTED</div>
+        </div>
+        <div class="status-card">
+          <div class="status-card-label">BLUETOOTH</div>
+          <div class="status-card-val val-ok" id="statBluetooth">● ENABLED</div>
+        </div>
+        <div class="status-card">
+          <div class="status-card-label">WAVE CALL PLUS</div>
+          <div class="status-card-val val-dim" id="statWatchConn">DISCONNECTED</div>
+        </div>
+        <div class="status-card">
+          <div class="status-card-label">ANDROID NOTIFICATIONS</div>
+          <div class="status-card-val val-warn" id="statNotifPerm">● STANDBY</div>
+        </div>
+        <div class="status-card">
+          <div class="status-card-label">GPS (PHONE)</div>
+          <div class="status-card-val val-ok" id="statGps">● AVAILABLE</div>
+        </div>
+      </div>
+
+      <div class="info-split-grid">
+        <div class="status-card" style="text-align: left;">
+          <div class="status-card-label">LAST RESCUE COMMAND</div>
+          <div style="font-size: 0.85rem; font-family: var(--font-mono); color: #0f172a; font-weight: 700;" id="statLastCmdId">—</div>
+          <div style="font-size: 0.75rem; color: #2563eb; margin-top: 2px; font-weight: 600;" id="statLastCmdStatus">Status: STANDBY</div>
+        </div>
+        <div class="status-card" style="text-align: left;">
+          <div class="status-card-label">LAST BACKEND SYNCHRONIZATION</div>
+          <div style="font-size: 0.85rem; font-family: var(--font-mono); color: #2563eb; font-weight: 700;" id="statLastSync">—</div>
+          <div style="font-size: 0.75rem; color: #16a34a; margin-top: 2px; font-weight: 600;">Keepalive Interval: 10s</div>
+        </div>
+      </div>
+
+      <div class="bridge-control-group">
+        <label>Active Target Smartwatch Hardware:</label>
+        <div class="target-badge">
+          <div>
+            <strong>⌚ Wave Call Plus</strong> (<code>CALLPLUS_7F1B</code>)
+            <div style="font-size: 0.75rem; color: #475569; margin-top: 3px;">MAC: <code>CB:4E:FD:EE:7F:1B</code> | SW: <code>6.4.3582.28</code></div>
+          </div>
+          <span class="target-badge-status">CONFIGURED</span>
+        </div>
+      </div>
+
+      <div class="bridge-control-group">
+        <label>Rescuer Team Assignment:</label>
+        <select id="bridgeTeamSelect">
+          <option value="ALPHA" selected>Rescue Team Alpha (ALPHA)</option>
+          <option value="BRAVO">Rescue Team Bravo (BRAVO)</option>
+          <option value="RESCUE-1">Rescue Team 1 (RESCUE-1)</option>
+          <option value="RESCUE-2">Rescue Team 2 (RESCUE-2)</option>
+          <option value="RESCUE-3">Rescue Team 3 (RESCUE-3)</option>
+        </select>
+      </div>
+
+      <div class="bridge-control-group">
+        <label>Assigned Team Member (Watch Owner):</label>
+        <select id="bridgeMemberSelect">
+          <option value="">All Team Members (Auto-Sync)</option>
+        </select>
+      </div>
+
+      <div class="bridge-control-group">
+        <label>Phone GPS Location (Tagged honestly as <code>PHONE_GPS</code>):</label>
+        <div style="display: flex; gap: 0.5rem;">
+          <input type="text" id="bridgeLat" value="32.3739" placeholder="Latitude">
+          <input type="text" id="bridgeLon" value="77.2491" placeholder="Longitude">
+        </div>
+      </div>
+
+      <button class="bridge-btn" style="background: #475569;" id="btnEnableNotif">🔔 Enable Android System Notifications (Wave Call Plus Mirror)</button>
+      <button class="bridge-btn" id="btnConnectBle">🔵 Pair Wave Call Plus (CALLPLUS_7F1B) via Web Bluetooth</button>
+      <button class="bridge-btn bridge-btn-gps" id="btnSyncGps">📍 Send Rescuer GPS Heartbeat</button>
+
+      <div class="bridge-log" id="bridgeLog">
+        [SYS] Android companion bridge initialized.<br>
+        [SYS] Single watch architecture: Wave Call Plus (CALLPLUS_7F1B).<br>
+        [SYS] Web Bluetooth GATT ready (Services: 0x1800, 0x180A, 0x180D, 0x180F, 0xFEA0).
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/bridge.js"></script>
+</body>
+</html>

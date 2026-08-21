@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RIDGEWATCH — Commander Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="app-shell">
+
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark" aria-hidden="true">▲</span>
+      <div class="brand-text">
+        <span class="brand-name">RIDGEWATCH</span>
+        <span class="brand-sub">Survivor Detection &amp; Rescue</span>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <a href="index.html" class="sidebar-link">📡 <span>Dashboard</span></a>
+      <a href="visual.html" class="sidebar-link">🌐 <span>Visual 3D</span></a>
+      <a href="hardware.html" class="sidebar-link">🔧 <span>Hardware</span></a>
+      <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
+      <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
+      <a href="commander.html" class="sidebar-link is-active">🎖️ <span>Commander</span></a>
+      <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
+      <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
+      <a href="analytics.html" class="sidebar-link">📊 <span>Analytics</span></a>
+      <a href="scenarios.html" class="sidebar-link">🗺️ <span>Scenarios</span></a>
+      <a href="victims.html" class="sidebar-link">🧍 <span>Victims</span></a>
+      <a href="teams.html" class="sidebar-link">🚁 <span>Teams</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="sidebar-foot-avatar" aria-hidden="true">R</span>
+      <div class="sidebar-foot-text">
+        <span class="sidebar-foot-name">RidgeWatch Ops</span>
+        <span class="sidebar-foot-role">Demo build · v1.0</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-content commander-console">
+
+  <!-- ============================================================ -->
+  <!-- HEADER / CONTROL BAR                                          -->
+  <!-- ============================================================ -->
+  <header class="topbar">
+    <div class="site-tag">
+      <span class="site-tag-label">VIEW</span>
+      <span class="site-tag-value">Commander Console · Live Dual-Layer Map</span>
+    </div>
+    <div class="topbar-right" style="display: flex; align-items: center; gap: 0.75rem;">
+      <div id="cmdWearableBadges" style="display: flex; gap: 0.5rem; font-size: 0.75rem;">
+        <span id="badgeCmdBridge" style="padding: 2px 8px; border-radius: 4px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);">📲 BRIDGE: ONLINE</span>
+        <span id="badgeCmdCallPlus" style="padding: 2px 8px; border-radius: 4px; background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3);">⌚ WAVE CALL PLUS: CONNECTED</span>
+      </div>
+      <input type="text" class="topbar-search" placeholder="Search…" disabled>
+      <span class="topbar-bell" aria-hidden="true">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></span>
+      <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
+    </div>
+  </header>
+
+  <!-- ============================================================ -->
+  <!-- MAIN LAYOUT                                                   -->
+  <!-- ============================================================ -->
+
+  <main class="commander-layout" id="cmdMainView">
+    <section class="panel commander-map-panel">
+      <div class="panel-head">
+        <h2>Live Operations Map</h2>
+        <div class="cmd-map-legend" id="cmdMapLegend">
+          <button type="button" class="legend-toggle is-active" data-layer="victims" id="toggleLayerVictims" title="Click to toggle survivor pins">
+            <span class="legend-dot legend-victim"></span> Needy people <span class="legend-count" id="legendCountVictims">0</span>
+          </button>
+          <button type="button" class="legend-toggle is-active" data-layer="members" id="toggleLayerMembers" title="Click to toggle team member pins">
+            <span class="legend-dot legend-member"></span> Team members <span class="legend-count" id="legendCountMembers">0</span>
+          </button>
+          <button type="button" class="legend-toggle is-active" data-layer="jobs" id="toggleLayerJobs" title="Click to toggle operational jobs">
+            <span class="legend-dot legend-job"></span> Ops jobs <span class="legend-count" id="legendCountJobs">0</span>
+          </button>
+          <button type="button" class="legend-toggle is-active" data-layer="base" id="toggleLayerBase" title="Click to toggle Command Base">
+            <span class="legend-dot legend-base"></span> Base
+          </button>
+        </div>
+      </div>
+      <div class="cmd-map-wrap" id="cmdMapWrap" tabindex="0" role="region" aria-label="Interactive Commander Site Map — Double click to enter Deep Exploration mode">
+        <!-- Floating HUD controls -->
+        <div class="cmd-map-hud" id="cmdMapHud">
+          <div class="cmd-deep-badge" id="cmdDeepBadge" hidden>
+            <span class="cmd-deep-pulse"></span>
+            <span>DEEP MAP MODE</span>
+          </div>
+          <div class="cmd-hud-btn-group">
+            <button type="button" class="cmd-hud-btn" id="btnCmdZoomIn" title="Zoom In (+)" aria-label="Zoom In">➕</button>
+            <button type="button" class="cmd-hud-btn" id="btnCmdZoomOut" title="Zoom Out (-)" aria-label="Zoom Out">➖</button>
+            <button type="button" class="cmd-hud-btn" id="btnCmdFitAll" title="Fit All Entities (F)" aria-label="Fit All Entities">🎯 Fit All</button>
+            <button type="button" class="cmd-hud-btn" id="btnCmdReset" title="Reset View (R)" aria-label="Reset View">↺ Reset</button>
+            <button type="button" class="cmd-hud-btn cmd-hud-btn-exit" id="btnCmdExitDeep" title="Exit Exploration Mode (Esc)" aria-label="Exit Exploration Mode" hidden>✕ Exit</button>
+          </div>
+        </div>
+
+        <!-- Coordinates / Zoom Level Readout -->
+        <div class="cmd-map-coords-bar" id="cmdMapCoordsBar">
+          <span id="cmdCoordsText">Origin: 32.3739°N, 77.2491°E</span>
+          <span class="dim">·</span>
+          <span id="cmdZoomText">Zoom: 1.0x (180m)</span>
+        </div>
+
+        <!-- Detail Popover Card -->
+        <div class="cmd-map-popover" id="cmdMapPopover" hidden>
+          <div class="popover-head">
+            <span id="popoverTitle" class="popover-title">Entity Details</span>
+            <button type="button" id="btnPopoverClose" class="popover-close" aria-label="Close Popover">✕</button>
+          </div>
+          <div id="popoverBody" class="popover-body"></div>
+        </div>
+
+        <svg id="cmdMap" viewBox="0 0 600 600" class="cmd-map-svg" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+    </section>
+
+    <section class="panel commander-side-panel">
+      <div class="panel-head"><h2>Team Members</h2></div>
+      <div id="cmdMemberList" class="cmd-member-list"></div>
+    </section>
+
+    <!-- Barometric Pressure & Atmospheric Intelligence Panel -->
+    <section class="panel commander-pressure-panel" id="cmdPressurePanel">
+      <div class="panel-head">
+        <h2>🌤️ Barometric Pressure &amp; Atmospheric Intelligence</h2>
+        <span class="badge" id="cmdPressureModeBadge">SIMULATED</span>
+      </div>
+      <div class="pressure-widget-grid">
+        <div class="pressure-stat-card">
+          <div class="stat-card-title">ATMOSPHERIC PRESSURE</div>
+          <div class="pressure-val-row">
+            <span class="pressure-val-large" id="cmdPressureVal">--</span>
+            <span class="pressure-val-unit">hPa</span>
+          </div>
+          <div class="pressure-badges-row">
+            <span class="badge-pressure-trend trend-stable" id="cmdPressureTrend">STABLE</span>
+            <span class="badge" id="cmdPressureStatus">ONLINE</span>
+          </div>
+          <div class="stat-card-sub" id="cmdPressureRate">Rate: 0.0 hPa/cycle</div>
+        </div>
+
+        <div class="pressure-chart-container">
+          <div class="stat-card-title">PRESSURE TIME-SERIES (hPa vs TIME)</div>
+          <svg id="cmdPressureSvg" viewBox="0 0 500 160" class="pressure-chart-svg"></svg>
+        </div>
+
+        <div class="pressure-evidence-card">
+          <div class="stat-card-title">CONFIDENCE &amp; SCENARIO EVIDENCE</div>
+          <div class="stat-card-sub" id="cmdConfidenceScore">Confidence Score: --%</div>
+          <ul class="pressure-evidence-list" id="cmdEvidenceList">
+            <li class="pressure-evidence-item">Awaiting live telemetry cycle...</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Landslide Hazard & Slope Stability Intelligence Panel -->
+    <section class="panel commander-landslide-panel" id="cmdLandslidePanel">
+      <div class="panel-head">
+        <h2>🌱 Landslide Hazard &amp; Slope Stability Intelligence</h2>
+        <span class="badge" id="cmdLandslideRiskBadge" style="background: rgba(34,197,94,0.15); color: #16a34a; border: 1px solid rgba(34,197,94,0.4);">LOW (0.0)</span>
+      </div>
+      <div class="landslide-widget-grid" style="display: grid; grid-template-columns: 280px 1.2fr 1fr; gap: 14px;">
+        <!-- Left: Overall Score Card -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; font-family: 'JetBrains Mono', monospace; font-weight: 700;">ESTIMATED LANDSLIDE RISK</div>
+          <div style="display: flex; align-items: baseline; gap: 8px; margin: 8px 0;">
+            <span id="cmdLandslideRiskScore" style="font-size: 36px; font-weight: 800; font-family: var(--font-mono); color: #16a34a;">--</span>
+            <span style="font-size: 14px; color: var(--ink-dim);">/ 100</span>
+          </div>
+          <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+            <span class="badge" id="cmdLandslideStateBadge" style="background: rgba(34, 197, 94, 0.15); color: #16a34a; border: 1px solid rgba(34, 197, 94, 0.4); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px;">NORMAL</span>
+            <span class="badge" id="cmdLandslidePersistBadge" style="background: #e2ecfa; color: var(--ink-dim); border: 1px solid var(--border, #d3e1f5); font-size: 11px; padding: 2px 8px; border-radius: 6px;">Persist: 0 cyc</span>
+          </div>
+          <div id="cmdLandslideAction" style="font-size: 11px; color: var(--ink-dim); line-height: 1.4;">Routine slope stability monitoring active.</div>
+        </div>
+
+        <!-- Middle: Multi-Node Telemetry Grid -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; margin-bottom: 8px; font-family: 'JetBrains Mono', monospace; font-weight: 700;">SLOPE NODES TELEMETRY (UPPER / MID / BASE)</div>
+          <div id="cmdSlopeNodesList" style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="empty-note">Loading slope nodes…</div>
+          </div>
+        </div>
+
+        <!-- Right: Contributing Factors & Warning Evidence -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; margin-bottom: 8px; font-family: 'JetBrains Mono', monospace; font-weight: 700;">GEOTECHNICAL HAZARD EVIDENCE &amp; TRIGGERS</div>
+          <ul id="cmdLandslideFactorsList" style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px;">
+            <li class="empty-note">Awaiting sensor-fusion cycle…</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Multi-Spectral Optical & Thermal Intelligence Panel -->
+    <section class="panel commander-camera-panel" id="cmdCameraPanel">
+      <div class="panel-head">
+        <h2>📷 Multi-Spectral Optical &amp; Thermal IR Intelligence (Cross-Modal AI)</h2>
+        <span class="badge" id="cmdCameraSynergyBadge" style="background: rgba(37,99,235,0.15); color: #2563eb; border: 1px solid rgba(37,99,235,0.4);">CORROBORATION ACTIVE</span>
+      </div>
+      <div class="camera-widget-grid" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px;">
+        <!-- Left: Optical Visual Node -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; font-family: 'JetBrains Mono', monospace; font-weight: 700;">OPTICAL RGB CAMERA (AI VISION)</div>
+          <div style="display: flex; align-items: baseline; gap: 8px; margin: 8px 0;">
+            <span id="cmdCameraState" style="font-size: 18px; font-weight: 800; font-family: var(--font-display); color: #2563eb;">--</span>
+          </div>
+          <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+            <span class="badge" id="cmdCameraConfBadge" style="background: rgba(37,99,235,0.15); color: #2563eb; border: 1px solid rgba(37,99,235,0.3); font-size: 11px; padding: 2px 8px; border-radius: 6px;">Conf: --%</span>
+            <span class="badge" id="cmdCameraPersonsBadge" style="background: #e2ecfa; color: var(--ink-dim); border: 1px solid var(--border, #d3e1f5); font-size: 11px; padding: 2px 8px; border-radius: 6px;">0 Pers</span>
+          </div>
+          <div id="cmdCameraSub" style="font-size: 11px; color: var(--ink-dim); line-height: 1.4;">Visibility: -- · Occlusion: --</div>
+        </div>
+
+        <!-- Middle: Thermal Infrared Node -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; font-family: 'JetBrains Mono', monospace; font-weight: 700;">THERMAL LWIR INFRARED (HEAT SIGNATURE)</div>
+          <div style="display: flex; align-items: baseline; gap: 8px; margin: 8px 0;">
+            <span id="cmdThermalTemp" style="font-size: 24px; font-weight: 800; font-family: var(--font-mono); color: #e11d48;">-- °C</span>
+            <span id="cmdThermalDelta" style="font-size: 12px; color: var(--ink-dim);">(Δ --°C)</span>
+          </div>
+          <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+            <span class="badge" id="cmdThermalTypeBadge" style="background: rgba(225,29,72,0.15); color: #e11d48; border: 1px solid rgba(225,29,72,0.3); font-size: 11px; padding: 2px 8px; border-radius: 6px;">HEAT SIGNATURE</span>
+            <span class="badge" id="cmdThermalConfBadge" style="background: #e2ecfa; color: var(--ink-dim); border: 1px solid var(--border, #d3e1f5); font-size: 11px; padding: 2px 8px; border-radius: 6px;">Conf: --%</span>
+          </div>
+          <div id="cmdThermalSub" style="font-size: 11px; color: var(--ink-dim); line-height: 1.4;">Smoke Penetration: High · Contrast: 1.0x</div>
+        </div>
+
+        <!-- Right: Correlation & Synergy Assessment -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; font-family: 'JetBrains Mono', monospace; font-weight: 700;">CROSS-MODAL EVIDENCE CORROBORATION</div>
+          <div id="cmdCorrelationCase" style="font-size: 13px; font-weight: 700; color: #16a34a; margin: 6px 0;">--</div>
+          <div id="cmdCorrelationNarrative" style="font-size: 11px; color: var(--ink-dim); line-height: 1.4; margin-bottom: 6px;">Awaiting correlation cycle...</div>
+          <div id="cmdCorrelationTokens" style="display: flex; gap: 4px; flex-wrap: wrap;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dedicated Rainfall & Severe Weather Intelligence Panel -->
+    <section class="panel commander-rainfall-panel" id="cmdRainfallPanel">
+      <div class="panel-head">
+        <h2>🌧️ Dedicated Rainfall &amp; Meteorological Hazard Intelligence</h2>
+        <span class="badge" id="cmdRainfallRiskBadge" style="background: rgba(37,99,235,0.15); color: #2563eb; border: 1px solid rgba(37,99,235,0.4);">NO RAIN (0.0 mm/h)</span>
+      </div>
+      <div class="rainfall-widget-grid" style="display: grid; grid-template-columns: 280px 1.2fr 1fr; gap: 14px;">
+        <!-- Left: Current Rate & Class Card -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; font-family: 'JetBrains Mono', monospace; font-weight: 700;">PRECIPITATION INTENSITY</div>
+          <div style="display: flex; align-items: baseline; gap: 8px; margin: 8px 0;">
+            <span id="cmdRainfallRate" style="font-size: 36px; font-weight: 800; font-family: var(--font-mono); color: #2563eb;">0.0</span>
+            <span style="font-size: 14px; color: var(--ink-dim);">mm/h</span>
+          </div>
+          <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+            <span class="badge" id="cmdRainfallClassBadge" style="background: rgba(37, 99, 235, 0.15); color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.4); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px;">NO_RAIN</span>
+            <span class="badge" id="cmdRainfallTrendBadge" style="background: #e2ecfa; color: var(--ink-dim); border: 1px solid var(--border, #d3e1f5); font-size: 11px; padding: 2px 8px; border-radius: 6px;">STABLE</span>
+          </div>
+          <div id="cmdRainfallSummary" style="font-size: 11px; color: var(--ink-dim); line-height: 1.4;">Precipitation levels nominal. Routine weather monitoring.</div>
+        </div>
+
+        <!-- Middle: Cumulative Volume & Sensor Health -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; font-family: 'JetBrains Mono', monospace; font-weight: 700;">CUMULATIVE PRECIPITATION &amp; PROBE</div>
+          <div style="display: flex; align-items: baseline; gap: 8px; margin: 8px 0;">
+            <span id="cmdRainfallCumul" style="font-size: 24px; font-weight: 800; font-family: var(--font-mono); color: #2563eb;">0.0 mm</span>
+            <span id="cmdRainfallRoc" style="font-size: 12px; color: var(--ink-dim);">(Δ 0.0 mm/h/cyc)</span>
+          </div>
+          <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+            <span class="badge" id="cmdRainfallStatusBadge" style="background: rgba(34,197,94,0.15); color: #16a34a; border: 1px solid rgba(34,197,94,0.3); font-size: 11px; padding: 2px 8px; border-radius: 6px;">ONLINE</span>
+            <span class="badge" id="cmdRainfallConfBadge" style="background: #e2ecfa; color: var(--ink-dim); border: 1px solid var(--border, #d3e1f5); font-size: 11px; padding: 2px 8px; border-radius: 6px;">98% Conf</span>
+          </div>
+          <div id="cmdRainfallAlertTriggers" style="font-size: 11px; color: var(--ink-dim); line-height: 1.4;">Critical Accumulation Limit: 100.0 mm</div>
+        </div>
+
+        <!-- Right: Compound Hazard Indicators -->
+        <div class="stat-card" style="background: var(--bg-panel-raised, #f3f7fd); border: 1px solid var(--border, #d3e1f5); border-radius: 10px; padding: 14px;">
+          <div class="stat-card-title" style="font-size: 11px; color: var(--ink-dim); text-transform: uppercase; font-family: 'JetBrains Mono', monospace; font-weight: 700;">COMPOUND DISASTER RISK TRIGGERS</div>
+          <div id="cmdRainfallCompoundFlood" style="font-size: 12px; font-weight: 700; color: #4d5f80; margin: 6px 0;">🌊 Flash Flood Driver: <span style="color: #64748b;">INACTIVE</span></div>
+          <div id="cmdRainfallCompoundLandslide" style="font-size: 12px; font-weight: 700; color: #4d5f80; margin-bottom: 6px;">⛰️ Landslide Driver: <span style="color: #64748b;">INACTIVE</span></div>
+          <div id="cmdRainfallEvidenceBadges" style="display: flex; gap: 4px; flex-wrap: wrap;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel commander-assign-form-panel" id="cmdAssignFormPanel">
+      <div class="panel-head"><h2>📋 Assign Rescue Member</h2></div>
+
+      <div class="cmd-form-row">
+        <label>Scenario
+          <input type="text" id="cmdFormScenario" readonly>
+        </label>
+        <label>Team
+          <select id="cmdFormTeam"><option value="">Select team…</option></select>
+        </label>
+        <label>Member
+          <select id="cmdFormMember" disabled><option value="">Select team first…</option></select>
+        </label>
+        <label>Nearest Victim
+          <select id="cmdFormVictim" disabled><option value="">Select member first…</option></select>
+        </label>
+      </div>
+
+      <div id="cmdConfirmBanner" class="cmd-confirm-banner" hidden>
+        <span id="cmdConfirmIcon">⚠️</span>
+        <span id="cmdConfirmText">Confirm member status is HOLD before assigning.</span>
+      </div>
+
+      <button type="button" id="cmdFormAssignBtn" class="btn btn-primary" disabled>✅ Confirm &amp; Assign</button>
+      <div id="cmdFormResult" class="admin-result"></div>
+    </section>
+
+    <section class="panel commander-suggest-panel" id="cmdSuggestPanel" hidden>
+      <div class="panel-head"><h2>Nearest Needy People — <span id="cmdSuggestMember"></span></h2></div>
+      <div id="cmdSuggestList" class="cmd-suggest-list"></div>
+    </section>
+  </main>
+  </div>
+
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/commander.js"></script>
+</body>
+</html>
