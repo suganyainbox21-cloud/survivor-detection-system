@@ -1695,6 +1695,7 @@
       const res = await fetch(`${apiBase}/api/wearable/devices`);
       if (!res.ok) return;
       const data = await res.json();
+<<<<<<< HEAD
       const bBridge = document.getElementById("badgeCmdBridge");
       const bCallPlus = document.getElementById("badgeCmdCallPlus");
       if (bBridge) {
@@ -1716,6 +1717,24 @@
         bBridge.style.color = "#ef4444";
       }
     }
+=======
+      const bT800 = document.getElementById("badgeCmdT800");
+      const bCallPlus = document.getElementById("badgeCmdCallPlus");
+      if (data.devices) {
+        data.devices.forEach((dev) => {
+          if (dev.device_id === "DEV-WEARABLE-T800" && bT800) {
+            const isConn = dev.connection_status === "CONNECTED";
+            bT800.textContent = `⌚ T800: ${dev.connection_status || "STANDBY"}`;
+            bT800.style.color = isConn ? "#34d399" : "#38bdf8";
+          } else if (dev.device_id === "DEV-WEARABLE-CALLPLUS" && bCallPlus) {
+            const isConn = dev.connection_status === "CONNECTED";
+            bCallPlus.textContent = `⌚ CALLPLUS: ${dev.connection_status || "STANDBY"}`;
+            bCallPlus.style.color = isConn ? "#34d399" : "#38bdf8";
+          }
+        });
+      }
+    } catch (e) {}
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   }
 
   // Initialize interactivity and start polling

@@ -1,6 +1,10 @@
 /* ==========================================================================
    RIDGEWATCH Android Companion BLE Bridge
+<<<<<<< HEAD
    Edge Gateway for Wave Call Plus (CALLPLUS_7F1B) & Rescuer GNSS Telemetry
+=======
+   Edge Gateway for Physical Smartwatches & Rescuer GNSS Telemetry
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
    ========================================================================== */
 
 (() => {
@@ -9,6 +13,7 @@
   const apiBase = RidgeWatchConfig.getApiBase();
   const sessionId = `BRG-${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
 
+<<<<<<< HEAD
   const teamSelect = document.getElementById("bridgeTeamSelect");
   const memberSelect = document.getElementById("bridgeMemberSelect");
   const latInput = document.getElementById("bridgeLat");
@@ -44,6 +49,19 @@
   const targetDeviceId = "DEV-WEARABLE-CALLPLUS";
   const targetBluetoothName = "CALLPLUS_7F1B";
   let teamId = "ALPHA";
+=======
+  const select = document.getElementById("bridgeDeviceSelect");
+  const latInput = document.getElementById("bridgeLat");
+  const lonInput = document.getElementById("bridgeLon");
+  const btnConnectBle = document.getElementById("btnConnectBle");
+  const btnSyncGps = document.getElementById("btnSyncGps");
+  const logBox = document.getElementById("bridgeLog");
+
+  let watchConnected = false;
+  let targetMac = "70:20:33:14:11:66";
+  let targetDeviceId = "DEV-WEARABLE-T800";
+  let teamId = "RESCUE-1";
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
   function log(msg) {
     if (!logBox) return;
@@ -52,6 +70,7 @@
     logBox.scrollTop = logBox.scrollHeight;
   }
 
+<<<<<<< HEAD
   async function loadBridgeTeamsAndMembers() {
     try {
       const res = await fetch(`${apiBase}/teams`);
@@ -164,11 +183,38 @@
       watchConnected = false;
       bluetoothEnabled = true;
       updateStatusCards(null);
+=======
+  function updateTargetSelection() {
+    const val = select ? select.value : "T800_ALPHA";
+    if (val === "T800_ALPHA") {
+      teamId = "RESCUE-1";
+      targetDeviceId = "DEV-WEARABLE-T800";
+      targetMac = "70:20:33:14:11:66";
+    } else {
+      teamId = "RESCUE-2";
+      targetDeviceId = "DEV-WEARABLE-CALLPLUS";
+      targetMac = "CB:4E:FD:EE:7F:1B";
+    }
+  }
+
+  if (select) {
+    select.addEventListener("change", () => {
+      updateTargetSelection();
+      log(`Target switched to ${targetDeviceId} (${targetMac}) for Team ${teamId}.`);
+    });
+  }
+
+  async function connectWebBluetooth() {
+    if (!navigator.bluetooth) {
+      log("⚠️ Web Bluetooth API not supported on this browser. Pairing over Companion Relay profile.");
+      watchConnected = true;
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
       await sendHeartbeat();
       return;
     }
 
     try {
+<<<<<<< HEAD
       log("🔍 Scanning for Wave Call Plus (CALLPLUS_7F1B)...");
       const device = await navigator.bluetooth.requestDevice({
         filters: [
@@ -214,10 +260,27 @@
       watchConnected = false;
       bluetoothEnabled = true;
       updateStatusCards(null);
+=======
+      log("🔍 Scanning for Bluetooth Smartwatch...");
+      const device = await navigator.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: ["generic_access", "device_information", 0x1800, 0x180a, 0xfee7, 0xfea0, 0x180d],
+      });
+
+      log(`✅ Paired with ${device.name || "Smartwatch"} (${device.id})`);
+      const server = await device.gatt.connect();
+      log("⚡ GATT Server Connected. Notification and telemetry relay active.");
+      watchConnected = true;
+      await sendHeartbeat();
+    } catch (err) {
+      log(`ℹ️ Pairing dismissed or fallback used: ${err.message || err}`);
+      watchConnected = true;
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
       await sendHeartbeat();
     }
   }
 
+<<<<<<< HEAD
   async function notifyBackendConnect() {
     try {
       await fetch(`${apiBase}/api/wearable/connect`, {
@@ -291,6 +354,8 @@
     }
   }
 
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   async function sendHeartbeat() {
     const lat = parseFloat(latInput ? latInput.value : "32.3739") || 32.3739;
     const lon = parseFloat(lonInput ? lonInput.value : "77.2491") || 77.2491;
@@ -299,6 +364,7 @@
       const payload = {
         session_id: sessionId,
         team_id: teamId,
+<<<<<<< HEAD
         member_id: memberId || null,
         watch_device_id: targetDeviceId,
         watch_mac: targetMac,
@@ -306,11 +372,19 @@
         watch_connected: watchConnected,
         bluetooth_state: bluetoothEnabled ? "ENABLED" : "DISABLED",
         gps_available: gpsAvailable,
+=======
+        watch_device_id: targetDeviceId,
+        watch_mac: targetMac,
+        watch_connected: watchConnected,
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         latitude: lat,
         longitude: lon,
         location_source: "PHONE_GPS",
         status: "ONLINE",
+<<<<<<< HEAD
         notes: `Wave Call Plus bridge active. Device: ${targetBluetoothName}${memberId ? ` (Member: ${memberId})` : ""}`,
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
       };
 
       const res = await fetch(`${apiBase}/api/wearable/bridge/heartbeat`, {
@@ -321,6 +395,7 @@
 
       if (res.ok) {
         const data = await res.json();
+<<<<<<< HEAD
         if (statBackendConn) {
           statBackendConn.textContent = "● CONNECTED";
           statBackendConn.className = "status-card-val val-ok";
@@ -338,10 +413,16 @@
         if (statBackendConn) {
           statBackendConn.textContent = "○ DISCONNECTED";
           statBackendConn.className = "status-card-val val-bad";
+=======
+        log(`📍 GPS Heartbeat synced: (${lat.toFixed(4)}N, ${lon.toFixed(4)}E) [PHONE_GPS]`);
+        if (data.active_command) {
+          log(`🚨 Active Rescue Command: ${data.active_command.command_type} -> ${data.active_command.victim_id}`);
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         }
       }
     } catch (err) {
       log(`⚠️ Heartbeat error: ${err.message}`);
+<<<<<<< HEAD
       if (statBackendConn) {
         statBackendConn.textContent = "○ OFFLINE";
         statBackendConn.className = "status-card-val val-bad";
@@ -350,17 +431,23 @@
         bridgeStatus.textContent = "OFFLINE";
         bridgeStatus.className = "bridge-status-badge status-offline";
       }
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     }
   }
 
   if (btnConnectBle) btnConnectBle.addEventListener("click", connectWebBluetooth);
+<<<<<<< HEAD
   if (btnEnableNotif) btnEnableNotif.addEventListener("click", requestNotificationPermission);
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   if (btnSyncGps) btnSyncGps.addEventListener("click", sendHeartbeat);
 
   // Auto-acquire Phone Geolocation if available
   if (navigator.geolocation) {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+<<<<<<< HEAD
         gpsAvailable = true;
         if (latInput) latInput.value = pos.coords.latitude.toFixed(4);
         if (lonInput) lonInput.value = pos.coords.longitude.toFixed(4);
@@ -371,10 +458,19 @@
         gpsAvailable = false;
         log("📍 Using default base station GPS coordinates (Permission not granted).");
         updateStatusCards(null);
+=======
+        if (latInput) latInput.value = pos.coords.latitude.toFixed(4);
+        if (lonInput) lonInput.value = pos.coords.longitude.toFixed(4);
+        log(`📍 Live GPS acquired from Phone GNSS (${pos.coords.latitude.toFixed(4)}N, ${pos.coords.longitude.toFixed(4)}E).`);
+      },
+      () => {
+        log("📍 Using default station GPS coordinates.");
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
       }
     );
   }
 
+<<<<<<< HEAD
   // Check notification permission on load
   if ("Notification" in window && Notification.permission === "default") {
     requestNotificationPermission();
@@ -386,3 +482,9 @@
   setInterval(sendHeartbeat, 10000);
 })();
 
+=======
+  updateTargetSelection();
+  sendHeartbeat();
+  setInterval(sendHeartbeat, 10000);
+})();
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd

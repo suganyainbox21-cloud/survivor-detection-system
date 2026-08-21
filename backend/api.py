@@ -2786,10 +2786,15 @@ def commander_assign_job(req: AssignCommanderJobRequest, operation_id: Optional[
         )
 
     assignment_id = f"ASN-{uuid.uuid4().hex[:6].upper()}"
+<<<<<<< HEAD
 
     person_id_from_rec = p_rec.get("person_id", req.member_id) if isinstance(p_rec, dict) else req.member_id
     member_id_val = member.member_id if member else person_id_from_rec
     personnel_id_val = member.personnel_id if (member and member.personnel_id) else person_id_from_rec
+=======
+    member_id_val = member.member_id if member else p_rec["person_id"]
+    personnel_id_val = member.personnel_id if member else p_rec["person_id"]
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     team_id_val = member.team_id if member else "COMMAND"
 
     assignment = db.create_job_assignment(
@@ -2978,7 +2983,11 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
         target_dev_id = global_wearable_gateway.team_bindings.get(member.team_id)
         if not target_dev_id:
             devs = db.list_wearable_devices(team_id=member.team_id)
+<<<<<<< HEAD
             target_dev_id = devs[0]["device_id"] if devs else "DEV-WEARABLE-CALLPLUS"
+=======
+            target_dev_id = devs[0]["device_id"] if devs else "DEV-WEARABLE-T800"
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
         cmd_id = f"CMD-{uuid.uuid4().hex[:8].upper()}"
         db.create_rescue_command(
@@ -3018,6 +3027,7 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
     return member.to_dict()
 
 
+<<<<<<< HEAD
 @app.get("/teams")
 @app.get("/operations/{operation_id}/teams")
 def list_teams_endpoint(operation_id: Optional[str] = None):
@@ -3047,6 +3057,8 @@ def list_teams_endpoint(operation_id: Optional[str] = None):
     }
 
 
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 @app.get("/watch/{member_id}")
 @app.get("/operations/{operation_id}/watch/{member_id}")
 def watch_view(member_id: str, operation_id: Optional[str] = None):
@@ -3062,28 +3074,41 @@ def watch_view(member_id: str, operation_id: Optional[str] = None):
 
     if member.status == MemberStatus.HOLD or not member.assigned_victim_id:
         return {
+<<<<<<< HEAD
             "member_id": member.member_id,
             "callsign": member.callsign,
             "status": "hold",
             "message": "Awaiting CMD leader assignment.",
+=======
+            "member_id": member.member_id, "callsign": member.callsign,
+            "status": "hold", "message": "Awaiting CMD leader assignment.",
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         }
 
     victim = next((v for v in op.config.victims if v.victim_id == member.assigned_victim_id), None)
     if victim is None:
         return {
+<<<<<<< HEAD
             "member_id": member.member_id,
             "callsign": member.callsign,
             "status": member.status.value,
             "message": "Assigned target is no longer available.",
+=======
+            "member_id": member.member_id, "callsign": member.callsign,
+            "status": member.status.value, "message": "Assigned target is no longer available.",
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         }
 
     distance_m = haversine_distance_m(member.location, victim.location)
     bearing_deg = _bearing_deg(member.location, victim.location)
 
+<<<<<<< HEAD
     # Check if rescuer has arrived at victim location (within threshold)
     if distance_m <= MEMBER_ARRIVAL_THRESHOLD_M and member.status == MemberStatus.EN_ROUTE:
         member.status = MemberStatus.ARRIVED
 
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     return {
         "member_id": member.member_id,
         "callsign": member.callsign,
@@ -5160,10 +5185,13 @@ def get_hardware_summary_endpoint(operation_id: Optional[str] = None):
     op = _get_operation_optional(operation_id)
     scenario_id = op.config.scenario_id if (op and op.config) else None
     summary = hardware_registry.get_hardware_summary(scenario_id)
+<<<<<<< HEAD
     return {
         "status": "success",
         **summary,
     }
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 # --------------------------------------------------------------------------- #
 # Isolated Real Wearable IoT & Android Companion Bridge Endpoints
 # --------------------------------------------------------------------------- #
@@ -5213,6 +5241,7 @@ class WearableTelemetryRequest(BaseModel):
     session_id: Optional[str] = None
 
 
+<<<<<<< HEAD
 class SetWearableModeRequest(BaseModel):
     mode: str  # "SIMULATION" or "REAL_HARDWARE"
 
@@ -5236,6 +5265,8 @@ def set_wearable_mode_endpoint(req: SetWearableModeRequest):
     }
 
 
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 @app.get("/api/wearable/devices")
 def list_wearable_devices_endpoint(team_id: Optional[str] = None):
     devices = db.list_wearable_devices(team_id=team_id)
@@ -5252,11 +5283,14 @@ def get_wearable_device_endpoint(device_id: str):
 
 @app.post("/api/wearable/assign")
 def assign_wearable_endpoint(req: AssignWearableRequest):
+<<<<<<< HEAD
     if "T800" in req.device_id.upper():
         raise HTTPException(
             status_code=400,
             detail="Device T800Ultra is unsupported and obsolete. System uses Wave Call Plus (CALLPLUS_7F1B) only.",
         )
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     global_wearable_gateway.bind_team_to_device(req.team_id, req.device_id)
     db.assign_wearable_device_to_team(req.device_id, req.team_id)
     device = db.get_wearable_device(req.device_id)
@@ -5269,11 +5303,14 @@ def assign_wearable_endpoint(req: AssignWearableRequest):
 
 @app.post("/api/wearable/diagnostics/{device_id}")
 def run_wearable_diagnostics_endpoint(device_id: str):
+<<<<<<< HEAD
     if "T800" in device_id.upper():
         raise HTTPException(
             status_code=400,
             detail="Device T800Ultra is unsupported and obsolete. System uses Wave Call Plus (CALLPLUS_7F1B) only.",
         )
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     device = db.get_wearable_device(device_id)
     if not device:
         raise HTTPException(status_code=404, detail=f"Device '{device_id}' not found")
@@ -5281,6 +5318,7 @@ def run_wearable_diagnostics_endpoint(device_id: str):
     return {"status": "success", "device_id": device_id, "diagnostics": diag}
 
 
+<<<<<<< HEAD
 @app.get("/api/wearable/capabilities")
 def get_wearable_capabilities_endpoint(device_id: str = "DEV-WEARABLE-CALLPLUS"):
     if "T800" in device_id.upper():
@@ -5326,12 +5364,15 @@ def disconnect_wearable_endpoint():
     return {"status": "success", "message": msg, "state": manager.get_state()}
 
 
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 @app.get("/api/wearable/commands/active")
 def get_active_wearable_command_endpoint(
     team_id: Optional[str] = None,
     device_id: Optional[str] = None,
     member_id: Optional[str] = None,
 ):
+<<<<<<< HEAD
     if device_id and "T800" in device_id.upper():
         raise HTTPException(
             status_code=400,
@@ -5368,14 +5409,27 @@ def get_active_wearable_command_endpoint(
             ]:
                 latest_cmd = c
                 break
+=======
+    cmd = global_wearable_gateway.get_active_command_for_team_or_device(
+        team_id=team_id, device_id=device_id, member_id=member_id
+    )
+    if not cmd:
+        # Check DB for active commands
+        cmds = db.list_rescue_commands(team_id=team_id, target_device_id=device_id, limit=1)
+        if cmds and cmds[0].get("status") in ["ASSIGNED", "DELIVERED", "GO", "EN_ROUTE", "ARRIVED"]:
+            cmd = cmds[0]
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
     return {
         "status": "success",
         "has_active_command": bool(cmd),
         "command": cmd,
+<<<<<<< HEAD
         "latest_assigned_member_id": latest_cmd.get("member_id") if latest_cmd else None,
         "latest_assigned_command_id": latest_cmd.get("command_id") if latest_cmd else None,
         "latest_assigned_team_id": latest_cmd.get("team_id") if latest_cmd else None,
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         "message": "Active rescue assignment retrieved." if cmd else "No active command for target device.",
     }
 
@@ -5451,6 +5505,7 @@ def update_wearable_command_status_endpoint(
 @app.post("/api/wearable/bridge/heartbeat")
 @app.post("/api/bridge/sync")
 def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
+<<<<<<< HEAD
     if req.watch_device_id and "T800" in req.watch_device_id.upper():
         raise HTTPException(
             status_code=400,
@@ -5463,6 +5518,12 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
         )
 
     watch_dev_id = "DEV-WEARABLE-CALLPLUS"
+=======
+    watch_dev_id = req.watch_device_id
+    if not watch_dev_id:
+        bound = global_wearable_gateway.team_bindings.get(req.team_id)
+        watch_dev_id = bound or ("DEV-WEARABLE-CALLPLUS" if req.team_id in ("RESCUE-2", "BRAVO") else "DEV-WEARABLE-T800")
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
     session = db.register_or_update_bridge_session(
         session_id=req.session_id,
@@ -5472,8 +5533,13 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
         bluetooth_state=req.bluetooth_state or "ENABLED",
         watch_connected=bool(req.watch_connected),
         watch_device_id=watch_dev_id,
+<<<<<<< HEAD
         watch_mac=req.watch_mac or "CB:4E:FD:EE:7F:1B",
         watch_model=req.watch_model or "Wave Call Plus",
+=======
+        watch_mac=req.watch_mac or ("CB:4E:FD:EE:7F:1B" if "CALLPLUS" in watch_dev_id else "70:20:33:14:11:66"),
+        watch_model=req.watch_model,
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         gps_available=bool(req.gps_available),
         location_source=req.location_source or "PHONE_GPS",
         latitude=req.latitude,
@@ -5493,6 +5559,7 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
             session_id=req.session_id,
         )
 
+<<<<<<< HEAD
     active_cmd = global_wearable_gateway.get_active_command_for_team_or_device(
         team_id=req.team_id, device_id=watch_dev_id if not req.member_id else None, member_id=req.member_id
     )
@@ -5521,6 +5588,10 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
     pending_commands = [active_cmd] if active_cmd else db.list_rescue_commands(
         team_id=req.team_id, member_id=req.member_id, status="ASSIGNED", limit=5
     )
+=======
+    active_cmd = global_wearable_gateway.get_active_command_for_team_or_device(team_id=req.team_id, device_id=watch_dev_id)
+    pending_commands = [active_cmd] if active_cmd else db.list_rescue_commands(team_id=req.team_id, status="ASSIGNED", limit=5)
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
     return {
         "status": "success",

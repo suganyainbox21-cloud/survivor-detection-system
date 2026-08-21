@@ -1439,7 +1439,11 @@ def update_job_assignment_status(
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
         updates = ["status = ?", "updated_at = ?"]
+<<<<<<< HEAD
         params: list[Any] = [status, now_ts]
+=======
+        params = [status, now_ts]
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if progress_pct is not None:
             updates.append("progress_pct = ?")
             params.append(progress_pct)
@@ -1687,7 +1691,11 @@ def resolve_active_alert(alert_key: str, db_path: Optional[str] = None) -> bool:
 def get_sensor_history(session_id: str, victim_id: Optional[str] = None, sensor_type: Optional[str] = None, limit: int = 100, db_path: Optional[str] = None) -> list[dict]:
     with _connect(db_path) as conn:
         query = "SELECT * FROM sensor_readings WHERE session_id = ?"
+<<<<<<< HEAD
         params: list[Any] = [session_id]
+=======
+        params = [session_id]
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if victim_id:
             query += " AND victim_id = ?"
             params.append(victim_id)
@@ -2213,7 +2221,11 @@ def log_landslide_reading(
                 raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_landslide_readings_batch(
@@ -2358,7 +2370,11 @@ def log_camera_reading(
                 lat, lng, raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_camera_readings_batch(
@@ -2498,7 +2514,11 @@ def log_thermal_reading(
                 stat, h_score, lat, lng, raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_thermal_readings_batch(
@@ -2670,7 +2690,11 @@ def log_rainfall_reading(
                 lat, lng, alt, raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_rainfall_readings_batch(
@@ -2786,7 +2810,11 @@ def log_temperature_reading(
         rid = r_dict.get("reading_id", f"TMP-{uuid.uuid4().hex[:8]}")
         sid = r_dict.get("sensor_id", "ENV-TEMP-01")
         did = r_dict.get("device_id", "DEV-TEMP-01")
+<<<<<<< HEAD
         temp_c = float(r_dict.get("temperature_c", r_dict.get("ambient_temp_c", 150.0)))
+=======
+        temp_c = float(r_dict.get("temperature_c", r_dict.get("ambient_temp_c", 15.0)))
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         ambient_c = float(r_dict.get("ambient_temp_c", temp_c))
         unit = r_dict.get("unit", "°C")
         roc = float(r_dict.get("rate_of_change", 0.0))
@@ -2824,7 +2852,11 @@ def log_temperature_reading(
                 raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_temperature_reading(
@@ -2963,7 +2995,11 @@ def log_humidity_reading(
                 raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_humidity_reading(
@@ -3111,7 +3147,11 @@ def log_water_level_reading(
                 raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_water_level_reading(
@@ -3260,7 +3300,11 @@ def log_gps_reading(
                 scenario_id, entity_type, entity_id, raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_gps_reading(
@@ -3328,6 +3372,42 @@ def get_gps_trail(
         return [dict(r) for r in reversed(rows)]
 
 
+<<<<<<< HEAD
+=======
+def get_gps_analytics(
+    session_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> dict:
+    """Compute aggregate analytics for GPS positioning, satellites, accuracy, and kinematics."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM gps_readings WHERE 1=1"
+        params = []
+        if session_id:
+            query += " AND session_id = ?"
+            params.append(session_id)
+
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+        total_readings = len(rows)
+        accuracies = [r.get("accuracy_m", 2.5) for r in rows if r.get("accuracy_m") is not None]
+        speeds = [r.get("speed_mps", 0.0) for r in rows if r.get("speed_mps") is not None]
+        sats = [r.get("satellites", 12) for r in rows if r.get("satellites") is not None]
+
+        avg_acc = (sum(accuracies) / len(accuracies)) if accuracies else 2.5
+        trail = []
+        for r in rows:
+            trail.append({
+                "latitude": r["latitude"],
+                "longitude": r["longitude"],
+                "lat": r["latitude"],
+                "lon": r["longitude"],
+                "altitude_m": r["altitude_m"],
+                "speed_mps": r["speed_mps"],
+                "timestamp": r["timestamp"],
+            })
+        return list(reversed(trail))
+
+
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 def get_gps_analytics(session_id: Optional[str] = None, db_path: Optional[str] = None) -> dict:
     """Compute summary kinematic and accuracy statistics for GPS readings."""
     with _connect(db_path) as conn:
@@ -3501,7 +3581,11 @@ def log_camera_reading(
                 lat, lon, raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_camera_reading(
@@ -3657,7 +3741,11 @@ def log_thermal_reading(
                 str(status), hscore, lat, lon, raw_json, meta_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_thermal_reading(
@@ -3784,7 +3872,11 @@ def log_rejected_reading(
                 reason, raw_json, ts
             )
         )
+<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
+=======
+        return cur.lastrowid
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_rejected_readings(
@@ -4044,29 +4136,54 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         ("command_type", "TEXT DEFAULT 'GO_TO_LOCATION'"), ("command_text", "TEXT"),
         ("target_device_id", "TEXT"), ("location_source", "TEXT DEFAULT 'PHONE_GPS'"),
         ("status", "TEXT DEFAULT 'ASSIGNED'"), ("delivery_error", "TEXT"),
+<<<<<<< HEAD
         ("watch_delivery_status", "TEXT DEFAULT 'PENDING'"),
         ("bridge_sent_at", "TEXT"), ("phone_notification_posted_at", "TEXT"),
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         ("created_at", "TEXT"), ("delivered_at", "TEXT"), ("acknowledged_at", "TEXT"), ("completed_at", "TEXT"),
     ]:
         if col not in existing_cmd_cols:
             conn.execute(f"ALTER TABLE rescue_commands ADD COLUMN {col} {ctype}")
 
+<<<<<<< HEAD
     # Clean up obsolete T800 Ultra devices from database if present
     conn.execute("DELETE FROM wearable_devices WHERE device_id = 'DEV-WEARABLE-T800' OR device_name LIKE '%T800%' OR model LIKE '%T800%'")
 
     # Seed default physical Wave Call Plus device if absent
+=======
+    # Seed default physical devices if absent
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     count = conn.execute("SELECT COUNT(*) AS c FROM wearable_devices").fetchone()["c"]
     if count == 0:
         now = _now()
         conn.execute("""
             INSERT OR IGNORE INTO wearable_devices (
                 device_id, device_name, model, bluetooth_name, mac_address,
+<<<<<<< HEAD
+=======
+                hardware_id, firmware_version, software_version, assigned_team,
+                location_source, connection_status, battery_pct, last_seen
+            ) VALUES (
+                'DEV-WEARABLE-T800', 'T800ultra', 'T800Ultra', 'T800Ultra', '70:20:33:14:11:66',
+                'LY737(G)', 'V18170', 'V18170', 'RESCUE-1',
+                'PHONE_GPS', 'DISCONNECTED', 100.0, ?
+            )
+        """, (now,))
+        conn.execute("""
+            INSERT OR IGNORE INTO wearable_devices (
+                device_id, device_name, model, bluetooth_name, mac_address,
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
                 serial_number, software_version, firmware_version, hardware_id,
                 assigned_team, location_source, connection_status, battery_pct, last_seen
             ) VALUES (
                 'DEV-WEARABLE-CALLPLUS', 'Wave Call Plus', 'Wave Call Plus', 'CALLPLUS_7F1B', 'CB:4E:FD:EE:7F:1B',
                 '230105502503539', '6.4.3582.28', '6.4.3582.28', 'Wave Call Plus (230105502503539)',
+<<<<<<< HEAD
                 'RESCUE-1', 'PHONE_GPS', 'DISCONNECTED', 100.0, ?
+=======
+                'RESCUE-2', 'PHONE_GPS', 'DISCONNECTED', 100.0, ?
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
             )
         """, (now,))
 
@@ -4157,7 +4274,10 @@ def create_rescue_command(
     command_text: Optional[str] = None,
     target_device_id: Optional[str] = None,
     location_source: str = "PHONE_GPS",
+<<<<<<< HEAD
     watch_delivery_status: str = "PENDING",
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     mission_id: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> dict:
@@ -4189,14 +4309,23 @@ def create_rescue_command(
                 destination_latitude, destination_longitude, destination_altitude_m,
                 destination_label, latitude, longitude, altitude_m, location_label,
                 priority, command_type, command_text, target_device_id,
+<<<<<<< HEAD
                 location_source, status, watch_delivery_status, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?, ?)
+=======
+                location_source, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?)
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         """, (
             command_id, effective_mission_id, scenario_id, team_id, member_id, victim_id,
             destination_latitude, destination_longitude, destination_altitude_m,
             destination_label, destination_latitude, destination_longitude, destination_altitude_m, destination_label,
             priority, command_type, command_text, target_device_id,
+<<<<<<< HEAD
             location_source, watch_delivery_status, now
+=======
+            location_source, now
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         ))
         row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
         return dict(row) if row else {}
@@ -4204,7 +4333,10 @@ def create_rescue_command(
 
 def list_rescue_commands(
     team_id: Optional[str] = None,
+<<<<<<< HEAD
     member_id: Optional[str] = None,
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     target_device_id: Optional[str] = None,
     status: Optional[str] = None,
     limit: int = 20,
@@ -4217,9 +4349,12 @@ def list_rescue_commands(
         if team_id:
             query += " AND team_id = ?"
             params.append(team_id)
+<<<<<<< HEAD
         if member_id:
             query += " AND member_id = ?"
             params.append(member_id)
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if target_device_id:
             query += " AND target_device_id = ?"
             params.append(target_device_id)
@@ -4242,7 +4377,10 @@ def update_rescue_command_status(
     command_id: str,
     status: str,
     delivery_error: Optional[str] = None,
+<<<<<<< HEAD
     watch_delivery_status: Optional[str] = None,
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     db_path: Optional[str] = None,
 ) -> Optional[dict]:
     with _connect(db_path) as conn:
@@ -4250,6 +4388,7 @@ def update_rescue_command_status(
         now = _now()
         updates = ["status = ?"]
         params = [status]
+<<<<<<< HEAD
         if status == "SENT_TO_BRIDGE":
             updates.append("bridge_sent_at = ?")
             params.append(now)
@@ -4262,6 +4401,9 @@ def update_rescue_command_status(
             updates.append("watch_delivery_status = ?")
             params.append(watch_delivery_status or "WATCH_DELIVERY_UNCONFIRMED")
         elif status in ["DELIVERED", "ACCEPTED"]:
+=======
+        if status in ["DELIVERED", "ACCEPTED"]:
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
             updates.append("delivered_at = ?")
             params.append(now)
         elif status == "ACKNOWLEDGED":
@@ -4270,9 +4412,12 @@ def update_rescue_command_status(
         elif status in ["COMPLETED", "RESCUED", "ARRIVED"]:
             updates.append("completed_at = ?")
             params.append(now)
+<<<<<<< HEAD
         if watch_delivery_status and status not in ["SENT_TO_BRIDGE", "PHONE_NOTIFICATION_POSTED"]:
             updates.append("watch_delivery_status = ?")
             params.append(watch_delivery_status)
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if delivery_error:
             updates.append("delivery_error = ?")
             params.append(delivery_error)

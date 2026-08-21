@@ -1161,6 +1161,7 @@
   // Idle / Fallback State
   // ------------------------------------------------------------------ //
 
+<<<<<<< HEAD
   // ------------------------------------------------------------------ //
   // Smartwatch Hardware Telemetry (Wave Call Plus)
   // ------------------------------------------------------------------ //
@@ -1187,11 +1188,26 @@
     } catch (e) {
       // Offline fallback
     }
+=======
+  function renderIdleState(e) {
+    const notRunning = e instanceof ApiError && e.status === 409;
+    const msg = notRunning
+      ? "Waiting for active scenario — launch one from the Dashboard or Testing Console."
+      : `Backend connection offline (${state.apiBase}). Ensure server is running.`;
+
+    if (el.headerScenario) el.headerScenario.textContent = "— STANDBY —";
+    if (el.statusMessage) el.statusMessage.textContent = msg;
+    if (el.victimTabs) el.victimTabs.innerHTML = `<span class="empty-note" style="font-size: 11px; padding: 0;">${escapeHtml(msg)}</span>`;
+    if (el.systemStatusText) el.systemStatusText.textContent = "SYSTEM STANDBY";
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   }
 
   // Initialize
   setupEventListeners();
   poll();
+<<<<<<< HEAD
   pollWatchHardware();
   setInterval(pollWatchHardware, 5000);
+=======
+>>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 })();
