@@ -77,6 +77,7 @@ from models import (
     WaterLevelReading,
 )
 from scenarios_master import DISASTER_SCENARIOS, get_scenario_by_id
+from scenario_sensor_profiles import get_scenario_sensor_profile, SensorRole
 import db
 
 

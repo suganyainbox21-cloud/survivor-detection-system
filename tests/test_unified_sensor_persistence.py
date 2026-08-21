@@ -9,7 +9,9 @@ import math
 import pytest
 from fastapi.testclient import TestClient
 
+# pyrefly: ignore [missing-import]
 import db
+# pyrefly: ignore [missing-import]
 from models import (
     SensorType,
     SensorReading,
@@ -29,6 +31,7 @@ from models import (
     HumidityReading,
     GPSReading,
 )
+# pyrefly: ignore [missing-import]
 from api import app, operations, ScenarioState
 
 
@@ -83,12 +86,14 @@ def test_sensor_validator_rejects_nan_and_inf():
     r_nan = SensorReading(sensor_type=SensorType.HEART_RATE_RADAR, value=float("nan"), unit="bpm", location=loc)
     valid, err = SensorValidator.validate_reading(r_nan)
     assert valid is False
+    # pyrefly: ignore [not-iterable]
     assert "NaN or Infinite" in err
     assert r_nan.validate() is False
 
     r_inf = SensorReading(sensor_type=SensorType.TEMPERATURE, value=float("inf"), unit="°C", location=loc)
     valid, err = SensorValidator.validate_reading(r_inf)
     assert valid is False
+    # pyrefly: ignore [not-iterable]
     assert "NaN or Infinite" in err
 
 
@@ -100,12 +105,14 @@ def test_sensor_validator_rejects_out_of_bounds():
     r_neg_hr = SensorReading(sensor_type=SensorType.HEART_RATE_RADAR, value=-10.0, unit="bpm", location=loc)
     valid, err = SensorValidator.validate_reading(r_neg_hr)
     assert valid is False
+    # pyrefly: ignore [not-iterable]
     assert "violates non-negative requirement" in err
 
     # Out of range humidity > 100%
     r_bad_hum = SensorReading(sensor_type=SensorType.HUMIDITY, value=140.0, unit="%", location=loc)
     valid, err = SensorValidator.validate_reading(r_bad_hum)
     assert valid is False
+    # pyrefly: ignore [not-iterable]
     assert "out of physical range" in err
 
     # Out of range pressure
@@ -117,6 +124,7 @@ def test_sensor_validator_rejects_out_of_bounds():
     r_bad_conf = SensorReading(sensor_type=SensorType.PIR_MOTION, value=1.0, unit="state", location=loc, confidence=1.5)
     valid, err = SensorValidator.validate_reading(r_bad_conf)
     assert valid is False
+    # pyrefly: ignore [not-iterable]
     assert "Confidence" in err
 
 

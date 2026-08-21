@@ -487,6 +487,7 @@
 
   const MAP_SIZE = 600;          // svg viewBox units
   const MAP_METERS_SPAN = 180;   // meters shown edge-to-edge (site spans ~70-100m)
+  const MAP_SAFE_MARGIN = 22;    // safe pixel margin from viewport edges
 
   function metersPerDegLon(latDeg) {
     return METERS_PER_DEG_LAT * Math.cos((latDeg * Math.PI) / 180);
@@ -513,6 +514,92 @@
 
   function locToSvg(loc) {
     return metersToSvg(toLocalMeters(loc));
+  }
+
+  function clamp(val, min, max) {
+    return Math.min(Math.max(val, min), max);
+  }
+
+  // Disperse markers that fall very close to each other on screen
+  function disperseMarkers(items, radiusThreshold = 22) {
+    const minX = MAP_SAFE_MARGIN, maxX = MAP_SIZE - MAP_SAFE_MARGIN;
+    const minY = MAP_SAFE_MARGIN, maxY = MAP_SIZE - MAP_SAFE_MARGIN;
+
+    const markers = items.map(item => {
+      const raw = locToSvg(item.location || SITE_ORIGIN);
+      const clampedX = clamp(raw.x, minX, maxX);
+      const clampedY = clamp(raw.y, minY, maxY);
+      return {
+        ...item,
+        rawX: raw.x,
+        rawY: raw.y,
+        clampedX,
+        clampedY,
+        renderX: clampedX,
+        renderY: clampedY,
+        isOffset: false,
+      };
+    });
+
+    // Group close markers into clusters
+    const visited = new Set();
+    for (let i = 0; i < markers.length; i++) {
+      if (visited.has(i)) continue;
+      const cluster = [i];
+      visited.add(i);
+
+      for (let j = i + 1; j < markers.length; j++) {
+        if (visited.has(j)) continue;
+        const dx = markers[i].clampedX - markers[j].clampedX;
+        const dy = markers[i].clampedY - markers[j].clampedY;
+        if (Math.hypot(dx, dy) < radiusThreshold) {
+          cluster.push(j);
+          visited.add(j);
+        }
+      }
+
+      if (cluster.length > 1) {
+        let avgX = 0, avgY = 0;
+        for (const idx of cluster) {
+          avgX += markers[idx].clampedX;
+          avgY += markers[idx].clampedY;
+        }
+        avgX /= cluster.length;
+        avgY /= cluster.length;
+
+        const spreadRadius = 14 + Math.min(cluster.length * 2.5, 18);
+        cluster.forEach((idx, k) => {
+          const angle = (k * 2 * Math.PI) / cluster.length - Math.PI / 2;
+          const nx = clamp(avgX + spreadRadius * Math.cos(angle), minX, maxX);
+          const ny = clamp(avgY + spreadRadius * Math.sin(angle), minY, maxY);
+          markers[idx].renderX = nx;
+          markers[idx].renderY = ny;
+          if (Math.hypot(nx - markers[idx].rawX, ny - markers[idx].rawY) > 5) {
+            markers[idx].isOffset = true;
+          }
+        });
+      }
+    }
+
+    return markers;
+  }
+
+  function getSmartLabelAttrs(x, y) {
+    const flipX = x > 380 || x > (MAP_SIZE - 110);
+    const xOffset = flipX ? -14 : 14;
+    const textAnchor = flipX ? "end" : "start";
+    let yOffset = 4;
+    let dominantBaseline = "middle";
+
+    if (y < 24) {
+      yOffset = 16;
+      dominantBaseline = "hanging";
+    } else if (y > MAP_SIZE - 24) {
+      yOffset = -12;
+      dominantBaseline = "auto";
+    }
+
+    return { xOffset, yOffset, textAnchor, dominantBaseline };
   }
 
   function svgEl(tag, attrs) {
@@ -589,18 +676,35 @@
 
     const pinsLayer = svgEl("g", { id: "pinsLayer" });
 
-    for (const v of state.victims) {
+    // Disperse and clamp all victims within viewport boundaries
+    const dispersedVictims = disperseMarkers(state.victims);
+
+    for (const v of dispersedVictims) {
       const q = triageByVictim[v.victim_id];
       const triageClass = q ? q.triage_class : "NO_VITAL_SIGNS";
       const color = TRIAGE_COLORS[triageClass] || TRIAGE_COLORS.NO_VITAL_SIGNS;
-      const pt = locToSvg(v.location);
       const isSelected = v.victim_id === state.selectedVictimId;
       const isUrgent = triageClass === "HIGH";
       const isOffline = !v.sensor_node_online;
 
+      // Draw dashed connector line if pin was shifted due to collision
+      if (v.isOffset && Math.hypot(v.renderX - v.clampedX, v.renderY - v.clampedY) > 3) {
+        pinsLayer.appendChild(svgEl("line", {
+          class: "pin-leader-line",
+          x1: v.clampedX,
+          y1: v.clampedY,
+          x2: v.renderX,
+          y2: v.renderY,
+          stroke: color,
+          "stroke-width": 1,
+          "stroke-dasharray": "2,2",
+          opacity: 0.6,
+        }));
+      }
+
       const pin = svgEl("g", {
         class: `pin${isSelected ? " is-selected" : ""}${isUrgent ? " is-urgent" : ""}`,
-        transform: `translate(${pt.x}, ${pt.y})`,
+        transform: `translate(${v.renderX}, ${v.renderY})`,
         tabindex: "0",
         role: "button",
         "aria-label": `Victim ${v.victim_id}, ${TRIAGE_LABELS[triageClass] || triageClass}`,
@@ -613,7 +717,16 @@
       pin.appendChild(svgEl("circle", {
         class: "pin-core", r: 6, fill: isOffline ? "#2a3532" : color,
       }));
-      const label = svgEl("text", { class: "pin-label", x: 14, y: 4 });
+
+      // Smart label placement to ensure labels never escape viewport boundaries
+      const lblAttrs = getSmartLabelAttrs(v.renderX, v.renderY);
+      const label = svgEl("text", {
+        class: "pin-label",
+        x: lblAttrs.xOffset,
+        y: lblAttrs.yOffset,
+        "text-anchor": lblAttrs.textAnchor,
+        "dominant-baseline": lblAttrs.dominantBaseline,
+      });
       label.textContent = v.victim_id;
       pin.appendChild(label);
 
@@ -627,30 +740,35 @@
 
     svg.appendChild(pinsLayer);
 
-    // Step 27: tracked team-member markers (CMD-leader live data) + path to
-    // each member's assigned victim, replacing the old single RESCUE-1
-    // dispatch-sim marker.
-    for (const m of state.teamMembers) {
-      if (m.status === "hold" || !m.location) continue;
-      const teamPt = locToSvg(m.location);
+    // Tracked team-member markers + path to assigned victim
+    const validMembers = state.teamMembers.filter(m => m.status !== "hold" && m.location);
+    const dispersedMembers = disperseMarkers(validMembers, 24);
 
+    for (const m of dispersedMembers) {
       if (m.assigned_victim_id) {
-        const targetVictim = state.victims.find(v => v.victim_id === m.assigned_victim_id);
+        const targetVictim = dispersedVictims.find(v => v.victim_id === m.assigned_victim_id);
         if (targetVictim) {
-          const targetPt = locToSvg(targetVictim.location);
           svg.appendChild(svgEl("line", {
             class: "team-path",
-            x1: teamPt.x, y1: teamPt.y, x2: targetPt.x, y2: targetPt.y,
+            x1: m.renderX, y1: m.renderY, x2: targetVictim.renderX, y2: targetVictim.renderY,
           }));
         }
       }
 
-      const teamGroup = svgEl("g", { transform: `translate(${teamPt.x}, ${teamPt.y})` });
+      const teamGroup = svgEl("g", { transform: `translate(${m.renderX}, ${m.renderY})` });
       teamGroup.appendChild(svgEl("path", {
         class: "team-marker-body",
         d: "M 0 -9 L 8 7 L -8 7 Z",
       }));
-      const teamLabel = svgEl("text", { class: "team-marker-label", x: 11, y: 4 });
+
+      const teamLblAttrs = getSmartLabelAttrs(m.renderX, m.renderY);
+      const teamLabel = svgEl("text", {
+        class: "team-marker-label",
+        x: teamLblAttrs.xOffset,
+        y: teamLblAttrs.yOffset,
+        "text-anchor": teamLblAttrs.textAnchor,
+        "dominant-baseline": teamLblAttrs.dominantBaseline,
+      });
       teamLabel.textContent = m.callsign || m.member_id;
       teamGroup.appendChild(teamLabel);
       svg.appendChild(teamGroup);
@@ -658,6 +776,15 @@
 
     renderMapLegend();
   }
+
+  // Debounced window resize handler for responsive map re-rendering
+  let resizeDebounce = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeDebounce);
+    resizeDebounce = setTimeout(() => {
+      if (state.victims.length) renderMap();
+    }, 150);
+  });
 
   function renderMapLegend() {
     el.mapLegend.innerHTML = "";

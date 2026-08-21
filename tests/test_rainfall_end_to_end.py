@@ -21,8 +21,11 @@ Includes complete regression coverage for the 10 canonical test cases:
 
 import pytest
 from fastapi.testclient import TestClient
+# pyrefly: ignore [missing-import]
 from api import app
+# pyrefly: ignore [missing-import]
 import db
+# pyrefly: ignore [missing-import]
 from models import RainfallClassification, RiskLevel, SensorType
 
 

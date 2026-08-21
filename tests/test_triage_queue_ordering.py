@@ -12,7 +12,9 @@ import random
 
 import pytest
 
+# pyrefly: ignore [missing-import]
 from models import SensorType
+# pyrefly: ignore [missing-import]
 from fusion_engine import fuse_victim, rank_victims, TriageClass, HazardContext
 from tests.conftest import make_reading
 

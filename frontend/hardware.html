@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RIDGEWATCH — Hardware Visualization</title>
+<title>RIDGEWATCH — Hardware &amp; Sensor Status</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -13,6 +13,7 @@
 
 <div class="app-shell">
 
+  <!-- SIDEBAR NAVIGATION -->
   <aside class="sidebar">
     <div class="sidebar-brand">
       <span class="brand-mark" aria-hidden="true">▲</span>
@@ -23,13 +24,14 @@
     </div>
     <nav class="sidebar-nav">
       <a href="index.html" class="sidebar-link">📡 <span>Dashboard</span></a>
+      <a href="visual.html" class="sidebar-link">🌐 <span>Visual 3D</span></a>
       <a href="hardware.html" class="sidebar-link is-active">🔧 <span>Hardware</span></a>
       <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
       <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
       <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
       <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
       <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
-      <a href="analytics.html" class="sidebar-link">📊 <span>Analytics</span></a>
+      <a href="analytics.html" class="sidebar-link">📈 <span>Analytics</span></a>
       <a href="scenarios.html" class="sidebar-link">🗺️ <span>Scenarios</span></a>
       <a href="victims.html" class="sidebar-link">🧍 <span>Victims</span></a>
       <a href="teams.html" class="sidebar-link">🚁 <span>Teams</span></a>
@@ -38,144 +40,295 @@
       <span class="sidebar-foot-avatar" aria-hidden="true">R</span>
       <div class="sidebar-foot-text">
         <span class="sidebar-foot-name">RidgeWatch Ops</span>
-        <span class="sidebar-foot-role">Demo build · v1.0</span>
+        <span class="sidebar-foot-role">Hardware Instrumentation</span>
       </div>
     </div>
   </aside>
 
   <div class="main-content hardware-console">
 
-  <!-- ============================================================ -->
-  <!-- HEADER / CONTROL BAR                                          -->
-  <!-- ============================================================ -->
-  <header class="topbar">
-    <div class="site-tag">
-      <span class="site-tag-label">VIEW</span>
-      <span class="site-tag-value">Hardware Pipeline · Sensor → Edge → Rescue</span>
+    <!-- 1. COMPACT TOPBAR & HARDWARE HEADER -->
+    <header class="topbar hw-topbar">
+      <div class="site-tag">
+        <span class="site-tag-label">HARDWARE MONITORING</span>
+        <span class="site-tag-value">Hardware &amp; Sensor Status</span>
+      </div>
+      
+      <div class="hw-header-meta">
+        <div class="hw-system-status-badge" id="hwSystemStatusBadge">
+          <span class="hw-status-dot-pulse"></span>
+          <span id="hwSystemStatusText">SYSTEM ONLINE</span>
+        </div>
+        <div class="hw-meta-pill" title="Total Sensor Channels">
+          <span class="hw-pill-icon">📡</span>
+          <span class="hw-pill-label">Sensors:</span>
+          <strong id="hwHeaderTotal">18</strong>
+        </div>
+        <div class="hw-meta-pill is-online" title="Online Healthy Channels">
+          <span class="hw-pill-icon">●</span>
+          <span class="hw-pill-label">Online:</span>
+          <strong id="hwHeaderOnline">18</strong>
+        </div>
+        <div class="hw-meta-pill is-alerts" title="Active Hazard Warnings">
+          <span class="hw-pill-icon">🚨</span>
+          <span class="hw-pill-label">Warnings:</span>
+          <strong id="hwHeaderAlerts">0</strong>
+        </div>
+        <div class="hw-meta-pill is-degraded" id="hwHeaderDegradedPill" title="Degraded / Offline Sensors">
+          <span class="hw-pill-icon">⚠️</span>
+          <span class="hw-pill-label">Critical:</span>
+          <strong id="hwHeaderDegraded">0</strong>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <input type="text" class="topbar-search" placeholder="Search…" disabled>
+        <span class="topbar-bell" aria-hidden="true">🔔</span>
+        <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
+      </div>
+    </header>
+
+    <!-- 2. SENSOR SUMMARY KPI CARDS -->
+    <section class="hw-summary-grid">
+      <div class="hw-kpi-card">
+        <div class="hw-kpi-title">Total Modalities</div>
+        <div class="hw-kpi-val" id="hwKpiTotal">18</div>
+        <div class="hw-kpi-sub">Hardware Channels</div>
+      </div>
+      <div class="hw-kpi-card hw-kpi-online">
+        <div class="hw-kpi-title">Online &amp; Healthy</div>
+        <div class="hw-kpi-val" id="hwKpiOnline">18</div>
+        <div class="hw-kpi-sub">Telemetry Active</div>
+      </div>
+      <div class="hw-kpi-card hw-kpi-primary">
+        <div class="hw-kpi-title">Primary (Scenario)</div>
+        <div class="hw-kpi-val" id="hwKpiActive">—</div>
+        <div class="hw-kpi-sub" id="hwKpiActiveSub">High Priority Evidence</div>
+      </div>
+      <div class="hw-kpi-card hw-kpi-supporting">
+        <div class="hw-kpi-title">Supporting / Standby</div>
+        <div class="hw-kpi-val" id="hwKpiStandby">—</div>
+        <div class="hw-kpi-sub" id="hwKpiStandbySub">Corroborating / Nominal</div>
+      </div>
+      <div class="hw-kpi-card hw-kpi-alerts" id="hwKpiAlertsCard">
+        <div class="hw-kpi-title">Hazard Warnings</div>
+        <div class="hw-kpi-val" id="hwKpiAlerts">0</div>
+        <div class="hw-kpi-sub">Threshold Alerts</div>
+      </div>
+    </section>
+
+    <!-- 4. CONTROLS BAR: VICTIM NODE SELECTOR + FILTER PILLS + SEARCH + VIEW TOGGLE -->
+    <section class="hw-controls-bar">
+      <div class="hw-node-selector-wrap">
+        <span class="hw-control-label">Node:</span>
+        <div id="hwVictimTabs" class="hw-victim-tabs-compact">
+          <p class="empty-note" style="margin: 0; font-size: 11px; padding: 0;">Waiting for scenario…</p>
+        </div>
+      </div>
+
+      <div class="hw-filter-search-wrap">
+        <div class="hw-filter-pills" id="hwFilterPills">
+          <button type="button" class="hw-filter-btn is-active" data-filter="ALL">All <span class="hw-badge-cnt" id="cntFilterAll">18</span></button>
+          <button type="button" class="hw-filter-btn" data-filter="PRIMARY">Active <span class="hw-badge-cnt" id="cntFilterPrimary">0</span></button>
+          <button type="button" class="hw-filter-btn" data-filter="SUPPORTING">Supporting <span class="hw-badge-cnt" id="cntFilterSupporting">0</span></button>
+          <button type="button" class="hw-filter-btn" data-filter="STANDBY">Standby <span class="hw-badge-cnt" id="cntFilterStandby">0</span></button>
+          <button type="button" class="hw-filter-btn" data-filter="ALERTS">Warning <span class="hw-badge-cnt" id="cntFilterAlerts">0</span></button>
+          <button type="button" class="hw-filter-btn" data-filter="OFFLINE">Offline <span class="hw-badge-cnt" id="cntFilterOffline">0</span></button>
+        </div>
+
+        <div class="hw-view-toggle">
+          <button type="button" class="hw-view-btn is-active" id="btnViewGrid" title="Card Grid View">▦ Cards</button>
+          <button type="button" class="hw-view-btn" id="btnViewTable" title="Table List View">☰ Table</button>
+        </div>
+
+        <div class="hw-search-box">
+          <span class="hw-search-icon">🔍</span>
+          <input type="text" id="hwSearchInput" class="hw-search-input" placeholder="Search sensors..." autocomplete="off">
+          <button type="button" id="hwSearchClear" class="hw-search-clear" title="Clear search" hidden>✕</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. COMPACT RESPONSIVE SENSOR GRID -->
+    <main class="hw-sensor-grid-section">
+      <div id="hwSensorGrid" class="hw-sensor-grid">
+        <div class="stat-card" style="grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--ink-dim);">
+          <div style="font-size: 28px; margin-bottom: 8px;">📡</div>
+          <div style="font-weight: 700; font-size: 15px; color: var(--ink);">Connecting to Hardware Telemetry Stream…</div>
+          <div style="font-size: 12px; margin-top: 4px;">Start a scenario from the Dashboard or Testing Console to initiate real-time multi-sensor telemetry.</div>
+        </div>
+      </div>
+
+      <!-- SENSOR STATUS TABLE (TOGGLEABLE) -->
+      <div id="hwTableContainer" class="hw-table-container" hidden>
+        <table class="hw-table" id="hwSensorTable">
+          <thead>
+            <tr>
+              <th>Sensor</th>
+              <th>Value</th>
+              <th>Trend</th>
+              <th>Health</th>
+              <th>Scenario Role</th>
+              <th>Status</th>
+              <th>Interface / Port</th>
+            </tr>
+          </thead>
+          <tbody id="hwTableBody">
+            <tr>
+              <td colspan="7" style="text-align: center; color: var(--ink-dim); padding: 20px;">Awaiting telemetry…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+
+    <!-- 6. VISUAL INTELLIGENCE SECTION (RGB CAMERA & FLIR THERMAL) -->
+    <section class="hw-visual-section" id="hwVisualSection">
+      <div class="hw-visual-card">
+        <div class="hw-visual-head">
+          <div class="hw-visual-title">
+            <span>📷</span> <span>RGB OPTICAL INTELLIGENCE</span>
+          </div>
+          <span class="hw-status-indicator"><span class="hw-dot is-online"></span> <span id="hwRgbStatusText">ONLINE</span></span>
+        </div>
+        <div class="hw-visual-grid">
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Detection State</div>
+            <div class="hw-visual-stat-val" id="hwRgbDetectionState">SCANNING</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Confidence</div>
+            <div class="hw-visual-stat-val" id="hwRgbConfidence">88%</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Target Count</div>
+            <div class="hw-visual-stat-val" id="hwRgbPersonCount">1 Person</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Optical Clarity</div>
+            <div class="hw-visual-stat-val" id="hwRgbClarity">95% (Clear)</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hw-visual-card">
+        <div class="hw-visual-head">
+          <div class="hw-visual-title">
+            <span>🌡️</span> <span>FLIR LEPTON THERMAL LWIR</span>
+          </div>
+          <span class="hw-status-indicator"><span class="hw-dot is-online"></span> <span id="hwThermalStatusText">ONLINE</span></span>
+        </div>
+        <div class="hw-visual-grid">
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Human Body Temp</div>
+            <div class="hw-visual-stat-val" id="hwThermalBodyTemp">34.2 °C</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Thermal Delta (ΔT)</div>
+            <div class="hw-visual-stat-val" id="hwThermalDelta">+8.4 °C</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Heat Signatures</div>
+            <div class="hw-visual-stat-val" id="hwThermalSignatures">1 Detected</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Hotspot / Fire</div>
+            <div class="hw-visual-stat-val" id="hwThermalHotspot">None</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. SENSOR DETAIL MODAL / DRAWER (WHITE + BLUE) -->
+    <div id="hwDetailOverlay" class="hw-detail-overlay" hidden>
+      <div class="hw-detail-card" id="hwDetailCard">
+        <div class="hw-detail-head">
+          <div class="hw-detail-title">
+            <span id="hwDetailIcon">💧</span>
+            <span id="hwDetailName">Water Level Sensor</span>
+          </div>
+          <button type="button" class="hw-detail-close" id="btnDetailClose" title="Close detail view">✕</button>
+        </div>
+        <div class="hw-detail-body">
+          <div class="hw-detail-reading-box">
+            <div>
+              <div style="font-size: 10.5px; font-weight: 700; color: var(--ink-dim); text-transform: uppercase;">Current Live Value</div>
+              <div class="hw-detail-big-val" id="hwDetailBigVal">72.0 cm</div>
+            </div>
+            <div style="text-align: right;">
+              <span class="hw-status-indicator" id="hwDetailHealthBadge"><span class="hw-dot is-online"></span> ONLINE</span>
+              <div style="font-size: 11px; font-family: var(--font-mono); color: var(--ink-dim); margin-top: 4px;" id="hwDetailTrendVal">↑ RISING</div>
+            </div>
+          </div>
+
+          <div class="hw-detail-specs-grid">
+            <div class="hw-detail-spec-item">
+              <div class="hw-detail-spec-label">Scenario Role</div>
+              <div class="hw-detail-spec-val" id="hwDetailRoleVal">PRIMARY — FLOOD</div>
+            </div>
+            <div class="hw-detail-spec-item">
+              <div class="hw-detail-spec-label">Hardware Product</div>
+              <div class="hw-detail-spec-val" id="hwDetailModelVal">Submersible 316L Transducer</div>
+            </div>
+            <div class="hw-detail-spec-item">
+              <div class="hw-detail-spec-label">Bus Interface</div>
+              <div class="hw-detail-spec-val" id="hwDetailProtocolVal">4-20mA / Analog ADC (CH1)</div>
+            </div>
+            <div class="hw-detail-spec-item">
+              <div class="hw-detail-spec-label">Power Rail</div>
+              <div class="hw-detail-spec-val" id="hwDetailPowerVal">3.3V DC (Regulated)</div>
+            </div>
+            <div class="hw-detail-spec-item">
+              <div class="hw-detail-spec-label">Rate of Change</div>
+              <div class="hw-detail-spec-val" id="hwDetailRateVal">+1.2 cm/cycle</div>
+            </div>
+            <div class="hw-detail-spec-item">
+              <div class="hw-detail-spec-label">Confidence Rating</div>
+              <div class="hw-detail-spec-val" id="hwDetailConfVal">98.5%</div>
+            </div>
+          </div>
+
+          <div style="background: var(--bg-panel-raised); border: 1px solid var(--border-soft); border-radius: 6px; padding: 10px 12px;">
+            <div style="font-size: 10.5px; font-weight: 700; color: var(--ink-dim); text-transform: uppercase;">Operational Doctrine</div>
+            <div style="font-size: 11.5px; color: var(--ink); margin-top: 4px; line-height: 1.4;" id="hwDetailDoctrineVal">
+              Directly measures flood water depth. Critical indicator for inundation hazard gating.
+            </div>
+          </div>
+
+          <div id="hwDetailExtraContainer" style="display: none;"></div>
+        </div>
+      </div>
     </div>
-    <div class="topbar-right">
-      <input type="text" class="topbar-search" placeholder="Search…" disabled>
-      <span class="topbar-bell" aria-hidden="true">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></span>
-      <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
-    </div>
-  </header>
 
-  <!-- ============================================================ -->
-  <!-- MAIN LAYOUT                                                   -->
-  <!-- ============================================================ -->
-  <main class="hardware-layout">
+    <!-- 8. COLLAPSIBLE ADVANCED SECTIONS: EDGE PIPELINE & RESCUE DISPATCH -->
+    <section class="hw-advanced-section" style="margin-top: 8px;">
+      <details class="hw-details-accordion" id="hwAccordionPipeline">
+        <summary class="hw-accordion-summary">
+          <span class="hw-acc-title">⛓️ Sensor → ESP32 → Pi 5 → LoRa Edge AI Pipeline</span>
+          <span class="hw-acc-sub" id="hwPipelineSub">Click to view 5-stage edge processing diagram</span>
+        </summary>
+        <div class="hw-accordion-content">
+          <svg id="hwPipelineSvg" viewBox="0 0 1000 640" class="hw-pipeline-svg" preserveAspectRatio="xMidYMin meet" role="img" aria-label="Sensor to edge to rescue hardware pipeline"></svg>
+        </div>
+      </details>
 
-    <section class="panel hardware-victim-select">
-      <div class="panel-head">
-        <h2>Select Victim Node</h2>
-        <span class="panel-head-sub" id="hwStatusSub">— WAITING FOR SCENARIO —</span>
-      </div>
-      <div id="hwVictimTabs" class="hw-victim-tabs">
-        <p class="empty-note">No victim nodes online yet.</p>
-      </div>
+      <details class="hw-details-accordion" id="hwAccordionDispatch">
+        <summary class="hw-accordion-summary">
+          <span class="hw-acc-title">🚑 Live Rescue Team Field Status &amp; Dispatch Strip</span>
+          <span class="hw-acc-sub">Click to inspect active responder teams &amp; assignments</span>
+        </summary>
+        <div class="hw-accordion-content">
+          <div id="hwDispatchStrip" class="hw-dispatch-strip">
+            <p class="empty-note">No dispatch data yet.</p>
+          </div>
+        </div>
+      </details>
     </section>
 
-    <section class="panel hardware-pipeline">
-      <div class="panel-head">
-        <h2>Sensor → Edge → Rescue Pipeline</h2>
-        <span class="panel-head-sub" id="hwPipelineSub">live hardware readout</span>
-      </div>
-      <svg id="hwPipelineSvg" viewBox="0 0 1000 640" class="hw-pipeline-svg" preserveAspectRatio="xMidYMin meet" role="img" aria-label="Sensor to edge to rescue hardware pipeline"></svg>
-    </section>
-
-    <section class="panel hardware-dispatch">
-      <div class="panel-head">
-        <h2>Rescue Team Dispatch</h2>
-        <span class="panel-head-sub">dispatch → move → reach</span>
-      </div>
-      <div id="hwDispatchStrip" class="hw-dispatch-strip">
-        <p class="empty-note">No dispatch data yet.</p>
-      </div>
-    </section>
-
-    <!-- Geotechnical Landslide Slope Monitoring Nodes -->
-    <section class="panel hardware-geotech-panel">
-      <div class="panel-head">
-        <h2>🌱 Geotechnical Slope Telemetry Nodes (Soil Moisture + Dual Inclinometer)</h2>
-        <span class="panel-head-sub">multi-depth slope saturation &amp; angular shear telemetry</span>
-      </div>
-      <div id="hwSlopeNodesGrid" class="hw-slope-nodes-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 10px;">
-        <div class="empty-note">Awaiting slope node telemetry…</div>
-      </div>
-    </section>
-
-    <!-- Optical RGB & Long-Wave Infrared Thermal Telemetry Station -->
-    <section class="panel hardware-camera-panel" style="margin-top: 14px;">
-      <div class="panel-head">
-        <h2>📷 Multi-Spectral Visual &amp; Thermal Telemetry Station (RGB + LWIR Infrared)</h2>
-        <span class="panel-head-sub" id="hwCameraThermalSub">optical visibility · infrared heat signature · cross-sensor correlation</span>
-      </div>
-      <div id="hwCameraThermalGrid" class="hw-camera-thermal-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-top: 10px;">
-        <div class="empty-note">Awaiting camera and thermal telemetry…</div>
-      </div>
-    </section>
-
-    <!-- Dedicated Meteorological Rainfall Precipitation Station -->
-    <section class="panel hardware-rainfall-panel" style="margin-top: 14px;">
-      <div class="panel-head">
-        <h2>🌧️ Meteorological Precipitation Station (Optical Rain Gauge / Tipping Bucket)</h2>
-        <span class="panel-head-sub" id="hwRainfallSub">intensity rate · cumulative volume · compound hazard telemetry</span>
-      </div>
-      <div id="hwRainfallGrid" class="hw-rainfall-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
-        <div class="empty-note">Awaiting rainfall precipitation telemetry…</div>
-      </div>
-    </section>
-
-    <!-- Barometric Atmospheric Pressure Station -->
-    <section class="panel hardware-baro-panel" style="margin-top: 14px;">
-      <div class="panel-head">
-        <h2>⏱️ Barometric Atmospheric Station (Digital Piezo-Resistive Barometer)</h2>
-        <span class="panel-head-sub" id="hwBaroSub">surface atmospheric pressure · rate-of-change · weather risk indication</span>
-      </div>
-      <div id="hwBaroGrid" class="hw-baro-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
-        <div class="empty-note">Awaiting barometric pressure telemetry…</div>
-      </div>
-    </section>
-
-    <!-- Hazardous Gas & Smoke Telemetry Station -->
-    <section class="panel hardware-gassmoke-panel" style="margin-top: 14px;">
-      <div class="panel-head">
-        <h2>☣️ Hazardous Gas &amp; Toxic Smoke Station (Multi-Gas Photoionization &amp; Optical Smoke)</h2>
-        <span class="panel-head-sub" id="hwGasSmokeSub">toxic gas concentration (PPM) · optical particulate density · hazardous air alert</span>
-      </div>
-      <div id="hwGasSmokeGrid" class="hw-gassmoke-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
-        <div class="empty-note">Awaiting gas and smoke telemetry…</div>
-      </div>
-    </section>
-
-    <!-- Environmental Ambient Meteorological & Atmospheric Station -->
-    <section class="panel hardware-temphumid-panel" style="margin-top: 14px;">
-      <div class="panel-head">
-        <h2>🌡️ Environmental Ambient Station (Precision Thermistor &amp; Capacitive Hygrometer)</h2>
-        <span class="panel-head-sub" id="hwTempHumidSub">ambient air temperature (°C) · relative humidity (% RH) · thermal index</span>
-      </div>
-      <div id="hwTempHumidGrid" class="hw-temphumid-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
-        <div class="empty-note">Awaiting ambient temperature &amp; humidity telemetry…</div>
-      </div>
-    </section>
-
-    <!-- Dedicated Multi-Constellation GNSS / GPS Positioning Station -->
-    <section class="panel hardware-gps-panel" style="margin-top: 14px;">
-      <div class="panel-head">
-        <h2>🛰️ Multi-Constellation GNSS / GPS Station (Precision Positioning &amp; Kinematics)</h2>
-        <span class="panel-head-sub" id="hwGpsSub">coordinates · 3D fix status · satellite count · kinematics (speed/heading) · spatial accuracy</span>
-      </div>
-      <div id="hwGpsGrid" class="hw-gps-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 10px;">
-        <div class="empty-note">Awaiting GNSS satellite telemetry &amp; positioning fix…</div>
-      </div>
-    </section>
-
-  </main>
-
-  <footer class="statusbar">
-    <span id="hwStatusMessage">Idle.</span>
-    <span class="statusbar-right" id="hwStatusPoll">poll: —</span>
-  </footer>
+    <!-- FOOTER STATUS BAR -->
+    <footer class="statusbar" style="margin-top: 8px;">
+      <span id="hwStatusMessage">Connecting…</span>
+      <span class="statusbar-right" id="hwStatusPoll">poll: —</span>
+    </footer>
 
   </div>
 
@@ -185,3 +338,4 @@
 <script src="js/hardware.js"></script>
 </body>
 </html>
+

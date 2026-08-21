@@ -49,6 +49,11 @@ from enum import Enum
 from typing import Optional, Iterable
 
 from models import SensorType, SensorReading, GPSCoordinate, SensorHealthStatus
+from scenario_sensor_profiles import (
+    ScenarioSensorProfile,
+    SensorRole,
+    get_scenario_sensor_profile,
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -252,17 +257,22 @@ class HazardContext:
     barometric_pressure_hpa: float = 1013.25            # site-wide barometric pressure (hPa)
     kit_disturbed: bool = False                          # this victim's own kit IMU just registered a tilt shift or vibration spike this cycle
 
-    def multiplier_breakdown(self) -> dict:
+    def multiplier_breakdown(self, scenario_id: Optional[str] = None) -> dict:
         """
         Same computation as multiplier() below, but returns every individual
         bonus term instead of just the final scalar - purely a read-only
         diagnostic for the admin/judge-facing explainability page (Step 15).
         Does NOT change triage classification or SPS math; multiplier()
         calls this and sums it, so the two can never drift out of sync.
+        Supports scenario_id filtering so inactive hazard channels yield 0.0.
         """
+        profile = get_scenario_sensor_profile(scenario_id) if scenario_id else None
+
         depth_bonus = HAZARD_DEPTH_MAX_BONUS * min(self.burial_depth_m, HAZARD_DEPTH_REF_M) / HAZARD_DEPTH_REF_M
         secondary_bonus = HAZARD_SECONDARY_BONUS if self.secondary_hazard else 0.0
         exposure_bonus = HAZARD_EXPOSURE_MAX_BONUS * min(self.exposure_minutes, HAZARD_EXPOSURE_REF_MIN) / HAZARD_EXPOSURE_REF_MIN
+        
+        # Hydrological bonuses
         water_level_bonus = WATER_RISK_MAX_BONUS * min(self.water_level_cm, WATER_RISK_REF_CM) / WATER_RISK_REF_CM
         water_rising_bonus = (
             WATER_RISING_URGENCY_MAX_BONUS
@@ -275,6 +285,16 @@ class HazardContext:
             / WATER_FLOW_REF_MS
         )
         rain_bonus = RAIN_RISK_MAX_BONUS * min(self.rainfall_mm_hr, RAIN_RISK_REF_MM_HR) / RAIN_RISK_REF_MM_HR
+
+        if profile:
+            if not profile.is_active(SensorType.WATER_LEVEL):
+                water_level_bonus = 0.0
+                water_rising_bonus = 0.0
+            if not profile.is_active(SensorType.WATER_FLOW):
+                water_flow_bonus = 0.0
+            if not profile.is_active(SensorType.RAINFALL_INTENSITY):
+                rain_bonus = 0.0
+
         soil_bonus = 0.0
         if self.secondary_hazard and self.soil_moisture_pct >= SOIL_SATURATION_LANDSLIDE_THRESHOLD_PCT:
             over_threshold = self.soil_moisture_pct - SOIL_SATURATION_LANDSLIDE_THRESHOLD_PCT
@@ -282,16 +302,12 @@ class HazardContext:
         vibration_bonus = VIBRATION_RISK_MAX_BONUS * min(self.vibration_mm_s, VIBRATION_RISK_REF_MM_S) / VIBRATION_RISK_REF_MM_S
 
         # Compound risk: an aftershock striking soil already past the
-        # landslide threshold (Step 7) is worse than either alone - active
-        # tremor is what actually triggers a saturated slope to move.
+        # landslide threshold (Step 7) is worse than either alone
         compound_bonus = 0.0
         if self.aftershock_active and self.soil_moisture_pct >= SOIL_SATURATION_LANDSLIDE_THRESHOLD_PCT:
             compound_bonus = AFTERSHOCK_SOIL_COMPOUND_BONUS
 
-        # Tilt (Step 9): a ratchet signal, not a passing spike - once the
-        # slope/structure has actually shifted past the danger threshold,
-        # that's an active instability regardless of whether this cycle
-        # also has a fresh vibration spike or saturated soil.
+        # Tilt (Step 9): structural/slope instability
         tilt_bonus = 0.0
         if self.secondary_hazard and self.tilt_deg >= TILT_DANGER_THRESHOLD_DEG:
             tilt_bonus = TILT_RISK_MAX_BONUS * min(
@@ -299,18 +315,23 @@ class HazardContext:
                 1.0,
             )
 
-        # Cold exposure (uncoupled, same shape as rain): every degree below
-        # the threshold raises hypothermia-risk urgency, saturating at the
-        # reference cold temperature.
+        if profile:
+            if not profile.is_active(SensorType.SOIL_MOISTURE):
+                soil_bonus = 0.0
+                compound_bonus = 0.0
+            if not profile.is_active(SensorType.IMU_VIBRATION):
+                vibration_bonus = 0.0
+            if not profile.is_active(SensorType.IMU_TILT):
+                tilt_bonus = 0.0
+
+        # Cold exposure
         cold_bonus = 0.0
         if self.ambient_temp_c <= COLD_EXPOSURE_THRESHOLD_C:
             over_threshold = COLD_EXPOSURE_THRESHOLD_C - self.ambient_temp_c
             span = COLD_EXPOSURE_THRESHOLD_C - COLD_EXPOSURE_REF_C
             cold_bonus = COLD_EXPOSURE_MAX_BONUS * min(over_threshold / span, 1.0)
 
-        # Heat + humidity (compound, same pattern as aftershock/soil): only
-        # matters when BOTH heat and humidity cross their thresholds - dry
-        # heat alone doesn't carry the same heat-stroke/dehydration risk.
+        # Heat + humidity (compound)
         heat_humidity_bonus = 0.0
         if (
             self.ambient_temp_c >= HEAT_HUMIDITY_TEMP_THRESHOLD_C
@@ -320,19 +341,22 @@ class HazardContext:
             span = HEAT_HUMIDITY_TEMP_REF_C - HEAT_HUMIDITY_TEMP_THRESHOLD_C
             heat_humidity_bonus = HEAT_HUMIDITY_MAX_BONUS * min(over_threshold / span, 1.0)
 
-        # Kit-level IMU (Step 10): uncoupled (no secondary_hazard gate) and
-        # not scaled by magnitude - kit_disturbed is a boolean "this kit
-        # just moved" flag from imu_report(), not a continuous reading, so
-        # unlike vibration_bonus/tilt_bonus above it's a flat bonus, same
-        # shape as secondary_bonus.
+        if profile and not profile.is_active(SensorType.TEMPERATURE):
+            cold_bonus = 0.0
+            heat_humidity_bonus = 0.0
+
+        # Kit-level IMU
         kit_bonus = KIT_IMU_RISK_BONUS if self.kit_disturbed else 0.0
 
-        # Barometric pressure drop (cyclonic / storm surge weather urgency)
+        # Barometric pressure drop
         pressure_bonus = 0.0
         if self.barometric_pressure_hpa <= PRESSURE_DROP_RISK_THRESHOLD_HPA:
             over_drop = PRESSURE_DROP_RISK_THRESHOLD_HPA - self.barometric_pressure_hpa
             span = PRESSURE_DROP_RISK_THRESHOLD_HPA - PRESSURE_DROP_RISK_REF_HPA
             pressure_bonus = PRESSURE_DROP_RISK_MAX_BONUS * min(over_drop / span, 1.0)
+
+        if profile and not profile.is_active(SensorType.BAROMETRIC_PRESSURE):
+            pressure_bonus = 0.0
 
         return {
             "base": 1.0,
@@ -353,8 +377,8 @@ class HazardContext:
             "pressure_drop": pressure_bonus,
         }
 
-    def multiplier(self) -> float:
-        breakdown = self.multiplier_breakdown()
+    def multiplier(self, scenario_id: Optional[str] = None) -> float:
+        breakdown = self.multiplier_breakdown(scenario_id=scenario_id)
         return min(sum(breakdown.values()), HAZARD_MULTIPLIER_CAP)
 
 
@@ -496,6 +520,7 @@ def fuse_victim(
     hazard: Optional[HazardContext] = None,
     victim_id: Optional[str] = None,
     location: Optional[GPSCoordinate] = None,
+    scenario_id: Optional[str] = None,
 ) -> FusionResult:
     """
     Fuse one victim's sensor readings (a single cycle, or several cycles for
@@ -514,12 +539,12 @@ def fuse_victim(
             confidence_pct=0.0,
             triage_class=TriageClass.NO_VITAL_SIGNS,
             sps=0.0,
-            hazard_multiplier=hazard.multiplier(),
+            hazard_multiplier=hazard.multiplier(scenario_id=scenario_id),
             tapping_detected=False,
             reliability=0.0,
             score_breakdown={},
             contributing_sensors=[],
-            hazard_breakdown=hazard.multiplier_breakdown(),
+            hazard_breakdown=hazard.multiplier_breakdown(scenario_id=scenario_id),
             location=location,
             notes="No sensor data received - no survivor indicators detected.",
         )
@@ -592,8 +617,8 @@ def fuse_victim(
     else:
         triage_class, notes = _classify(confidence_pct, tapping_detected, visually_confirmed_safe)
 
-    hazard_breakdown = hazard.multiplier_breakdown()
-    hazard_multiplier = hazard.multiplier()
+    hazard_breakdown = hazard.multiplier_breakdown(scenario_id=scenario_id)
+    hazard_multiplier = hazard.multiplier(scenario_id=scenario_id)
     sps = confidence_pct * hazard_multiplier
 
     score_breakdown = {
@@ -672,6 +697,7 @@ def fuse_all(
     readings_by_victim: dict,
     hazard_by_victim: Optional[dict] = None,
     locations_by_victim: Optional[dict] = None,
+    scenario_id: Optional[str] = None,
 ) -> dict:
     """Run fuse_victim() for every victim_id in readings_by_victim. Returns dict[id]->FusionResult."""
     hazard_by_victim = hazard_by_victim or {}
@@ -680,7 +706,13 @@ def fuse_all(
     for victim_id, readings in readings_by_victim.items():
         hazard = hazard_by_victim.get(victim_id)
         location = locations_by_victim.get(victim_id) or (readings[0].location if readings else None)
-        results[victim_id] = fuse_victim(readings, hazard=hazard, victim_id=victim_id, location=location)
+        results[victim_id] = fuse_victim(
+            readings,
+            hazard=hazard,
+            victim_id=victim_id,
+            location=location,
+            scenario_id=scenario_id,
+        )
     return results
 
 

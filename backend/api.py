@@ -133,6 +133,13 @@ from scenario_intelligence import (
     BarometricPressureAnalyzer,
     CameraThermalAnalyzer,
 )
+from scenario_sensor_profiles import (
+    ScenarioSensorProfile,
+    SensorRole,
+    get_scenario_sensor_profile,
+    get_scenario_sensor_state_map,
+)
+import hardware_registry
 
 
 class IngestGasSmokeReadingRequest(BaseModel):
@@ -677,6 +684,7 @@ class ScenarioState:
             enable_water_flow_sensor=enable_water_flow_sensor,
             enable_solar_charging=enable_solar_charging,
             site_environment=config.site_environment,
+            scenario_id=config.scenario_id,
         )
         self.running = True
         self.started_at = datetime.now(timezone.utc).isoformat()
@@ -1015,7 +1023,11 @@ class ScenarioState:
         readings_by_victim = self.current_readings_by_victim()
         for v in self.config.victims:
             readings_by_victim.setdefault(v.victim_id, [])
-        return fuse_all(readings_by_victim, hazard_by_victim=self._live_hazard_by_victim())
+        return fuse_all(
+            readings_by_victim,
+            hazard_by_victim=self._live_hazard_by_victim(),
+            scenario_id=self.config.scenario_id if self.config else None,
+        )
 
     def _dispatch_alerts(self, ranked: list) -> list:
         new_alerts = []
@@ -1044,15 +1056,29 @@ class ScenarioState:
             "cycle": self.cycle_count,
             "victim_count": len(self.config.victims) if self.config else 0,
         }
-        if self.config:
+        if self.config is not None:
             meta["scenario_id"] = self.config.scenario_id
             meta["scenario_name"] = self.config.name
             meta["site_label"] = self.config.site_label
-            meta["site_origin"] = {
-                "latitude": self.config.site_origin.latitude,
-                "longitude": self.config.site_origin.longitude,
-                "altitude_m": self.config.site_origin.altitude_m,
-            }
+            if getattr(self.config, "site_origin", None) is not None:
+                origin = self.config.site_origin
+                if hasattr(origin, "to_dict"):
+                    meta["site_origin"] = origin.to_dict()
+                elif isinstance(origin, dict):
+                    meta["site_origin"] = origin
+                else:
+                    meta["site_origin"] = {
+                        "latitude": getattr(origin, "latitude", 0.0),
+                        "longitude": getattr(origin, "longitude", 0.0),
+                        "altitude_m": getattr(origin, "altitude_m", None),
+                    }
+            profile = get_scenario_sensor_profile(self.config.scenario_id)
+            if profile is not None:
+                meta["sensor_profile"] = {
+                    "primary_sensors": [s.value if hasattr(s, "value") else str(s) for s in profile.primary_sensors],
+                    "supporting_sensors": [s.value if hasattr(s, "value") else str(s) for s in profile.supporting_sensors],
+                    "inactive_sensors": [s.value if hasattr(s, "value") else str(s) for s in profile.inactive_sensors],
+                }
         return meta
 
     def get_operational_events(self) -> dict:
@@ -1828,6 +1854,63 @@ def scenario_tick(operation_id: Optional[str] = None):
     return {"status": "ok", "cycle": op.cycle_count, "running": op.running, "operation_id": _op_id(op, operation_id)}
 
 
+@app.get("/scenario/sensor-profile")
+@app.get("/api/scenario/sensor-profile")
+@app.get("/operations/{operation_id}/sensor-profile")
+def get_scenario_sensor_profile_endpoint(
+    scenario_id: Optional[str] = None,
+    scenario: Optional[str] = None,
+    operation_id: Optional[str] = None,
+):
+    """Return the active or requested scenario's sensor role classifications, weights, and live matrix."""
+    target_id = scenario_id or scenario
+    op = None
+    if operation_id:
+        op = _get_operation(operation_id, not_running_status=None)
+    elif operations:
+        op = list(operations.values())[-1]
+
+    if not target_id:
+        if op and op.config and op.config.scenario_id:
+            target_id = op.config.scenario_id
+        else:
+            target_id = DEFAULT_SCENARIO_ID
+
+    profile = get_scenario_sensor_profile(target_id)
+    matrix = get_scenario_sensor_state_map(target_id)
+
+    # Populate live values from active simulation if available
+    if op and op.running and op.simulator:
+        sim = op.simulator
+        live_val_map = {
+            "gas_concentration": getattr(sim, "_gas_ppm", 0.0),
+            "smoke_density": getattr(sim, "_smoke_pct", 0.0),
+            "temperature": getattr(sim, "_ambient_temp_c", 15.0),
+            "rainfall_intensity": getattr(sim, "_rain_mm_hr", 0.0),
+            "soil_moisture": getattr(sim, "_soil_moisture_pct", 30.0),
+            "imu_vibration": getattr(sim, "_vibration_mm_s", 0.0),
+            "imu_tilt": getattr(sim, "_tilt_deg", 0.0),
+            "barometric_pressure": getattr(sim, "_pressure_hpa", 1013.25),
+        }
+        for item in matrix:
+            st = item["sensor_type"]
+            if st in live_val_map:
+                item["current_value"] = round(live_val_map[st], 2)
+
+    return {
+        "status": "success",
+        "scenario_id": profile.scenario_id,
+        "name": profile.name,
+        "description": profile.description,
+        "primary_sensors": [s.value for s in profile.primary_sensors],
+        "supporting_sensors": [s.value for s in profile.supporting_sensors],
+        "inactive_sensors": [s.value for s in profile.inactive_sensors],
+        "sensor_weights": {k.value: v for k, v in profile.sensor_weights.items()},
+        "hazard_weights": profile.hazard_weights,
+        "sensor_matrix": matrix,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Admin / Org Registry Endpoints (Persistent in SQLite, Unscoped)
 # --------------------------------------------------------------------------- #
@@ -2453,7 +2536,11 @@ def commander_overview(operation_id: Optional[str] = None):
         for m in members
     ]
 
-    all_jobs = db.list_commander_jobs()
+    active_scenario_key = normalize_scenario_key(op.config.scenario_id) if (op and op.config and op.config.scenario_id) else None
+    if active_scenario_key:
+        all_jobs = db.list_commander_jobs(scenario_id=active_scenario_key)
+    else:
+        all_jobs = db.list_commander_jobs()
     all_assignments = db.list_job_assignments()
     assessment_dict = op.latest_assessment.to_dict() if op.latest_assessment else {}
     active_alerts = db.list_active_alerts(session_id=op.session_id, status="ACTIVE")
@@ -2911,17 +2998,26 @@ def get_alerts(operation_id: Optional[str] = None):
 
 @app.get("/analytics/summary")
 @app.get("/operations/{operation_id}/analytics/summary")
-def analytics_summary(operation_id: Optional[str] = None):
+def analytics_summary(operation_id: Optional[str] = None, scenario_id: Optional[str] = None, since: Optional[str] = None):
     sessions = db.list_sessions()
     summary = []
     for s in sessions:
+        if scenario_id and s.get("scenario_id") != scenario_id:
+            continue
+        if since and s.get("started_at") and s.get("started_at") < since:
+            continue
+
         counts = db.session_counts(s["session_id"])
-        rescued_count = db.count_rescued_events(s["session_id"])
+        raw_rescued = db.count_rescued_events(s["session_id"])
+        v_count = max(0, s.get("victim_count", 0))
+        rescued_count = min(v_count, max(0, raw_rescued))
+
         summary.append({
             "session_id": s["session_id"],
             "started_at": s["started_at"],
+            "scenario_id": s.get("scenario_id") or "unknown",
             "scenario_name": s.get("scenario_name") or s.get("scenario_id") or "—",
-            "victim_count": s["victim_count"],
+            "victim_count": v_count,
             "rescued_count": rescued_count,
             "alert_count": counts.get("network_alerts", 0),
         })
@@ -4895,7 +4991,63 @@ def get_latest_cycle_telemetry(operation_id: Optional[str] = None):
     }
 
 
+# --------------------------------------------------------------------------- #
+# Hardware Architecture & Digital Twin Registry Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/hardware/inventory")
+@app.get("/api/hardware/inventory")
+@app.get("/operations/{operation_id}/hardware/inventory")
+def get_hardware_inventory_endpoint(operation_id: Optional[str] = None):
+    """Retrieve complete hardware equipment inventory including simulated and physical models."""
+    inventory = hardware_registry.get_hardware_inventory()
+    op = _get_operation(operation_id, not_running_status=None)
+    scenario_id = op.config.scenario_id if (op and op.config) else None
+
+    return {
+        "status": "success",
+        "total_equipment": len(inventory),
+        "active_scenario_id": scenario_id,
+        "inventory": inventory,
+    }
+
+
+@app.get("/hardware/inventory/{device_id}")
+@app.get("/api/hardware/inventory/{device_id}")
+def get_hardware_device_endpoint(device_id: str):
+    """Retrieve specific hardware asset details by device ID."""
+    dev = hardware_registry.get_hardware_by_id(device_id)
+    if not dev:
+        raise HTTPException(status_code=404, detail=f"Device '{device_id}' not found in hardware registry")
+    return {"status": "success", "device": dev}
+
+
+@app.get("/hardware/topology")
+@app.get("/api/hardware/topology")
+@app.get("/operations/{operation_id}/hardware/topology")
+def get_hardware_topology_endpoint(operation_id: Optional[str] = None):
+    """Retrieve interconnect, wiring, and bus topology connecting hardware to controllers."""
+    topology = hardware_registry.get_hardware_topology()
+    return {
+        "status": "success",
+        "total_connections": len(topology),
+        "topology": topology,
+    }
+
+
+@app.get("/hardware/summary")
+@app.get("/api/hardware/summary")
+@app.get("/operations/{operation_id}/hardware/summary")
+def get_hardware_summary_endpoint(operation_id: Optional[str] = None):
+    """Retrieve dynamic hardware summary counts and active scenario state."""
+    op = _get_operation(operation_id, not_running_status=None)
+    scenario_id = op.config.scenario_id if (op and op.config) else None
+    summary = hardware_registry.get_hardware_summary(scenario_id)
+    return {"status": "success", **summary}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=False)
+
 

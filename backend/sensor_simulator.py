@@ -114,6 +114,11 @@ from models import (
 )
 from collections import deque
 from scenario_loader import SiteEnvironment
+from scenario_sensor_profiles import (
+    ScenarioSensorProfile,
+    SensorRole,
+    get_scenario_sensor_profile,
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -2619,6 +2624,7 @@ class SensorSimulator:
         enable_water_flow_sensor: bool = False,
         enable_solar_charging: bool = False,
         site_environment: SiteEnvironment = None,
+        scenario_id: Optional[str] = None,
     ):
         self.victims = victims if victims is not None else HIMALAYA_VICTIMS
         self.rng = random.Random(seed)
@@ -2641,6 +2647,9 @@ class SensorSimulator:
         # reading for the whole disaster zone, NOT a per-victim track like
         # self.nodes above.
         self.site_environment = site_environment or SiteEnvironment()
+        self.scenario_id = scenario_id or getattr(self.site_environment, "scenario_id", None)
+        self.profile: ScenarioSensorProfile = get_scenario_sensor_profile(self.scenario_id)
+
         self._rain_mm_hr = self.site_environment.initial_rainfall_mm_hr
         self._soil_moisture_pct = self.site_environment.initial_soil_moisture_pct
         self._vibration_mm_s = self.site_environment.baseline_vibration_mm_s
@@ -2659,8 +2668,8 @@ class SensorSimulator:
         self.gas_smoke_adapter = GasSmokeSimulationAdapter(
             gas_type=GasType.GENERIC_SMOKE,
             location=getattr(self.site_environment, "site_location", None) or GPSCoordinate(latitude=32.3740, longitude=77.2490),
-            initial_gas_ppm=self._gas_ppm if self._gas_ppm > 0 else 10.0,
-            initial_smoke_pct=self._smoke_pct if self._smoke_pct > 0 else 5.0,
+            initial_gas_ppm=self._gas_ppm if self._gas_ppm > 0 else (45.0 if self.profile.scenario_id == "chemical_gas_leak" else 5.0),
+            initial_smoke_pct=self._smoke_pct if self._smoke_pct > 0 else (30.0 if self.profile.scenario_id in ("chemical_gas_leak", "wildfire_forest") else 0.0),
         )
         self.barometric_adapter = BarometricPressureSimulationAdapter(
             sensor_id="ENV-BARO-01",
@@ -2681,12 +2690,12 @@ class SensorSimulator:
         self.camera_adapter = CameraSimulationAdapter(
             victims=self.victims,
             base_location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
-            scenario_id=getattr(self.site_environment, "scenario_id", "earthquake_building_collapse"),
+            scenario_id=self.scenario_id or getattr(self.site_environment, "scenario_id", "earthquake_building_collapse"),
         )
         self.thermal_adapter = ThermalCameraSimulationAdapter(
             victims=self.victims,
             base_location=getattr(self.site_environment, "site_location", None) or (self.victims[0].location if self.victims else GPSCoordinate(latitude=32.3740, longitude=77.2490)),
-            scenario_id=getattr(self.site_environment, "scenario_id", "earthquake_building_collapse"),
+            scenario_id=self.scenario_id or getattr(self.site_environment, "scenario_id", "earthquake_building_collapse"),
         )
         self.rainfall_adapter = RainfallSimulationAdapter(
             sensor_id="ENV-RAIN-01",
@@ -2728,6 +2737,15 @@ class SensorSimulator:
             initial_flow_mps=0.0,
         )
 
+    def set_scenario(self, scenario_id: str) -> None:
+        """Dynamically reconfigure simulator active scenario profile and adapter behaviors."""
+        self.scenario_id = scenario_id
+        self.profile = get_scenario_sensor_profile(scenario_id)
+        if hasattr(self, "camera_adapter"):
+            self.camera_adapter.scenario_id = scenario_id
+        if hasattr(self, "thermal_adapter"):
+            self.thermal_adapter.scenario_id = scenario_id
+
     # ------------------------------------------------------------------- #
     # Degradation model
     # ------------------------------------------------------------------- #
@@ -2767,6 +2785,10 @@ class SensorSimulator:
         Mean-reverts loosely toward the scenario's baseline rate with
         Gaussian jitter scaled by rainfall_volatility_mm_hr.
         """
+        if not self.profile.is_active(SensorType.RAINFALL_INTENSITY):
+            self._rain_mm_hr = 0.0
+            return 0.0
+
         baseline = self.site_environment.initial_rainfall_mm_hr
         theta = 0.25
         noise = self.rng.gauss(0, self.site_environment.rainfall_volatility_mm_hr)
@@ -2780,6 +2802,10 @@ class SensorSimulator:
         rain-driven target rather than the static scenario baseline, so a
         dry spell after heavy rain still shows the slope draining out.
         """
+        if not self.profile.is_active(SensorType.SOIL_MOISTURE):
+            self._soil_moisture_pct = getattr(self.site_environment, "initial_soil_moisture_pct", 30.0)
+            return self._soil_moisture_pct
+
         env = self.site_environment
         rain_driven_target = min(
             100.0,
@@ -2797,15 +2823,7 @@ class SensorSimulator:
         Baseline ambient vibration most cycles; occasionally an aftershock
         event triggers (probability aftershock_prob_per_cycle), spikes to a
         random peak PGV, then exponentially decays back to baseline over
-        aftershock_decay_cycles - NOT a smooth mean-reverting drift like
-        rain/soil, real seismic activity is a discrete event + decay.
-
-        Returns (current_vibration_mm_s, spike_triggered_this_cycle) - the
-        second value is True only on the exact cycle a new aftershock
-        fires, not for every cycle it's still decaying. Step 9 (tilt) uses
-        that fresh-spike moment - not the whole decay tail - to boost the
-        probability of a ground/structure shift, modeling a tremor as the
-        trigger that makes an already-saturated slope actually give way.
+        aftershock_decay_cycles.
         """
         env = self.site_environment
         baseline = env.baseline_vibration_mm_s
@@ -2836,15 +2854,7 @@ class SensorSimulator:
     def _step_tilt(self) -> tuple:
         """
         Ground/structure tilt = slow ambient creep + occasional step-shift
-        events. Unlike vibration, a shift does NOT decay back - once the
-        slope/structure has actually moved, it stays moved (ratchet, not
-        oscillation). Shift probability is boosted when the soil is already
-        saturated and/or a vibration spike just fired this cycle - the real
-        chain reaction: rain -> saturated soil -> a tremor -> the ground
-        actually gives way. Soft-coupled via getattr() so this still works
-        standalone if Step 7 (soil) / Step 8 (vibration) aren't implemented.
-
-        Returns (current_tilt_deg, is_new_shift_this_cycle).
+        events.
         """
         env = self.site_environment
         self._tilt_deg = max(
@@ -2868,31 +2878,7 @@ class SensorSimulator:
         return self._tilt_deg, is_shift
 
     def _step_kit_vibration(self, node: _VictimNode) -> tuple:
-        """
-        Per-kit accelerometer vibration (g-force). Same spike/decay shape
-        as _step_seismic(), but scoped to one victim's kit instead of the
-        whole site: baseline ambient micro-vibration most cycles (small
-        Gaussian jitter around KIT_VIBRATION_BASELINE_G), with an
-        occasional disturbance event that spikes to a random peak g and
-        exponentially decays back to baseline over
-        KIT_VIBRATION_SPIKE_DECAY_CYCLES - representing nearby debris
-        movement, an animal, rescuer activity, or the victim knocking the
-        unit. This is NOT the site-wide seismic sensor: a spike here means
-        "this one kit got shaken," not "the whole slope is moving."
-
-        Returns (current_vibration_g, spike_triggered_this_cycle) - the
-        second value is True only on the exact cycle a new disturbance
-        fires, not for every cycle it's still decaying (mirrors
-        _step_seismic()'s return shape, used by _step_kit_tilt() below the
-        same way Step 9's tilt used the site-wide vibration spike).
-
-        Baseline level and spike probability come from
-        self.site_environment (kit_vibration_baseline_g /
-        kit_vibration_spike_probability), same pattern _step_seismic()
-        uses env.baseline_vibration_mm_s - so a scenario config (e.g. an
-        active collapse zone) can make kits shake more than the module
-        defaults, without touching this method.
-        """
+        """Per-kit accelerometer vibration (g-force)."""
         env = self.site_environment
         baseline = getattr(env, "kit_vibration_baseline_g", KIT_VIBRATION_BASELINE_G)
         spike_prob = getattr(env, "kit_vibration_spike_probability", KIT_VIBRATION_SPIKE_PROB_PER_CYCLE)
@@ -2933,19 +2919,7 @@ class SensorSimulator:
         return node.kit_vibration_g, spike_triggered_this_cycle
 
     def _step_kit_tilt(self, node: _VictimNode) -> tuple:
-        """
-        Per-kit inclinometer tilt (degrees from vertical) - slow ambient
-        creep + occasional step-shift, same ratchet shape as _step_tilt()
-        (a shift does NOT decay back - once this kit has actually tipped,
-        it stays tipped) but scoped to one victim's kit instead of the
-        site-wide slope/structure. Shift probability is boosted when this
-        kit's own vibration just spiked this cycle (soft-coupled via
-        getattr, same pattern _step_tilt() uses for the site-wide
-        vibration coupling) - a kit that just got shaken is more likely to
-        have also tipped over.
-
-        Returns (current_kit_tilt_deg, is_new_shift_this_cycle).
-        """
+        """Per-kit inclinometer tilt (degrees from vertical)."""
         env = self.site_environment
         creep_rate = getattr(env, "kit_tilt_creep_rate_deg_per_cycle", KIT_TILT_CREEP_RATE_DEG_PER_CYCLE)
         node.kit_tilt_deg = max(
@@ -2991,8 +2965,15 @@ class SensorSimulator:
 
     def _step_gas(self) -> float:
         """Ambient toxic/combustible gas concentration (ppm)."""
+        if not self.profile.is_active(SensorType.GAS_CONCENTRATION):
+            # Inactive in flood, earthquake, etc. - keep strictly at non-hazardous ambient floor
+            self._gas_ppm = 0.0
+            return 0.0
+
         env = self.site_environment
         baseline = getattr(env, "initial_gas_concentration_ppm", 0.0)
+        if baseline == 0.0 and self.profile.scenario_id == "chemical_gas_leak":
+            baseline = 55.0  # Realistically high for active chemical leak
         volatility = getattr(env, "gas_volatility_ppm", 2.0)
         theta = 0.18
         noise = self.rng.gauss(0, volatility)
@@ -3001,8 +2982,14 @@ class SensorSimulator:
 
     def _step_smoke(self) -> float:
         """Ambient smoke / optical density (%)."""
+        if not self.profile.is_active(SensorType.SMOKE_DENSITY):
+            self._smoke_pct = 0.0
+            return 0.0
+
         env = self.site_environment
         baseline = getattr(env, "initial_smoke_density_pct", 0.0)
+        if baseline == 0.0 and self.profile.scenario_id in ("chemical_gas_leak", "wildfire_forest"):
+            baseline = 35.0  # Realistically elevated for chemical smoke / wildfire
         volatility = getattr(env, "smoke_volatility_pct", 1.0)
         theta = 0.20
         noise = self.rng.gauss(0, volatility)
@@ -3083,6 +3070,11 @@ class SensorSimulator:
         return node.location
 
     def _step_water_level(self, node: _VictimNode) -> float:
+        if not self.profile.is_active(SensorType.WATER_LEVEL):
+            if SensorType.WATER_LEVEL in node.tracks:
+                node.tracks[SensorType.WATER_LEVEL].current_value = 0.0
+            return 0.0
+
         rate = node.victim.water_rising_rate_cm_per_cycle
         rate += self._rain_mm_hr * self.site_environment.rain_to_water_rise_amplifier
         jitter = self.rng.gauss(0, max(rate * 0.15, 0.3))
@@ -3091,6 +3083,11 @@ class SensorSimulator:
         return track.current_value
 
     def _step_water_flow(self, node: _VictimNode) -> float:
+        if not self.profile.is_active(SensorType.WATER_FLOW):
+            if SensorType.WATER_FLOW in node.tracks:
+                node.tracks[SensorType.WATER_FLOW].current_value = 0.0
+            return 0.0
+
         track = node.tracks[SensorType.WATER_FLOW]
         rising_rate = node.victim.water_rising_rate_cm_per_cycle
         drift_bonus = min(rising_rate * 0.08, 0.5)
@@ -3109,7 +3106,10 @@ class SensorSimulator:
         self.cycle_count += 1
         self._step_rainfall()
         if hasattr(self, "rainfall_adapter"):
-            if self.rainfall_adapter.scenario_profile != "AUTO":
+            if not self.profile.is_active(SensorType.RAINFALL_INTENSITY):
+                self._rain_mm_hr = 0.0
+                self.rainfall_adapter._rainfall_rate_mm_h = 0.0
+            elif self.rainfall_adapter.scenario_profile != "AUTO":
                 self.rainfall_adapter.step(self.rain_rng)
                 self._rain_mm_hr = self.rainfall_adapter._rainfall_rate_mm_h
             else:
