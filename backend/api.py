@@ -1077,6 +1077,34 @@ class ScenarioState:
                 new_alerts.append(record)
                 if self.session_id:
                     db.log_network_alert(self.session_id, record.to_dict())
+                    # Persist in active_alerts_ledger for continuous UI visibility
+                    alert_key = f"SURVIVOR_{r.victim_id}"
+                    db.upsert_active_alert(
+                        alert_key=alert_key,
+                        session_id=self.session_id,
+                        hazard_type="SURVIVOR_DETECTED",
+                        alert_title=f"🚨 High Priority Survivor: {r.victim_id}",
+                        severity="HIGH",
+                        confidence_pct=getattr(r, "confidence_pct", 90.0) or 90.0,
+                        evidence_summary=f"Survival probability {r.sps:.1f}%. Immediate rescue dispatch required.",
+                    )
+                    # Parallel Real-Time Physical Watch Dispatch
+                    try:
+                        global_wearable_gateway.dispatch_alert_to_watch({
+                            "alert_id": f"ALT-{r.victim_id}",
+                            "command_id": f"CMD-{r.victim_id}",
+                            "victim_id": r.victim_id,
+                            "target_id": r.victim_id,
+                            "priority": "HIGH",
+                            "mission_id": self.session_id,
+                            "location": f"Sector {r.victim_id}",
+                            "command_type": "GO",
+                            "command_text": f"High Priority Survivor Detected: {r.victim_id}",
+                            "title": f"🚨 RESCUE ALERT — {r.victim_id}",
+                            "body": f"Survivor {r.victim_id} detected with {r.sps:.0f}% survival probability.",
+                        })
+                    except Exception as ble_err:
+                        logger.warning(f"Watch alert dispatch non-blocking notice: {ble_err}")
         return new_alerts
 
     def scenario_meta(self) -> dict:
@@ -2988,6 +3016,7 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
         # Resolve member's registered watch hardware
         target_dev_id, hw_meta = global_wearable_gateway.resolve_watch_for_member(member.member_id, member.team_id)
 
+        # Create permanent rescue command in database
         cmd_id = f"CMD-{uuid.uuid4().hex[:8].upper()}"
         db.create_rescue_command(
             command_id=cmd_id,
@@ -3005,7 +3034,21 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
             target_device_id=target_dev_id,
             location_source="PHONE_GPS",
         )
-        global_wearable_gateway.dispatch_rescue_command({
+        
+        # Persist alert in active_alerts_ledger for UI alert visibility
+        db.upsert_active_alert(
+            alert_key=f"CMD_{cmd_id}",
+            session_id=op.session_id if (op and op.session_id) else "GLOBAL",
+            hazard_type="RESCUE_DISPATCH",
+            alert_title=f"🚨 RESCUE MISSION: {member.callsign} ➔ {dest_label}",
+            severity="HIGH",
+            confidence_pct=100.0,
+            evidence_summary=f"Commander dispatched {member.callsign} ({member.member_id}) to rescue {dest_label}.",
+        )
+
+        # Parallel Real-Time Physical Watch Dispatch
+        global_wearable_gateway.dispatch_alert_to_watch({
+            "alert_id": f"ALT-{cmd_id}",
             "command_id": cmd_id,
             "operation_id": op_scenario,
             "team_id": member.team_id,
@@ -3016,10 +3059,13 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
             "latitude": dest_lat,
             "longitude": dest_lon,
             "altitude_m": dest_alt,
+            "location": dest_label,
             "location_label": dest_label,
             "priority": "HIGH",
             "command_type": "GO",
             "command_text": f"Proceed to rescue {dest_label}",
+            "title": "🚨 RIDGEWATCH — GO",
+            "body": f"Proceed to rescue {dest_label}",
             "watch_device_id": target_dev_id,
             "watch_mac": hw_meta.get("mac_address", "CB:4E:FD:EE:7F:1B"),
             "watch_name": hw_meta.get("bluetooth_name", "CALLPLUS_7F1B"),
@@ -5644,10 +5690,52 @@ def list_wearable_commands_endpoint(
     return {"status": "success", "total": len(cmds), "commands": cmds}
 
 
+@app.get("/api/wearable/alerts/active")
+def get_active_wearable_alerts_endpoint(
+    session_id: Optional[str] = None,
+    team_id: Optional[str] = None,
+    member_id: Optional[str] = None,
+):
+    """
+    Returns active rescue alerts with real-time watch delivery states.
+    Guarantees alert persistence regardless of watch delivery or ACK state.
+    """
+    ledger_alerts = db.list_active_alerts(session_id=session_id, status="ACTIVE")
+    active_cmd = global_wearable_gateway.get_active_command_for_team_or_device(team_id=team_id, member_id=member_id)
+    return {
+        "status": "success",
+        "total_active_alerts": len(ledger_alerts),
+        "alerts": ledger_alerts,
+        "active_watch_command": active_cmd,
+        "watch_delivery_channel": {
+            "device_name": "Wave Call Plus",
+            "bluetooth_name": "CALLPLUS_7F1B",
+            "is_connected": global_wearable_gateway.wave_call_plus_adapter.connection_manager.is_connected(),
+            "state": global_wearable_gateway.wave_call_plus_adapter.connection_manager.get_state(),
+        }
+    }
+
+
 @app.post("/api/wearable/commands/{command_id}/ack")
 def ack_wearable_command_endpoint(command_id: str, device_id: Optional[str] = None):
     res = global_wearable_gateway.acknowledge_command(command_id, device_id=device_id)
-    db.update_rescue_command_status(command_id, status="ACKNOWLEDGED")
+    cmd = db.get_rescue_command(command_id) or global_wearable_gateway.active_commands.get(command_id)
+    db.update_rescue_command_status(command_id, status="WATCH_ACKNOWLEDGED", watch_delivery_status="WATCH_ACKNOWLEDGED")
+    
+    # Log ACK event to rescue status events table
+    session_id = (cmd.get("operation_id") or cmd.get("session_id") or "GLOBAL") if cmd else "GLOBAL"
+    team_id = cmd.get("team_id", "ALPHA") if cmd else "ALPHA"
+    victim_id = cmd.get("victim_id") if cmd else None
+    try:
+        db.log_rescue_status_event(
+            session_id=session_id,
+            event_type="watch_ack_received",
+            team_id=team_id,
+            victim_id=victim_id,
+            notes=f"Physical Wave Call Plus (CALLPLUS_7F1B) acknowledged rescue alert {command_id}.",
+        )
+    except Exception:
+        pass
     return {"status": "success", "command_id": command_id, "result": res}
 
 
@@ -5699,6 +5787,49 @@ def update_wearable_command_status_endpoint(
             )
 
     return {"status": "success", "command_id": command_id, "command": updated or cmd}
+
+
+@app.get("/api/wearable/notifications")
+def get_wearable_notifications_endpoint(
+    team_id: Optional[str] = None,
+    limit: int = 50,
+):
+    """
+    Returns stored notifications for the Notification Center drawer and UI.
+    """
+    notifs = db.list_notifications(team_id=team_id, limit=limit)
+    return {
+        "status": "success",
+        "total": len(notifs),
+        "notifications": notifs,
+    }
+
+
+@app.post("/api/wearable/notifications/{notification_id}/accept")
+def accept_wearable_notification_endpoint(notification_id: str):
+    """
+    Records a user acceptance action on an emergency notification.
+    """
+    notif = db.get_notification(notification_id)
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+
+    db.update_notification_status(
+        notif_id_or_alert_id=notification_id,
+        watch_delivery_status="DELIVERED",
+        watch_ack_status="ACCEPTED",
+        status="USER_ACCEPTED",
+    )
+
+    alert_id = notif.get("alert_id") or notification_id
+    global_wearable_gateway.acknowledge_command(alert_id)
+    db.update_rescue_command_status(alert_id, status="WATCH_ACKNOWLEDGED", watch_delivery_status="WATCH_ACKNOWLEDGED")
+
+    return {
+        "status": "success",
+        "notification_id": notification_id,
+        "state": "USER_ACCEPTED",
+    }
 
 
 @app.get("/api/wearable/commands/current_state")

@@ -251,6 +251,29 @@ CREATE TABLE IF NOT EXISTS active_alerts_ledger (
     resolved_at                TEXT
 );
 
+CREATE TABLE IF NOT EXISTS notification_center (
+    id                         TEXT PRIMARY KEY,
+    alert_id                   TEXT NOT NULL,
+    type                       TEXT NOT NULL,
+    title                      TEXT NOT NULL,
+    message                    TEXT NOT NULL,
+    distance_m                 REAL,
+    distance_label             TEXT,
+    priority                   TEXT NOT NULL,
+    status                     TEXT NOT NULL,
+    watch_delivery_status      TEXT NOT NULL,
+    watch_ack_status           TEXT NOT NULL,
+    team_id                    TEXT,
+    member_id                  TEXT,
+    victim_id                  TEXT,
+    timestamp                  TEXT NOT NULL,
+    last_updated_at            TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notification_center_timestamp
+    ON notification_center(timestamp);
+CREATE INDEX IF NOT EXISTS idx_notification_center_alert
+    ON notification_center(alert_id);
+
 CREATE TABLE IF NOT EXISTS gas_smoke_readings (
     id                         INTEGER PRIMARY KEY AUTOINCREMENT,
     reading_id                 TEXT UNIQUE NOT NULL,
@@ -1261,6 +1284,97 @@ def list_team_roster_members(team_ref_id: str, db_path=None) -> list:
         return member_dicts
 
 
+def get_rescue_member(member_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    """Return rescue member details and latest location by member_id or personnel_id."""
+    if not member_id:
+        return None
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        _ensure_wearable_tables(conn)
+
+        # 1. Look up live bridge session by member_id
+        bridge_row = conn.execute(
+            "SELECT * FROM bridge_sessions WHERE member_id = ? ORDER BY last_heartbeat DESC LIMIT 1",
+            (member_id,),
+        ).fetchone()
+
+        # 2. Look up personnel / roster record
+        person_row = conn.execute(
+            """
+            SELECT m.team_ref_id, m.person_id, p.full_name, m.role_on_team, p.phone, p.scenarios
+            FROM admin_team_members m
+            JOIN personnel p ON p.person_id = m.person_id
+            WHERE m.person_id = ? OR p.person_id = ?
+            LIMIT 1
+            """,
+            (member_id, member_id),
+        ).fetchone()
+
+        # Check job assignments if member_id might map to a personnel_id
+        assigned_personnel_id = None
+        if not person_row:
+            job_row = conn.execute(
+                "SELECT personnel_id, team_id FROM job_assignments WHERE member_id = ? ORDER BY assigned_at DESC LIMIT 1",
+                (member_id,),
+            ).fetchone()
+            if job_row and job_row["personnel_id"]:
+                assigned_personnel_id = job_row["personnel_id"]
+                person_row = conn.execute(
+                    """
+                    SELECT m.team_ref_id, m.person_id, p.full_name, m.role_on_team, p.phone, p.scenarios
+                    FROM admin_team_members m
+                    JOIN personnel p ON p.person_id = m.person_id
+                    WHERE m.person_id = ? OR p.person_id = ?
+                    LIMIT 1
+                    """,
+                    (assigned_personnel_id, assigned_personnel_id),
+                ).fetchone()
+
+        # 3. Check wearable telemetry
+        telemetry_row = conn.execute(
+            "SELECT * FROM wearable_telemetry WHERE team_id = ? OR device_id = ? ORDER BY id DESC LIMIT 1",
+            (member_id, member_id),
+        ).fetchone()
+
+        if not bridge_row and not person_row and not telemetry_row:
+            return None
+
+        team_id = None
+        if bridge_row and bridge_row["team_id"]:
+            team_id = bridge_row["team_id"]
+        elif person_row and person_row["team_ref_id"]:
+            team_id = person_row["team_ref_id"]
+
+        lat = None
+        lon = None
+        alt = None
+        if bridge_row and bridge_row["latitude"] is not None and bridge_row["longitude"] is not None:
+            lat = float(bridge_row["latitude"])
+            lon = float(bridge_row["longitude"])
+            alt = float(bridge_row["altitude_m"]) if bridge_row["altitude_m"] is not None else None
+        elif telemetry_row and telemetry_row["latitude"] is not None and telemetry_row["longitude"] is not None:
+            lat = float(telemetry_row["latitude"])
+            lon = float(telemetry_row["longitude"])
+            alt = float(telemetry_row["altitude_m"]) if telemetry_row["altitude_m"] is not None else None
+
+        rec = {
+            "member_id": member_id,
+            "personnel_id": person_row["person_id"] if person_row else assigned_personnel_id,
+            "team_id": team_id,
+            "full_name": person_row["full_name"] if person_row else "",
+            "role": person_row["role_on_team"] if person_row else "",
+            "phone": person_row["phone"] if person_row else None,
+            "scenarios": _parse_scenarios_json(person_row["scenarios"]) if person_row else [],
+        }
+        if lat is not None and lon is not None:
+            rec["location"] = {
+                "latitude": lat,
+                "longitude": lon,
+                "altitude_m": alt,
+            }
+        return rec
+
+
 
 # --------------------------------------------------------------------------- #
 # Commander Jobs & Mission Assignments
@@ -1720,6 +1834,125 @@ def resolve_active_alert(alert_key: str, db_path: Optional[str] = None) -> bool:
             (now_ts, alert_key),
         )
         return cur.rowcount > 0
+
+
+def upsert_notification(
+    notif: dict,
+    db_path: Optional[str] = None,
+) -> dict:
+    """Upserts an alert into the notification_center history table."""
+    now_ts = _now()
+    notif_id = notif.get("id") or f"NOTIF-{uuid.uuid4().hex[:6].upper()}"
+    alert_id = notif.get("alert_id") or notif_id
+    notif_type = notif.get("type", "EMERGENCY")
+    title = notif.get("title", "Emergency Alert")
+    message = notif.get("message", "Survivor detected")
+    distance_m = notif.get("distance_m")
+    distance_label = notif.get("distance_label") or (f"{int(distance_m)} m" if distance_m is not None else "Distance unavailable")
+    priority = notif.get("priority", "HIGH")
+    status = notif.get("status", "ACTIVE")
+    watch_delivery_status = notif.get("watch_delivery_status", "PENDING")
+    watch_ack_status = notif.get("watch_ack_status", "PENDING")
+    team_id = notif.get("team_id", "ALPHA")
+    member_id = notif.get("member_id", "ALPHA-M001")
+    victim_id = notif.get("victim_id", "Survivor")
+    created_ts = notif.get("timestamp") or now_ts
+
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO notification_center
+                (id, alert_id, type, title, message, distance_m, distance_label,
+                 priority, status, watch_delivery_status, watch_ack_status,
+                 team_id, member_id, victim_id, timestamp, last_updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notif_id, alert_id, notif_type, title, message, distance_m, distance_label,
+                priority, status, watch_delivery_status, watch_ack_status,
+                team_id, member_id, victim_id, created_ts, now_ts,
+            ),
+        )
+    return {
+        "id": notif_id,
+        "alert_id": alert_id,
+        "type": notif_type,
+        "title": title,
+        "message": message,
+        "distance_m": distance_m,
+        "distance_label": distance_label,
+        "priority": priority,
+        "status": status,
+        "watch_delivery_status": watch_delivery_status,
+        "watch_ack_status": watch_ack_status,
+        "team_id": team_id,
+        "member_id": member_id,
+        "victim_id": victim_id,
+        "timestamp": created_ts,
+        "last_updated_at": now_ts,
+    }
+
+
+def list_notifications(
+    team_id: Optional[str] = None,
+    limit: int = 50,
+    db_path: Optional[str] = None,
+) -> list[dict]:
+    """Retrieves stored notifications ordered by newest first."""
+    with _connect(db_path) as conn:
+        query = "SELECT * FROM notification_center WHERE 1=1"
+        params: list[Any] = []
+        if team_id:
+            query += " AND (team_id = ? OR team_id IS NULL OR team_id = '')"
+            params.append(team_id)
+        query += " ORDER BY timestamp DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_notification(
+    notif_id_or_alert_id: str,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    """Finds a notification by ID or alert_id."""
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM notification_center WHERE id = ? OR alert_id = ? LIMIT 1",
+            (notif_id_or_alert_id, notif_id_or_alert_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def update_notification_status(
+    notif_id_or_alert_id: str,
+    watch_delivery_status: Optional[str] = None,
+    watch_ack_status: Optional[str] = None,
+    status: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
+    """Updates delivery and ACK status for an existing notification."""
+    now_ts = _now()
+    updates = ["last_updated_at = ?"]
+    params: list[Any] = [now_ts]
+    if watch_delivery_status:
+        updates.append("watch_delivery_status = ?")
+        params.append(watch_delivery_status)
+    if watch_ack_status:
+        updates.append("watch_ack_status = ?")
+        params.append(watch_ack_status)
+    if status:
+        updates.append("status = ?")
+        params.append(status)
+    params.extend([notif_id_or_alert_id, notif_id_or_alert_id])
+
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            f"UPDATE notification_center SET {', '.join(updates)} WHERE id = ? OR alert_id = ?",
+            params,
+        )
+        return cur.rowcount > 0
+
 
 
 def get_sensor_history(session_id: str, victim_id: Optional[str] = None, sensor_type: Optional[str] = None, limit: int = 100, db_path: Optional[str] = None) -> list[dict]:

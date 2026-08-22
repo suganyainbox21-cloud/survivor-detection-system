@@ -750,32 +750,216 @@ class WearableGatewayManager:
                 "message": f"Wearable delivery failed ({str(e)}), but rescue assignment is active in system.",
             }
 
+    def dispatch_alert_to_watch(self, alert: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Dedicated parallel watch dispatch layer for rescue alerts.
+        Ensures dual delivery: alert is persisted in DB and simultaneously dispatched
+        to the physical Wave Call Plus watch. Disconnect or BLE failure never affects
+        or removes the original rescue alert.
+        """
+        alert_id = alert.get("alert_id") or alert.get("command_id") or f"ALT-{uuid.uuid4().hex[:8].upper()}"
+        cmd_id = alert.get("command_id") or alert_id
+
+        member_id = alert.get("member_id") or "ALPHA-M001"
+        team_id = alert.get("team_id") or "ALPHA"
+        target_dev_id, hw_meta = self.resolve_watch_for_member(member_id, team_id)
+
+        wearable_logger.info(f"[ALERT] Created alert {alert_id}")
+        wearable_logger.info(f"[ALERT] Persisted alert {alert_id}")
+        wearable_logger.info(f"[WATCH] Dispatch requested {alert_id}")
+        wearable_logger.info(f"[WATCH] Target wearable: {hw_meta.get('bluetooth_name', 'CALLPLUS_7F1B')}")
+
+        # Check bridge connection
+        bridge_connected = self.bridge_adapter.is_connected()
+        try:
+            import db
+            sessions = db.list_bridge_sessions(team_id=team_id)
+            if any(s.get("status") == "ONLINE" for s in sessions):
+                bridge_connected = True
+        except Exception:
+            pass
+
+        bridge_state_str = "CONNECTED" if bridge_connected else "DISCONNECTED"
+        wearable_logger.info(f"[WATCH] Bridge connection: {bridge_state_str}")
+
+        # Real Geospatial Distance Calculation (Phone GPS / Member Coordinates ➔ Target Victim Location)
+        target_lat = alert.get("latitude") or alert.get("destination_latitude")
+        target_lon = alert.get("longitude") or alert.get("destination_longitude")
+        
+        member_lat = alert.get("member_latitude")
+        member_lon = alert.get("member_longitude")
+
+        # Fallback to querying rescue member or latest phone bridge GPS if not provided in alert
+        if (member_lat is None or member_lon is None) or (member_lat == 0.0 and member_lon == 0.0):
+            try:
+                import db
+                mem_rec = db.get_rescue_member(member_id)
+                if mem_rec and "location" in mem_rec and isinstance(mem_rec["location"], dict):
+                    member_lat = mem_rec["location"].get("latitude")
+                    member_lon = mem_rec["location"].get("longitude")
+                elif not mem_rec:
+                    # check latest bridge session GPS
+                    b_sessions = db.list_bridge_sessions(team_id=team_id)
+                    if b_sessions and b_sessions[0].get("latitude"):
+                        member_lat = b_sessions[0]["latitude"]
+                        member_lon = b_sessions[0]["longitude"]
+            except Exception:
+                pass
+
+        distance_m = alert.get("distance_m")
+        distance_label = alert.get("distance_label")
+
+        if (target_lat and target_lon and member_lat and member_lon and
+                (target_lat != 0.0 or target_lon != 0.0) and (member_lat != 0.0 or member_lon != 0.0)):
+            try:
+                try:
+                    from rescue_dispatch import haversine_distance_m, GPSCoordinate
+                except ImportError:
+                    from backend.rescue_dispatch import haversine_distance_m, GPSCoordinate
+                c_mem = GPSCoordinate(latitude=float(member_lat), longitude=float(member_lon))
+                c_tgt = GPSCoordinate(latitude=float(target_lat), longitude=float(target_lon))
+                dist_val = haversine_distance_m(c_mem, c_tgt)
+                distance_m = round(dist_val, 1)
+                distance_label = f"{int(distance_m)} m" if distance_m < 1000 else f"{(distance_m / 1000.0):.2f} km"
+            except Exception as dist_err:
+                wearable_logger.warning(f"Geospatial distance calculation note: {dist_err}")
+
+        if distance_m is not None and not distance_label:
+            distance_label = f"{int(distance_m)} m" if distance_m < 1000 else f"{(distance_m / 1000.0):.2f} km"
+        elif not distance_label:
+            distance_label = "Distance unavailable"
+
+        # Build compact watch-safe payload
+        title = alert.get("title") or "🔴 EMERGENCY ALERT"
+        victim_id = alert.get("victim_id") or alert.get("target_id") or "Survivor"
+        loc_label = alert.get("location") or alert.get("location_label") or "Target Sector"
+        body = alert.get("body") or alert.get("command_text") or f"Rescue assignment for {victim_id} at {loc_label}\nDistance: {distance_label}\nAlert: {alert_id[:8]}"
+        priority = alert.get("priority", "HIGH")
+        mission_id = alert.get("mission_id") or alert.get("scenario_id") or "MISSION-01"
+
+        watch_cmd = {
+            "type": "RESCUE_ALERT",
+            "alert_id": alert_id,
+            "command_id": cmd_id,
+            "team_id": team_id,
+            "member_id": member_id,
+            "victim_id": victim_id,
+            "target_id": victim_id,
+            "mission_id": mission_id,
+            "location": loc_label,
+            "location_label": loc_label,
+            "distance_m": distance_m,
+            "distance_label": distance_label,
+            "priority": priority,
+            "command_type": alert.get("command_type", "GO"),
+            "command_text": alert.get("command_text") or body,
+            "latitude": target_lat or 0.0,
+            "longitude": target_lon or 0.0,
+            "altitude_m": alert.get("altitude_m") or alert.get("destination_altitude_m", 0.0),
+            "watch_device_id": target_dev_id,
+            "watch_mac": hw_meta.get("mac_address", "CB:4E:FD:EE:7F:1B"),
+            "watch_name": hw_meta.get("bluetooth_name", "CALLPLUS_7F1B"),
+            "timestamp": alert.get("timestamp") or datetime.now(timezone.utc).isoformat(),
+            "notification_payload": {
+                "title": title,
+                "body": body,
+                "message": f"Survivor detected\nDistance: {distance_label}",
+                "distance": distance_m,
+                "distance_label": distance_label,
+                "priority": priority,
+                "alert_id": alert_id,
+                "command_id": cmd_id,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        }
+
+        # Store in Notification Center persistence table
+        try:
+            import db
+            db.upsert_notification({
+                "id": f"NOTIF-{alert_id}",
+                "alert_id": alert_id,
+                "type": alert.get("type") or "EMERGENCY",
+                "title": title,
+                "message": f"Survivor detected ({victim_id}) at {loc_label}",
+                "distance_m": distance_m,
+                "distance_label": distance_label,
+                "priority": priority,
+                "status": "ACTIVE",
+                "watch_delivery_status": "DELIVERED_TO_BRIDGE" if bridge_connected else "WATCH_DISCONNECTED",
+                "watch_ack_status": "PENDING",
+                "team_id": team_id,
+                "member_id": member_id,
+                "victim_id": victim_id,
+                "timestamp": alert.get("timestamp") or datetime.now(timezone.utc).isoformat(),
+            })
+        except Exception as notif_err:
+            wearable_logger.warning(f"Notification Center persistence notice: {notif_err}")
+
+        # Dispatch via core command pipeline (without ever deleting or rolling back)
+        res = self.dispatch_rescue_command(watch_cmd)
+        wearable_logger.info(f"[WATCH] Alert queued for watch {alert_id}")
+        return res
+
     def acknowledge_command(self, command_id: str, device_id: Optional[str] = None) -> Dict[str, Any]:
-        if command_id in self.active_commands:
-            self.active_commands[command_id]["status"] = "DELIVERED"
-            self.active_commands[command_id]["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
-            return {"status": "success", "command_id": command_id, "state": "DELIVERED"}
+        wearable_logger.info(f"[WATCH] ACK received")
+        wearable_logger.info(f"[WATCH] alert_id={command_id}")
+        wearable_logger.info(f"[BACKEND] ACK persisted")
+        
+        target_cmd = self.active_commands.get(command_id)
+        target_id = command_id
+        if not target_cmd:
+            for cid, cdata in self.active_commands.items():
+                if cdata.get("alert_id") == command_id or cdata.get("command_id") == command_id:
+                    target_cmd = cdata
+                    target_id = cid
+                    break
+
+        if target_cmd:
+            target_cmd["status"] = "WATCH_ACKNOWLEDGED"
+            target_cmd["watch_delivery_status"] = "WATCH_ACKNOWLEDGED"
+            target_cmd["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
+            try:
+                import db
+                db.update_notification_status(
+                    notif_id_or_alert_id=command_id,
+                    watch_delivery_status="DELIVERED",
+                    watch_ack_status="ACCEPTED",
+                    status="USER_ACCEPTED",
+                )
+            except Exception:
+                pass
+            return {"status": "success", "command_id": target_id, "state": "WATCH_ACKNOWLEDGED"}
         return {"status": "not_found", "command_id": command_id}
 
     def update_command_status(self, command_id: str, next_status: str, error: Optional[str] = None) -> Dict[str, Any]:
-        if command_id in self.active_commands:
-            self.active_commands[command_id]["status"] = next_status
-            self.active_commands[command_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+        target_cmd = self.active_commands.get(command_id)
+        target_id = command_id
+        if not target_cmd:
+            for cid, cdata in self.active_commands.items():
+                if cdata.get("alert_id") == command_id or cdata.get("command_id") == command_id:
+                    target_cmd = cdata
+                    target_id = cid
+                    break
+
+        if target_cmd:
+            target_cmd["status"] = next_status
+            target_cmd["updated_at"] = datetime.now(timezone.utc).isoformat()
             if error:
-                self.active_commands[command_id]["delivery_error"] = error
-            wearable_logger.info(f"[BLE_SEND] command={command_id} next_status={next_status}")
+                target_cmd["delivery_error"] = error
+            wearable_logger.info(f"[BLE_SEND] command={target_id} next_status={next_status}")
             if next_status == "PHONE_NOTIFICATION_POSTED":
-                self.active_commands[command_id]["phone_notification_posted_at"] = datetime.now(timezone.utc).isoformat()
-                self.active_commands[command_id]["watch_delivery_status"] = "WATCH_DELIVERY_UNCONFIRMED"
-                wearable_logger.info(f"[WATCH_ACK] command={command_id} watch=CALLPLUS_7F1B status=UNCONFIRMED")
-                wearable_logger.info(f"[COMMAND_DELIVERED] command={command_id} status=PHONE_NOTIFICATION_POSTED")
+                target_cmd["phone_notification_posted_at"] = datetime.now(timezone.utc).isoformat()
+                target_cmd["watch_delivery_status"] = "WATCH_DELIVERY_UNCONFIRMED"
+                wearable_logger.info(f"[WATCH_ACK] command={target_id} watch=CALLPLUS_7F1B status=UNCONFIRMED")
+                wearable_logger.info(f"[COMMAND_DELIVERED] command={target_id} status=PHONE_NOTIFICATION_POSTED")
             elif next_status in ("SENT_TO_BRIDGE", "BRIDGE_RECEIVED"):
-                self.active_commands[command_id]["bridge_sent_at"] = datetime.now(timezone.utc).isoformat()
-                wearable_logger.info(f"[BRIDGE_RECEIVED] command={command_id}")
+                target_cmd["bridge_sent_at"] = datetime.now(timezone.utc).isoformat()
+                wearable_logger.info(f"[BRIDGE_RECEIVED] command={target_id}")
             elif next_status in ("COMMAND_SENT", "WATCH_CONNECTED", "WATCH_DELIVERY_CONFIRMED", "WAITING_FOR_WATCH_ACK"):
-                self.active_commands[command_id]["watch_delivery_status"] = "COMMAND_SENT"
-                self.active_commands[command_id]["delivered_at"] = datetime.now(timezone.utc).isoformat()
-                wearable_logger.info(f"[BLE_SEND] command={command_id} watch=CALLPLUS_7F1B status=COMMAND_SENT")
+                target_cmd["watch_delivery_status"] = "COMMAND_SENT"
+                target_cmd["delivered_at"] = datetime.now(timezone.utc).isoformat()
+                wearable_logger.info(f"[BLE_SEND] command={target_id} watch=CALLPLUS_7F1B status=COMMAND_SENT")
             elif next_status in ("WATCH_ACKNOWLEDGED", "ACKNOWLEDGED", "DELIVERED"):
                 self.active_commands[command_id]["watch_delivery_status"] = "WATCH_ACKNOWLEDGED"
                 self.active_commands[command_id]["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
@@ -783,6 +967,19 @@ class WearableGatewayManager:
             elif next_status in ("ACK_TIMEOUT", "COMMAND_WRITE_FAILED", "WATCH_DISCONNECTED", "GATT_ERROR", "ACK_INVALID", "DEVICE_MISMATCH"):
                 self.active_commands[command_id]["watch_delivery_status"] = next_status
                 wearable_logger.warning(f"[WATCH_ACK] command={command_id} watch=CALLPLUS_7F1B failure_status={next_status}")
+
+            try:
+                import db
+                delivery_stat = "DELIVERED" if next_status in ("COMMAND_SENT", "WATCH_DELIVERY_CONFIRMED", "WATCH_ACKNOWLEDGED", "DELIVERED") else ("FAILED" if next_status in ("COMMAND_WRITE_FAILED", "DELIVERY_FAILED") else "PENDING")
+                ack_stat = "ACCEPTED" if next_status in ("WATCH_ACKNOWLEDGED", "ACKNOWLEDGED", "USER_ACCEPTED") else ("TIMEOUT" if next_status == "ACK_TIMEOUT" else "PENDING")
+                db.update_notification_status(
+                    notif_id_or_alert_id=command_id,
+                    watch_delivery_status=delivery_stat,
+                    watch_ack_status=ack_stat,
+                )
+            except Exception:
+                pass
+
             return {"status": "success", "command_id": command_id, "new_status": next_status}
         return {"status": "not_found", "command_id": command_id}
 

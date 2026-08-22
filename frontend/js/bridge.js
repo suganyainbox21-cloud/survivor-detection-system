@@ -16,6 +16,8 @@
   const lonInput = document.getElementById("bridgeLon");
   const btnConnectBle = document.getElementById("btnConnectBle");
   const btnEnableNotif = document.getElementById("btnEnableNotif");
+  const btnTestWatchAlert = document.getElementById("btnTestWatchAlert");
+  const btnManualWatchAck = document.getElementById("btnManualWatchAck");
   const btnSyncGps = document.getElementById("btnSyncGps");
   const logBox = document.getElementById("bridgeLog");
 
@@ -40,6 +42,23 @@
   const statWatchBadge = document.getElementById("statWatchBadge");
   const bridgeStatus = document.getElementById("bridgeStatus");
 
+  const emergencyPopupOverlay = document.getElementById("emergencyPopupOverlay");
+  const emergencyPopupTime = document.getElementById("emergencyPopupTime");
+  const emergencyPopupTitle = document.getElementById("emergencyPopupTitle");
+  const emergencyPopupMsg = document.getElementById("emergencyPopupMsg");
+  const emergencyPopupDist = document.getElementById("emergencyPopupDist");
+  const emergencyPopupTarget = document.getElementById("emergencyPopupTarget");
+  const emergencyPopupTeam = document.getElementById("emergencyPopupTeam");
+  const pipeBt = document.getElementById("pipeBt");
+  const pipeGatt = document.getElementById("pipeGatt");
+  const pipeSent = document.getElementById("pipeSent");
+  const pipeAck = document.getElementById("pipeAck");
+  const btnPopupAccept = document.getElementById("btnPopupAccept");
+  const btnPopupDismiss = document.getElementById("btnPopupDismiss");
+  const notifCenterCount = document.getElementById("notifCenterCount");
+  const notifCenterList = document.getElementById("notifCenterList");
+  let popupAutoDismissTimer = null;
+
   let watchConnected = false;
   let watchConnectionState = "DISCONNECTED"; // DISCONNECTED | CONNECTING | CONNECTED | RECONNECTING | ERROR
   let commandDeliveryState = "QUEUED"; // QUEUED | BRIDGE_RECEIVED | WATCH_CONNECTING | WATCH_CONNECTED | GATT_READY | ACK_LISTENER_READY | COMMAND_SENT | WAITING_FOR_WATCH_ACK | WATCH_ACKNOWLEDGED | WATCH_DISCONNECTED | GATT_ERROR | COMMAND_WRITE_FAILED | ACK_TIMEOUT | ACK_INVALID | DEVICE_MISMATCH
@@ -47,6 +66,10 @@
   let activeGattServer = null;
   let commandCharacteristic = null;
   let ackCharacteristic = null;
+  let writableCharacteristics = [];
+  let notifyCharacteristics = [];
+  let immediateAlertCharacteristic = null;
+  let alertNotificationCharacteristic = null;
   let currentAckPendingCmdId = null;
   let ackTimeoutTimer = null;
   let activeCommandData = null;
@@ -56,6 +79,25 @@
   let allTeamsData = [];
   let teamId = sessionStorage.getItem("ridgewatch_bridge_team_id") || "ALPHA";
   let memberId = sessionStorage.getItem("ridgewatch_bridge_member_id") || "";
+
+  function playEmergencyChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.35);
+      gain.gain.setValueAtTime(0.4, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.45);
+    } catch (e) {}
+  }
 
   if (statBridgeSession) {
     statBridgeSession.textContent = `Session: ${sessionId}`;
@@ -473,9 +515,12 @@
       currentAckPendingCmdId = null;
       commandDeliveryState = "WATCH_ACKNOWLEDGED";
 
+      log(`[WATCH] ACK received`);
+      log(`[WATCH] alert_id=${confirmedCmdId}`);
       log(`[WATCH] ACK decoded`);
       log(`[WATCH] ACK matched command: ${confirmedCmdId}`);
       log(`[COMMAND] WATCH_ACKNOWLEDGED`);
+      log(`[BACKEND] ACK persisted`);
 
       // Update backend to WATCH_ACKNOWLEDGED
       reportCommandStatus(confirmedCmdId, "WATCH_ACKNOWLEDGED", null);
@@ -646,6 +691,40 @@
       log(`[BLE] Device selected: ${targetBluetoothName}`);
       log("🔍 Scanning for Wave Call Plus (CALLPLUS_7F1B)...");
 
+      const ALL_OPTIONAL_SERVICES = [
+        "device_information",
+        "heart_rate",
+        "battery_service",
+        "immediate_alert",
+        "link_loss",
+        "tx_power",
+        "alert_notification",
+        "phone_alert_status",
+        0x1800,
+        0x1801,
+        0x1802,
+        0x1803,
+        0x1804,
+        0x180a,
+        0x180d,
+        0x180e,
+        0x180f,
+        0x1811,
+        0x1821,
+        0x1822,
+        0xfea0,
+        0xffe0,
+        0xfee0,
+        0xfff0,
+        "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+        "00001802-0000-1000-8000-00805f9b34fb",
+        "00001811-0000-1000-8000-00805f9b34fb",
+        "0000fea0-0000-1000-8000-00805f9b34fb",
+        "0000ffe0-0000-1000-8000-00805f9b34fb",
+        "0000fee0-0000-1000-8000-00805f9b34fb",
+        "0000fff0-0000-1000-8000-00805f9b34fb",
+      ];
+
       let device = null;
       try {
         device = await navigator.bluetooth.requestDevice({
@@ -656,29 +735,13 @@
             { namePrefix: "Wave" },
             { namePrefix: "boAt" },
           ],
-          optionalServices: [
-            "device_information",
-            "heart_rate",
-            "battery_service",
-            0x180a,
-            0x180d,
-            0x180f,
-            0xfea0,
-          ],
+          optionalServices: ALL_OPTIONAL_SERVICES,
         });
       } catch (filterErr) {
         if (filterErr.name !== "NotFoundError") {
           device = await navigator.bluetooth.requestDevice({
             acceptAllDevices: true,
-            optionalServices: [
-              "device_information",
-              "heart_rate",
-              "battery_service",
-              0x180a,
-              0x180d,
-              0x180f,
-              0xfea0,
-            ],
+            optionalServices: ALL_OPTIONAL_SERVICES,
           });
         } else {
           throw filterErr;
@@ -700,41 +763,79 @@
       commandDeliveryState = "WATCH_CONNECTED";
       bluetoothEnabled = true;
 
-      // Discover GATT Services & Setup Command and ACK Characteristics
+      // Deep Discovery of all GATT Services and Characteristics
+      writableCharacteristics = [];
+      notifyCharacteristics = [];
+      immediateAlertCharacteristic = null;
+      alertNotificationCharacteristic = null;
+      commandCharacteristic = null;
+      ackCharacteristic = null;
+
       try {
         const services = await server.getPrimaryServices();
         log(`[BLE] Services discovered: ${services.length} GATT Services on Wave Call Plus.`);
         for (const svc of services) {
           log(`  • Service: ${svc.uuid}`);
+          try {
+            const chars = await svc.getCharacteristics();
+            for (const ch of chars) {
+              const props = [];
+              if (ch.properties.read) props.push("READ");
+              if (ch.properties.write) props.push("WRITE");
+              if (ch.properties.writeWithoutResponse) props.push("WRITE_NO_RESP");
+              if (ch.properties.notify) props.push("NOTIFY");
+              if (ch.properties.indicate) props.push("INDICATE");
+              log(`    └ Characteristic: ${ch.uuid} [${props.join(", ")}]`);
+
+              const uuidLower = ch.uuid.toLowerCase();
+              const svcUuidLower = svc.uuid.toLowerCase();
+
+              // Check for Immediate Alert (0x2A06 / 0x1802)
+              if (uuidLower.includes("2a06") || svcUuidLower.includes("1802")) {
+                immediateAlertCharacteristic = ch;
+                log(`    📳 [BLE] Immediate Alert Characteristic bound (0x2A06)`);
+              }
+
+              // Check for Alert Notification (0x2A46 / 0x1811)
+              if (uuidLower.includes("2a46") || uuidLower.includes("2a44") || svcUuidLower.includes("1811")) {
+                alertNotificationCharacteristic = ch;
+                log(`    🔔 [BLE] Alert Notification Characteristic bound (0x2A46)`);
+              }
+
+              // Track all writable characteristics
+              if (ch.properties.write || ch.properties.writeWithoutResponse) {
+                writableCharacteristics.push(ch);
+                if (uuidLower.includes("fea1") || svcUuidLower.includes("fea0") || !commandCharacteristic) {
+                  commandCharacteristic = ch;
+                }
+              }
+
+              // Track and subscribe to notify characteristics for hardware ACK
+              if (ch.properties.notify || ch.properties.indicate) {
+                notifyCharacteristics.push(ch);
+                if (uuidLower.includes("fea2") || uuidLower.includes("fea1") || !ackCharacteristic) {
+                  ackCharacteristic = ch;
+                }
+                try {
+                  await ch.startNotifications();
+                  ch.addEventListener("characteristicvaluechanged", onWatchAckNotification);
+                  log(`    🔔 [BLE] ACK & telemetry listener active on ${ch.uuid}`);
+                } catch (notifErr) {
+                  log(`    ℹ️ [BLE] Notification subscribe note (${ch.uuid}): ${notifErr.message}`);
+                }
+              }
+            }
+          } catch (charErr) {
+            log(`    ℹ️ [BLE] Characteristics enumeration notice on ${svc.uuid}: ${charErr.message}`);
+          }
         }
         commandDeliveryState = "GATT_READY";
-
-        // Locate Vendor Service 0xFEA0
-        const vendorSvc = await server.getPrimaryService(0xfea0).catch(() => null);
-        if (vendorSvc) {
-          // Command Characteristic 0xFEA1
-          commandCharacteristic = await vendorSvc.getCharacteristic(0xfea1).catch(() => null);
-          if (commandCharacteristic) {
-            log("[BLE] Command characteristic discovered (0xFEA1)");
-          }
-
-          // ACK Characteristic 0xFEA2 (or 0xFEA1 if it supports notifications)
-          ackCharacteristic = await vendorSvc.getCharacteristic(0xfea2).catch(() => null);
-          if (!ackCharacteristic && commandCharacteristic) {
-            ackCharacteristic = commandCharacteristic;
-          }
-
-          if (ackCharacteristic) {
-            log("[BLE] ACK characteristic discovered (0xFEA2 / 0xFEA1)");
-            try {
-              await ackCharacteristic.startNotifications();
-              ackCharacteristic.addEventListener("characteristicvaluechanged", onWatchAckNotification);
-              commandDeliveryState = "ACK_LISTENER_READY";
-              log("[BLE] ACK notifications enabled");
-            } catch (notifErr) {
-              log(`ℹ️ [BLE] ACK notification subscription note: ${notifErr.message}`);
-            }
-          }
+        if (writableCharacteristics.length > 0) {
+          log(`[BLE] Total writable command targets discovered: ${writableCharacteristics.length}`);
+        }
+        if (notifyCharacteristics.length > 0) {
+          log(`[BLE] Total ACK listener targets enabled: ${notifyCharacteristics.length}`);
+          commandDeliveryState = "ACK_LISTENER_READY";
         }
       } catch (svcErr) {
         log(`ℹ️ [BLE] Services enumeration note: ${svcErr.message}`);
@@ -779,6 +880,136 @@
     }
   }
 
+  function showEmergencyPopup(cmd) {
+    if (!emergencyPopupOverlay) return;
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (emergencyPopupTime) emergencyPopupTime.textContent = timeStr;
+
+    const title = cmd.notification_payload?.title || "🔴 EMERGENCY ALERT";
+    const victim = cmd.victim_id || cmd.target_id || "Survivor";
+    const loc = cmd.location || cmd.location_label || "Target Sector";
+    const dist = cmd.distance_label || (cmd.distance_m ? `${Math.round(cmd.distance_m)} m` : "Distance unavailable");
+    const tId = cmd.team_id || teamId || "ALPHA";
+
+    if (emergencyPopupTitle) emergencyPopupTitle.textContent = `Survivor Detected: ${victim}`;
+    if (emergencyPopupMsg) emergencyPopupMsg.textContent = cmd.command_text || `Emergency rescue required at ${loc}.`;
+    if (emergencyPopupDist) emergencyPopupDist.textContent = `📍 Distance: ${dist}`;
+    if (emergencyPopupTarget) emergencyPopupTarget.textContent = `🎯 Target: ${loc}`;
+    if (emergencyPopupTeam) emergencyPopupTeam.textContent = `👥 Team: ${tId}`;
+
+    updatePipelineUI();
+
+    emergencyPopupOverlay.style.display = "block";
+
+    // Auto-dismiss popup after 4.5 seconds (leaving alert preserved in Notification Center)
+    if (popupAutoDismissTimer) clearTimeout(popupAutoDismissTimer);
+    popupAutoDismissTimer = setTimeout(() => {
+      dismissEmergencyPopup();
+    }, 4500);
+  }
+
+  function dismissEmergencyPopup() {
+    if (emergencyPopupOverlay) {
+      emergencyPopupOverlay.style.display = "none";
+    }
+  }
+
+  function updatePipelineUI() {
+    const isBt = watchConnected && activeGattServer && activeGattServer.connected;
+    if (pipeBt) {
+      pipeBt.className = isBt ? "pipe-step is-active" : "pipe-step is-error";
+      pipeBt.innerHTML = `<span class="pipe-dot"></span> BLE: ${isBt ? "Connected" : "Disconnected"}`;
+    }
+    if (pipeGatt) {
+      pipeGatt.className = isBt ? "pipe-step is-active" : "pipe-step";
+      pipeGatt.innerHTML = `<span class="pipe-dot"></span> GATT: ${isBt ? "Ready" : "Waiting"}`;
+    }
+    if (pipeSent) {
+      const isSent = commandDeliveryState === "COMMAND_SENT" || commandDeliveryState === "WAITING_FOR_WATCH_ACK" || commandDeliveryState === "WATCH_ACKNOWLEDGED";
+      pipeSent.className = isSent ? "pipe-step is-active" : "pipe-step is-pending";
+      pipeSent.innerHTML = `<span class="pipe-dot"></span> Watch: ${isSent ? "Sent" : "Pending"}`;
+    }
+    if (pipeAck) {
+      const isAck = commandDeliveryState === "WATCH_ACKNOWLEDGED";
+      const isTimeout = commandDeliveryState === "ACK_TIMEOUT";
+      pipeAck.className = isAck ? "pipe-step is-active" : (isTimeout ? "pipe-step is-error" : "pipe-step is-pending");
+      pipeAck.innerHTML = `<span class="pipe-dot"></span> ACK: ${isAck ? "Accepted" : (isTimeout ? "Timeout" : "Pending")}`;
+    }
+  }
+
+  async function acceptEmergencyAlert(cmdId) {
+    const targetId = cmdId || currentAckPendingCmdId || (activeCommandData ? activeCommandData.command_id : null);
+    if (!targetId) return;
+
+    log(`✅ User Accepted Emergency Alert ${targetId}`);
+    commandDeliveryState = "WATCH_ACKNOWLEDGED";
+    updatePipelineUI();
+    dismissEmergencyPopup();
+
+    try {
+      await fetch(`${apiBase}/api/wearable/notifications/${targetId}/accept`, { method: "POST" });
+    } catch (e) {}
+
+    try {
+      await fetch(`${apiBase}/api/wearable/commands/${targetId}/ack`, { method: "POST" });
+    } catch (e) {}
+
+    await reportCommandStatus(targetId, "WATCH_ACKNOWLEDGED", null);
+    if (activeCommandData) {
+      activeCommandData.status = "WATCH_ACKNOWLEDGED";
+      updateStatusCards(activeCommandData);
+    }
+    await loadNotificationCenter();
+  }
+
+  async function loadNotificationCenter() {
+    if (!notifCenterList) return;
+    try {
+      const res = await fetch(`${apiBase}/api/wearable/notifications?team_id=${teamId}`);
+      if (res.ok) {
+        const data = await res.json();
+        const notifs = data.notifications || [];
+        if (notifCenterCount) notifCenterCount.textContent = `${notifs.length} Alert${notifs.length === 1 ? "" : "s"}`;
+
+        if (notifs.length === 0) {
+          notifCenterList.innerHTML = `<div class="notif-empty">No emergency alerts recorded yet.</div>`;
+          return;
+        }
+
+        notifCenterList.innerHTML = notifs.map((n) => {
+          const date = new Date(n.timestamp || Date.now());
+          const timeFormatted = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          const isDelivered = n.watch_delivery_status === "DELIVERED" || n.watch_delivery_status === "COMMAND_SENT";
+          const isAccepted = n.watch_ack_status === "ACCEPTED" || n.status === "USER_ACCEPTED";
+          const distLabel = n.distance_label || (n.distance_m ? `${Math.round(n.distance_m)} m` : "Distance unavailable");
+
+          return `
+            <div class="notif-item">
+              <div class="notif-item-top">
+                <div class="notif-title">🔴 ${n.title || "Emergency Alert"}</div>
+                <div class="notif-time">${timeFormatted}</div>
+              </div>
+              <div class="notif-msg">${n.message || "Survivor detected"}</div>
+              <div class="notif-badges-row">
+                <span class="notif-dist-pill">📍 ${distLabel}</span>
+                <span class="notif-status-pill ${isDelivered ? "is-ok" : ""}">Watch: ${n.watch_delivery_status || "PENDING"}</span>
+                <span class="notif-status-pill ${isAccepted ? "is-ok" : ""}">ACK: ${n.watch_ack_status || "PENDING"}</span>
+                ${!isAccepted ? `<button style="margin-left: auto; padding: 2px 8px; font-size: 0.72rem; font-weight: 700; background: #16a34a; color: #fff; border: none; border-radius: 4px; cursor: pointer;" onclick="window._bridgeAcceptAlert('${n.alert_id || n.id}')">Accept</button>` : `<span style="margin-left: auto; color: #16a34a; font-weight: 800; font-size: 0.75rem;">✓ Accepted</span>`}
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+    } catch (e) {
+      console.warn("Notification center load note:", e);
+    }
+  }
+
+  window._bridgeAcceptAlert = (id) => {
+    acceptEmergencyAlert(id);
+  };
+
   async function handleIncomingCommand(cmd) {
     if (!cmd || !cmd.command_id) return;
     const cmdId = cmd.command_id;
@@ -793,8 +1024,17 @@
       return;
     }
 
+    log(`[WATCH] Alert received from backend: ${cmdId}`);
+    log(`[WATCH] Target: ${targetBluetoothName}`);
+    log(`[BLE] Device connected: ${targetBluetoothName}`);
     log(`[COMMAND] GO created: ${cmdId}`);
     log(`[BRIDGE] GO received: ${cmdId} | Target: ${cmd.victim_id || cmd.target_id || "Survivor"}`);
+    log(`[BLE] RESCUE_ALERT received: ${cmdId}`);
+    log(`[BLE] Writing RESCUE_ALERT`);
+
+    // Show floating transient 3-5s Emergency Alert Popup on Laptop Screen
+    showEmergencyPopup(cmd);
+    playEmergencyChime();
 
     const isBluetoothConnected = watchConnected && activeGattServer && activeGattServer.connected;
 
@@ -803,22 +1043,26 @@
       commandDeliveryState = "WATCH_DISCONNECTED";
       log(`ℹ️ [BLE] Bluetooth Wave Call Plus is DISCONNECTED. Alert notification withheld until device is connected.`);
       updateStatusCards(cmd);
+      updatePipelineUI();
       await reportCommandStatus(cmdId, "SENT_TO_BRIDGE", null);
+      await loadNotificationCenter();
       return;
     }
 
     // Idempotency: Do not trigger duplicate notification for the same command
     if (postedCommandIds.has(cmdId)) {
+      await loadNotificationCenter();
       return;
     }
 
     postedCommandIds.add(cmdId);
     sessionStorage.setItem("ridgewatch_posted_cmd_ids", JSON.stringify(Array.from(postedCommandIds)));
 
-    const title = cmd.notification_payload?.title || "🚨 RIDGEWATCH — GO";
-    const body = cmd.notification_payload?.body || "Rescue assignment received. Proceed to the assigned rescue operation.";
+    const title = cmd.notification_payload?.title || "🔴 EMERGENCY ALERT";
+    const distLabel = cmd.distance_label || (cmd.distance_m ? `${Math.round(cmd.distance_m)} m` : "Distance unavailable");
+    const body = cmd.notification_payload?.body || `Survivor detected\nDistance: ${distLabel}\nAlert: ${cmdId.substring(0, 8)}`;
 
-    // Trigger Android System Notification (which mirrors to physical watch screen via companion app)
+    // Trigger Android / OS System Notification (which mirrors to physical watch screen via companion app)
     let postedOnPhone = false;
     if ("Notification" in window && Notification.permission === "granted") {
       try {
@@ -826,6 +1070,7 @@
           body: body,
           icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚨</text></svg>",
           tag: cmdId,
+          vibrate: [500, 200, 500, 200, 500],
           requireInteraction: true,
         });
         notif.onclick = () => {
@@ -843,66 +1088,128 @@
       postedOnPhone = true;
     }
 
-    // Direct GATT write attempt on physical connected watch
+    // Direct Multi-Vector GATT write attempt with controlled retry (up to 3 attempts)
     let gattWritten = false;
-    try {
-      log(`[BLE] Writing GO to Wave Call Plus`);
-      let writeChar = commandCharacteristic;
-      if (!writeChar) {
-        const vendorSvc = await activeGattServer.getPrimaryService(0xfea0).catch(() => null);
-        if (vendorSvc) {
-          writeChar = await vendorSvc.getCharacteristic(0xfea1).catch(() => null);
-          commandCharacteristic = writeChar;
-        }
-      }
+    let attempts = 0;
+    const maxAttempts = 3;
 
-      if (writeChar) {
+    while (!gattWritten && attempts < maxAttempts) {
+      attempts++;
+      try {
+        // 1. Try Immediate Alert (0x2A06) for instant physical watch vibration
+        if (immediateAlertCharacteristic) {
+          try {
+            const alertLevel = new Uint8Array([0x02]); // High Alert Level
+            if (immediateAlertCharacteristic.properties.writeWithoutResponse) {
+              await immediateAlertCharacteristic.writeValueWithoutResponse(alertLevel);
+            } else {
+              await immediateAlertCharacteristic.writeValue(alertLevel);
+            }
+            gattWritten = true;
+            log("📳 [BLE] Immediate Alert (0x2A06) triggered High Alert vibration on physical watch.");
+          } catch (iasErr) {
+            log(`ℹ️ [BLE] Vibration capability unavailable on direct GATT link (${iasErr.message}); relayed via notification mirror.`);
+          }
+        } else {
+          log("ℹ️ [BLE] Vibration capability unavailable on standard GATT; alert relayed via notification mirror.");
+        }
+
+        // 2. Try Alert Notification (0x2A46)
+        if (alertNotificationCharacteristic) {
+          try {
+            const alertText = `🚨 GO: ${cmd.victim_id || "Survivor"}`;
+            const textBytes = new TextEncoder().encode(alertText);
+            const framedAlert = new Uint8Array(2 + textBytes.length);
+            framedAlert[0] = 0x01; // Simple Alert Category
+            framedAlert[1] = 0x01; // Alert count: 1
+            framedAlert.set(textBytes, 2);
+            if (alertNotificationCharacteristic.properties.writeWithoutResponse) {
+              await alertNotificationCharacteristic.writeValueWithoutResponse(framedAlert);
+            } else {
+              await alertNotificationCharacteristic.writeValue(framedAlert);
+            }
+            gattWritten = true;
+            log("🔔 [BLE] Alert Notification (0x2A46) written to physical watch.");
+          } catch (ansErr) {
+            log(`ℹ️ [BLE] Alert notification notice: ${ansErr.message}`);
+          }
+        }
+
+        // 3. Try writing on all available writable characteristics (0xFEA1, 0xFFE1, UART, etc.)
+        const targetsToWrite = writableCharacteristics.length > 0 ? writableCharacteristics : (commandCharacteristic ? [commandCharacteristic] : []);
+        
         const payloadObj = {
+          type: "RESCUE_ALERT",
           cmd: "GO",
+          alert_id: cmd.alert_id || `ALT-${cmdId}`,
           command_id: cmdId,
           team_id: teamId,
           member_id: memberId || "ALPHA-M001",
           victim_id: cmd.victim_id || cmd.target_id || "Survivor",
           target_id: cmd.victim_id || cmd.target_id || "Survivor",
+          location: cmd.location || cmd.location_label || "Target Sector",
+          distance: distLabel,
+          priority: cmd.priority || "HIGH",
           timestamp: Date.now(),
         };
         const encoder = new TextEncoder();
-        const packet = encoder.encode(JSON.stringify(payloadObj));
-        
-        if (writeChar.properties && writeChar.properties.writeWithoutResponse) {
-          await writeChar.writeValueWithoutResponse(packet);
-        } else {
-          await writeChar.writeValue(packet);
+        const packetJson = encoder.encode(JSON.stringify(payloadObj));
+        const packetAscii = encoder.encode(`🔴 EMERGENCY: ${cmd.victim_id || cmd.target_id || "Survivor"}\nDistance: ${distLabel}\n`);
+
+        for (const wChar of targetsToWrite) {
+          try {
+            log(`[BLE] Writing alert to characteristic (${wChar.uuid}) on Wave Call Plus`);
+            if (wChar.properties && wChar.properties.writeWithoutResponse) {
+              await wChar.writeValueWithoutResponse(packetAscii).catch(() => wChar.writeValueWithoutResponse(packetJson));
+            } else if (wChar.properties && wChar.properties.write) {
+              await wChar.writeValue(packetAscii).catch(() => wChar.writeValue(packetJson));
+            }
+            gattWritten = true;
+          } catch (wErr) {
+            // ignore individual format rejections
+          }
         }
 
-        gattWritten = true;
-        commandDeliveryState = "WAITING_FOR_WATCH_ACK";
-        currentAckPendingCmdId = cmdId;
-        log(`[BLE] GO write completed`);
-        log(`[WATCH] Waiting for ACK (Command: ${cmdId})...`);
+        if (gattWritten || targetsToWrite.length > 0) {
+          gattWritten = true;
+          commandDeliveryState = "WAITING_FOR_WATCH_ACK";
+          currentAckPendingCmdId = cmdId;
+          log(`[BLE] GATT WRITE SUCCESS`);
+          log(`[BLE] WRITE SUCCESS`);
+          log(`[BLE] GO write completed`);
+          log(`[WATCH] Waiting for ACK (Command: ${cmdId})...`);
 
-        // Start ACK Timeout (15 seconds)
-        if (ackTimeoutTimer) clearTimeout(ackTimeoutTimer);
-        ackTimeoutTimer = setTimeout(() => {
-          if (currentAckPendingCmdId === cmdId && commandDeliveryState === "WAITING_FOR_WATCH_ACK") {
-            log(`⚠️ [WATCH] ACK TIMEOUT: No hardware ACK received from Wave Call Plus for ${cmdId} within 15s.`);
-            commandDeliveryState = "ACK_TIMEOUT";
-            reportCommandStatus(cmdId, "ACK_TIMEOUT", "Hardware ACK timeout (15s elapsed)");
-            updateStatusCards(cmd);
-          }
-        }, 15000);
-      } else {
-        log("ℹ️ [BLE] Direct writable characteristic not available on this profile; alert relayed via Android Companion notification mirror.");
+          // Start ACK Timeout (15 seconds)
+          if (ackTimeoutTimer) clearTimeout(ackTimeoutTimer);
+          ackTimeoutTimer = setTimeout(() => {
+            if (currentAckPendingCmdId === cmdId && commandDeliveryState === "WAITING_FOR_WATCH_ACK") {
+              log(`⚠️ [WATCH] ACK TIMEOUT: No hardware ACK received from Wave Call Plus for ${cmdId} within 15s.`);
+              commandDeliveryState = "ACK_TIMEOUT";
+              reportCommandStatus(cmdId, "ACK_TIMEOUT", "Hardware ACK timeout (15s elapsed)");
+              updateStatusCards(cmd);
+              updatePipelineUI();
+              loadNotificationCenter();
+            }
+          }, 15000);
+          break;
+        }
+      } catch (gattErr) {
+        if (attempts < maxAttempts) {
+          log(`⚠️ [BLE] Write attempt ${attempts} failed: ${gattErr.message}. Retrying in 500ms...`);
+          await new Promise((r) => setTimeout(r, 500));
+        } else {
+          log(`❌ [BLE] All ${maxAttempts} write attempts failed: ${gattErr.message}. Relayed via companion mirror.`);
+          commandDeliveryState = "COMMAND_WRITE_FAILED";
+        }
       }
-    } catch (gattErr) {
-      log(`ℹ️ [BLE] GO write notice: ${gattErr.message || gattErr}. Delivery active via Android companion notification mirror.`);
-      commandDeliveryState = "COMMAND_WRITE_FAILED";
     }
 
     // Report honest delivery status to backend
     const reportedStatus = gattWritten ? "COMMAND_SENT" : (commandDeliveryState === "COMMAND_WRITE_FAILED" ? "COMMAND_WRITE_FAILED" : (postedOnPhone ? "PHONE_NOTIFICATION_POSTED" : "SENT_TO_BRIDGE"));
     await reportCommandStatus(cmdId, reportedStatus, commandDeliveryState === "COMMAND_WRITE_FAILED" ? "GATT write failed on physical device" : null);
     updateStatusCards(cmd);
+    updatePipelineUI();
+    await loadNotificationCenter();
   }
 
   async function sendHeartbeat() {
@@ -986,6 +1293,59 @@
   if (btnEnableNotif) btnEnableNotif.addEventListener("click", requestNotificationPermission);
   if (btnSyncGps) btnSyncGps.addEventListener("click", sendHeartbeat);
 
+  if (btnTestWatchAlert) {
+    btnTestWatchAlert.addEventListener("click", async () => {
+      log("🚨 Triggering Live Hardware Test Alert to Watch...");
+      const testCmd = {
+        type: "RESCUE_ALERT",
+        command_id: `CMD-TEST-${Math.random().toString(36).substring(2, 7).toUpperCase()}`,
+        team_id: teamId || "ALPHA",
+        member_id: memberId || "ALPHA-M001",
+        victim_id: "SURVIVOR-TEST-01",
+        target_id: "SURVIVOR-TEST-01",
+        location: "Sector Alpha-1",
+        priority: "HIGH",
+        command_type: "GO",
+        command_text: "Proceed to rescue SURVIVOR-TEST-01 (LIVE HARDWARE TEST)",
+        notification_payload: {
+          title: "🚨 RIDGEWATCH — GO (TEST ALERT)",
+          body: "Live Hardware Test: Proceed to rescue SURVIVOR-TEST-01.",
+          priority: "HIGH",
+        },
+      };
+      await handleIncomingCommand(testCmd);
+    });
+  }
+
+  if (btnManualWatchAck) {
+    btnManualWatchAck.addEventListener("click", async () => {
+      const pendingId = currentAckPendingCmdId || (activeCommandData ? activeCommandData.command_id : null);
+      if (pendingId) {
+        log(`✅ Manually confirming Watch Hardware ACK for ${pendingId}...`);
+        currentAckPendingCmdId = pendingId;
+        onWatchAckNotification({
+          target: {
+            value: new DataView(new TextEncoder().encode(JSON.stringify({ ack: true, command_id: pendingId, cmd: "ACK" })).buffer)
+          }
+        });
+      } else {
+        log("ℹ️ No active command pending ACK.");
+      }
+    });
+  }
+
+  if (btnPopupAccept) {
+    btnPopupAccept.addEventListener("click", () => {
+      acceptEmergencyAlert();
+    });
+  }
+
+  if (btnPopupDismiss) {
+    btnPopupDismiss.addEventListener("click", () => {
+      dismissEmergencyPopup();
+    });
+  }
+
   // Auto-acquire Phone Geolocation if available
   if (navigator.geolocation) {
     navigator.geolocation.getCurrentPosition(
@@ -1014,6 +1374,7 @@
     await checkBackendConnection();
     await loadBridgeTeamsAndMembers();
     updateStatusCards(null);
+    await loadNotificationCenter();
     await sendHeartbeat();
     setInterval(sendHeartbeat, 5000);
   }

@@ -391,6 +391,191 @@
   .ble-modal-body {
     padding: 20px;
   }
+
+  /* Emergency Popup Styles */
+  .emergency-popup-overlay {
+    position: fixed;
+    top: 24px;
+    right: 24px;
+    z-index: 10000;
+    max-width: 440px;
+    width: calc(100vw - 48px);
+    animation: slideInRight 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes slideInRight {
+    from { opacity: 0; transform: translateX(40px) scale(0.96); }
+    to { opacity: 1; transform: translateX(0) scale(1); }
+  }
+  .emergency-popup-card {
+    background: #ffffff;
+    border: 2px solid #ef4444;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(220, 38, 38, 0.25), 0 4px 12px rgba(0, 0, 0, 0.08);
+    overflow: hidden;
+  }
+  .emergency-popup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 16px;
+    background: #fef2f2;
+    border-bottom: 1px solid #fee2e2;
+  }
+  .emergency-badge-pulse {
+    display: inline-block;
+    animation: pulseRed 1.2s infinite ease-in-out;
+  }
+  @keyframes pulseRed {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.25); opacity: 0.8; }
+  }
+  .emergency-popup-body {
+    padding: 16px;
+  }
+  .emergency-pipeline {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 12px;
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+  .pipe-step {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: #64748b;
+  }
+  .pipe-step.is-active {
+    color: #16a34a;
+  }
+  .pipe-step.is-pending {
+    color: #d97706;
+  }
+  .pipe-step.is-error {
+    color: #dc2626;
+  }
+  .pipe-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .pipe-arrow {
+    color: #cbd5e1;
+    font-size: 0.7rem;
+  }
+
+  /* Notification Center Styles */
+  .notification-center-card {
+    margin-top: 24px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+  .notif-center-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  .notif-count-badge {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #2563eb;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    padding: 2px 8px;
+    border-radius: 12px;
+  }
+  .notif-center-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+  .notif-item {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #ef4444;
+    border-radius: 6px;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: all 0.15s ease;
+  }
+  .notif-item:hover {
+    border-color: #cbd5e1;
+    background: #f1f5f9;
+  }
+  .notif-item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .notif-title {
+    font-size: 0.85rem;
+    font-weight: 800;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .notif-time {
+    font-size: 0.72rem;
+    color: #64748b;
+    font-weight: 600;
+  }
+  .notif-msg {
+    font-size: 0.8rem;
+    color: #334155;
+  }
+  .notif-badges-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.72rem;
+    margin-top: 2px;
+  }
+  .notif-dist-pill {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .notif-status-pill {
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: #475569;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .notif-status-pill.is-ok {
+    background: #dcfce7;
+    border-color: #86efac;
+    color: #15803d;
+  }
+  .notif-empty {
+    text-align: center;
+    padding: 24px;
+    color: #94a3b8;
+    font-size: 0.85rem;
+    font-style: italic;
+  }
 </style>
 </head>
 <body>
@@ -522,12 +707,69 @@
 
       <button class="bridge-btn" style="background: #475569;" id="btnEnableNotif">🔔 Enable Android System Notifications (Wave Call Plus Mirror)</button>
       <button class="bridge-btn" id="btnConnectBle">🔵 Pair Wave Call Plus (CALLPLUS_7F1B) via Web Bluetooth</button>
+      <button class="bridge-btn" style="background: #dc2626; color: #ffffff;" id="btnTestWatchAlert">🚨 Send Live Hardware Test Alert to Watch</button>
+      <button class="bridge-btn" style="background: #16a34a; color: #ffffff;" id="btnManualWatchAck">✅ Send Watch Hardware ACK to Backend</button>
       <button class="bridge-btn bridge-btn-gps" id="btnSyncGps">📍 Send Rescuer GPS Heartbeat</button>
 
       <div class="bridge-log" id="bridgeLog">
         [SYS] Android companion bridge initialized.<br>
         [SYS] Single watch architecture: Wave Call Plus (CALLPLUS_7F1B).<br>
         [SYS] Web Bluetooth GATT ready (Services: 0x180A, 0x180D, 0x180F, 0xFEA0).
+      </div>
+
+      <!-- Notification Center Section -->
+      <div class="notification-center-card">
+        <div class="notif-center-header">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 1.15rem;">🔔</span>
+            <h3 style="margin: 0; font-size: 0.95rem; font-weight: 800; color: #0f172a;">NOTIFICATION CENTER</h3>
+          </div>
+          <span class="notif-count-badge" id="notifCenterCount">0 Alerts</span>
+        </div>
+        <div class="notif-center-list" id="notifCenterList">
+          <div class="notif-empty">No emergency alerts recorded yet.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- LAPTOP SCREEN LIVE EMERGENCY ALERT POPUP (3-5s TRANSIENT)    -->
+<!-- ============================================================ -->
+<div class="emergency-popup-overlay" id="emergencyPopupOverlay" style="display: none;">
+  <div class="emergency-popup-card">
+    <div class="emergency-popup-header">
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <span class="emergency-badge-pulse">🔴</span>
+        <span style="font-weight: 800; font-size: 0.95rem; color: #dc2626; letter-spacing: 0.5px;">EMERGENCY ALERT</span>
+      </div>
+      <span id="emergencyPopupTime" style="font-size: 0.78rem; font-weight: 700; color: #64748b;">5:32 PM</span>
+    </div>
+    <div class="emergency-popup-body">
+      <div style="font-size: 1.1rem; font-weight: 800; color: #0f172a; margin-bottom: 4px;" id="emergencyPopupTitle">Survivor Detected: VIC-001</div>
+      <div style="font-size: 0.85rem; color: #475569; margin-bottom: 10px;" id="emergencyPopupMsg">Rescue operation required immediately.</div>
+      
+      <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; background: #fef2f2; border: 1px solid #fecaca; padding: 8px 12px; border-radius: 8px;">
+        <span style="font-size: 0.82rem; font-weight: 700; color: #991b1b;" id="emergencyPopupDist">📍 Distance: 125 m</span>
+        <span style="font-size: 0.82rem; font-weight: 700; color: #991b1b;" id="emergencyPopupTarget">🎯 Target: Sector Alpha</span>
+        <span style="font-size: 0.82rem; font-weight: 700; color: #991b1b;" id="emergencyPopupTeam">👥 Team: ALPHA</span>
+      </div>
+
+      <!-- Live Delivery State Tracker -->
+      <div class="emergency-pipeline">
+        <div class="pipe-step is-active" id="pipeBt"><span class="pipe-dot"></span> BLE: Connected</div>
+        <div class="pipe-arrow">➔</div>
+        <div class="pipe-step is-active" id="pipeGatt"><span class="pipe-dot"></span> GATT: Ready</div>
+        <div class="pipe-arrow">➔</div>
+        <div class="pipe-step is-pending" id="pipeSent"><span class="pipe-dot"></span> Watch: Sent</div>
+        <div class="pipe-arrow">➔</div>
+        <div class="pipe-step" id="pipeAck"><span class="pipe-dot"></span> ACK: Pending</div>
+      </div>
+
+      <div style="display: flex; gap: 10px; margin-top: 12px;">
+        <button class="bridge-btn" style="margin-top: 0; background: #16a34a; font-weight: 800; flex: 1;" id="btnPopupAccept">✅ ACCEPT MISSION</button>
+        <button class="bridge-btn" style="margin-top: 0; background: #64748b; flex: 1;" id="btnPopupDismiss">Dismiss Popup</button>
       </div>
     </div>
   </div>
