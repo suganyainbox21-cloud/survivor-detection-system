@@ -162,39 +162,76 @@ class WaveCallPlusConnectionManager:
     def is_connected(self) -> bool:
         return self.state == WearableConnectionState.CONNECTED
 
-    def connect(self, device_id: str, mac_address: Optional[str] = None, bluetooth_name: Optional[str] = None) -> Tuple[bool, str]:
+    def request_connection(self, device_id: str = "DEV-WEARABLE-CALLPLUS", mac_address: Optional[str] = None, bluetooth_name: Optional[str] = None) -> Tuple[bool, str]:
+        """
+        Marks connection requested (state: CONNECTING).
+        Validates approved device identity, but does NOT transition to CONNECTED until
+        actual physical Web Bluetooth GATT connection is confirmed.
+        """
+        return self.connect(device_id=device_id, mac_address=mac_address, bluetooth_name=bluetooth_name, physical_confirmed=False)
+
+    def confirm_ble_gatt_connected(self, device_id: str = "DEV-WEARABLE-CALLPLUS", mac_address: Optional[str] = None, bluetooth_name: Optional[str] = None) -> Tuple[bool, str]:
+        """
+        Authoritatively transitions backend state to CONNECTED upon confirmation of
+        a successful physical Web Bluetooth GATT connection on CALLPLUS_7F1B.
+        """
+        return self.connect(device_id=device_id, mac_address=mac_address, bluetooth_name=bluetooth_name, physical_confirmed=True)
+
+    def connect(self, device_id: str, mac_address: Optional[str] = None, bluetooth_name: Optional[str] = None, physical_confirmed: bool = True) -> Tuple[bool, str]:
         """
         Connects to the Wave Call Plus smartwatch.
-        Strictly rejects T800Ultra or unapproved devices.
+        Strictly rejects any unapproved or non-allowlisted device.
+        Requires physical_confirmed=True to enter CONNECTED state.
         """
-        # Rejection of obsolete / unsupported devices
-        if "T800" in device_id.upper() or (bluetooth_name and "T800" in bluetooth_name.upper()) or (mac_address and "70:20:33" in mac_address):
+        dev_id_clean = (device_id or "").strip()
+
+        # 1. Reject if device_id is not allowlisted
+        if dev_id_clean not in ("DEV-WEARABLE-CALLPLUS", "CALLPLUS_7F1B"):
             self.state = WearableConnectionState.UNSUPPORTED
-            self.last_error = "Device T800Ultra is unsupported and obsolete. System is configured for Wave Call Plus (CALLPLUS_7F1B) only."
+            if self.active_device_id:
+                self.last_error = f"Device '{device_id}' is not the approved wearable DEV-WEARABLE-CALLPLUS (already connected as '{self.active_device_id}')."
+            else:
+                self.last_error = f"Device '{device_id}' is not the approved wearable DEV-WEARABLE-CALLPLUS."
             return False, self.last_error
 
+        # 2. Reject if bluetooth_name is provided but is not exactly "CALLPLUS_7F1B"
+        if bluetooth_name is not None and bluetooth_name.strip() != self.ALLOWED_BLUETOOTH_NAME:
+            self.state = WearableConnectionState.UNSUPPORTED
+            self.last_error = f"Bluetooth name '{bluetooth_name}' does not match approved '{self.ALLOWED_BLUETOOTH_NAME}'."
+            return False, self.last_error
+
+        # 3. Reject if MAC is provided but does not match
         target_mac = mac_address or self.ALLOWED_MAC
-        if target_mac.upper() != self.ALLOWED_MAC.upper() and mac_address is not None:
+        if mac_address is not None and target_mac.upper() != self.ALLOWED_MAC.upper():
             self.state = WearableConnectionState.UNSUPPORTED
             self.last_error = f"Device MAC '{target_mac}' does not match configured Wave Call Plus ({self.ALLOWED_MAC})."
             return False, self.last_error
 
-        # Prevent duplicate watch connections
-        if self.state == WearableConnectionState.CONNECTED and self.active_device_id and self.active_device_id != device_id:
+        # 4. Prevent duplicate watch connections if already connected
+        if self.state == WearableConnectionState.CONNECTED and self.active_device_id and self.active_device_id != dev_id_clean:
             return False, f"Cannot connect '{device_id}': Wave Call Plus is already connected as '{self.active_device_id}'."
 
-        self.state = WearableConnectionState.CONNECTING
-        self.active_device_id = device_id
+        self.active_device_id = dev_id_clean
         self.active_mac = target_mac
         self.last_seen = datetime.now(timezone.utc).isoformat()
+
+        if not physical_confirmed:
+            self.state = WearableConnectionState.CONNECTING
+            self._notify_subscribers({"event": "CONNECTING", "device_id": dev_id_clean, "mac": target_mac})
+            return True, f"Connection requested for Wave Call Plus ({self.ALLOWED_BLUETOOTH_NAME}). Awaiting physical GATT connection."
+
         self.state = WearableConnectionState.CONNECTED
         self.reconnect_attempts = 0
         self.last_error = None
-        self._notify_subscribers({"event": "CONNECTED", "device_id": device_id, "mac": target_mac})
+        self._notify_subscribers({"event": "CONNECTED", "device_id": dev_id_clean, "mac": target_mac})
         return True, f"Connected to Wave Call Plus ({self.ALLOWED_BLUETOOTH_NAME} / {target_mac})."
 
-    def reconnect(self) -> Tuple[bool, str]:
-        """Attempts safe reconnection to the configured Wave Call Plus device."""
+    def reconnect(self, physical_confirmed: bool = False) -> Tuple[bool, str]:
+        """
+        Attempts safe reconnection to the configured Wave Call Plus device.
+        When triggered on backend, transitions to RECONNECTING.
+        Transitions to CONNECTED ONLY if physical_confirmed=True (i.e. Web Bluetooth GATT re-connected).
+        """
         if not self.active_device_id:
             self.active_device_id = "DEV-WEARABLE-CALLPLUS"
 
@@ -206,10 +243,16 @@ class WaveCallPlusConnectionManager:
             self.last_error = f"Max reconnection attempts ({self.max_reconnect_attempts}) exceeded for Wave Call Plus."
             return False, self.last_error
 
+        if not physical_confirmed:
+            self._notify_subscribers({"event": "RECONNECT_PENDING", "device_id": self.active_device_id, "attempt": self.reconnect_attempts})
+            return True, f"Reconnection initiated for Wave Call Plus [{self.active_mac}] (Attempt {self.reconnect_attempts}). Awaiting physical GATT connection."
+
         self.state = WearableConnectionState.CONNECTED
         self.last_seen = datetime.now(timezone.utc).isoformat()
+        self.reconnect_attempts = 0
+        self.last_error = None
         self._notify_subscribers({"event": "RECONNECTED", "device_id": self.active_device_id, "attempt": self.reconnect_attempts})
-        return True, f"Reconnected to Wave Call Plus [{self.active_mac}] (Attempt {self.reconnect_attempts})."
+        return True, f"Reconnected to Wave Call Plus [{self.active_mac}]."
 
     def disconnect(self, device_id: Optional[str] = None) -> Tuple[bool, str]:
         """Disconnects the active smartwatch safely."""
@@ -901,11 +944,22 @@ class WearableGatewayManager:
         wearable_logger.info(f"[WATCH] Alert queued for watch {alert_id}")
         return res
 
-    def acknowledge_command(self, command_id: str, device_id: Optional[str] = None) -> Dict[str, Any]:
-        wearable_logger.info(f"[WATCH] ACK received")
-        wearable_logger.info(f"[WATCH] alert_id={command_id}")
-        wearable_logger.info(f"[BACKEND] ACK persisted")
-        
+    def acknowledge_command(
+        self,
+        command_id: str,
+        device_id: Optional[str] = None,
+        member_id: Optional[str] = None,
+        source: Optional[str] = "RESCUER_CONFIRMATION",
+    ) -> Dict[str, Any]:
+        """
+        Authoritative Rescuer Confirmation Validation.
+        Guarantees:
+        1. command_id exists and is active.
+        2. member_id (if provided) matches assigned rescuer.
+        3. device_id (if provided) matches DEV-WEARABLE-CALLPLUS.
+        4. Expired/cancelled commands cannot be acknowledged.
+        5. Duplicate confirmation is idempotent.
+        """
         target_cmd = self.active_commands.get(command_id)
         target_id = command_id
         if not target_cmd:
@@ -915,22 +969,84 @@ class WearableGatewayManager:
                     target_id = cid
                     break
 
-        if target_cmd:
-            target_cmd["status"] = "WATCH_ACKNOWLEDGED"
-            target_cmd["watch_delivery_status"] = "WATCH_ACKNOWLEDGED"
-            target_cmd["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
-            try:
-                import db
-                db.update_notification_status(
-                    notif_id_or_alert_id=command_id,
-                    watch_delivery_status="DELIVERED",
-                    watch_ack_status="ACCEPTED",
-                    status="USER_ACCEPTED",
-                )
-            except Exception:
-                pass
-            return {"status": "success", "command_id": target_id, "state": "WATCH_ACKNOWLEDGED"}
-        return {"status": "not_found", "command_id": command_id}
+        if not target_cmd:
+            import db
+            db_cmd = db.get_rescue_command(command_id)
+            if db_cmd:
+                target_cmd = db_cmd
+                target_id = db_cmd.get("command_id") or command_id
+
+        if not target_cmd:
+            wearable_logger.warning(f"[ACK] Confirmation rejected reason=WRONG_COMMAND command_id={command_id}")
+            return {"status": "error", "reason": "WRONG_COMMAND", "command_id": command_id}
+
+        # 1. Wearable Target Validation
+        allowed_dev_id = getattr(self.wave_call_plus_adapter, "DEVICE_ID", "DEV-WEARABLE-CALLPLUS")
+        allowed_bt_name = getattr(self.wave_call_plus_adapter, "ALLOWED_BLUETOOTH_NAME", "CALLPLUS_7F1B")
+        allowed_mac = getattr(self.wave_call_plus_adapter, "ALLOWED_MAC", "CB:4E:FD:EE:7F:1B")
+        if device_id:
+            dev_upper = device_id.upper()
+            if "T800" in dev_upper or (dev_upper not in (allowed_dev_id.upper(), allowed_bt_name.upper(), allowed_mac.upper())):
+                wearable_logger.warning(f"[ACK] Confirmation rejected reason=WRONG_WEARABLE device_id={device_id}")
+                return {"status": "error", "reason": "WRONG_WEARABLE", "device_id": device_id}
+
+        # 2. Member Association Validation
+        cmd_member = target_cmd.get("member_id")
+        if member_id and cmd_member and member_id != cmd_member:
+            wearable_logger.warning(f"[ACK] Confirmation rejected reason=WRONG_MEMBER expected={cmd_member} received={member_id}")
+            return {"status": "error", "reason": "WRONG_MEMBER", "expected_member": cmd_member, "received_member": member_id}
+
+        # 3. Active Command Check (Protection against expired / cancelled / closed commands)
+        current_status = str(target_cmd.get("status", "")).upper()
+        try:
+            import db
+            db_cmd = db.get_rescue_command(command_id) or db.get_rescue_command(target_id)
+            if db_cmd:
+                db_status = str(db_cmd.get("status", "")).upper()
+                if db_status in ("CANCELLED", "EXPIRED", "CLOSED", "COMPLETED", "FAILED"):
+                    current_status = db_status
+        except Exception:
+            pass
+
+        if current_status in ("CANCELLED", "EXPIRED", "CLOSED", "COMPLETED", "FAILED"):
+            wearable_logger.warning(f"[ACK] Confirmation rejected reason=COMMAND_NOT_ACTIVE status={current_status}")
+            return {"status": "error", "reason": "COMMAND_NOT_ACTIVE", "current_status": current_status}
+
+        # 4. Duplicate Confirmation Idempotency Check
+        if current_status == "WATCH_ACKNOWLEDGED" or target_cmd.get("watch_delivery_status") == "WATCH_ACKNOWLEDGED":
+            wearable_logger.info(f"[ACK] Duplicate confirmation received (Idempotent) command_id={target_id}")
+            return {"status": "success", "command_id": target_id, "state": "WATCH_ACKNOWLEDGED", "idempotent": True}
+
+        # 5. Authoritative State Transition
+        target_cmd["status"] = "WATCH_ACKNOWLEDGED"
+        target_cmd["watch_delivery_status"] = "WATCH_ACKNOWLEDGED"
+        now_ts = datetime.now(timezone.utc).isoformat()
+        target_cmd["acknowledged_at"] = now_ts
+        target_cmd["ack_source"] = source or "RESCUER_CONFIRMATION"
+
+        wearable_logger.info(
+            f"[ACK] Confirmation received command_id={target_id} member_id={cmd_member} "
+            f"wearable_id={device_id or allowed_dev_id} source={source} validation=passed status=WATCH_ACKNOWLEDGED"
+        )
+        wearable_logger.info(f"[BACKEND] ACK persisted alert_id={target_id}")
+
+        try:
+            import db
+            db.update_notification_status(
+                notif_id_or_alert_id=target_id,
+                watch_delivery_status="DELIVERED",
+                watch_ack_status="ACCEPTED",
+                status="USER_ACCEPTED",
+            )
+            db.update_rescue_command_status(
+                command_id=target_id,
+                status="WATCH_ACKNOWLEDGED",
+                watch_delivery_status="WATCH_ACKNOWLEDGED"
+            )
+        except Exception as notif_err:
+            wearable_logger.warning(f"Notification Center status update notice: {notif_err}")
+
+        return {"status": "success", "command_id": target_id, "state": "WATCH_ACKNOWLEDGED"}
 
     def update_command_status(self, command_id: str, next_status: str, error: Optional[str] = None) -> Dict[str, Any]:
         target_cmd = self.active_commands.get(command_id)
@@ -956,17 +1072,20 @@ class WearableGatewayManager:
             elif next_status in ("SENT_TO_BRIDGE", "BRIDGE_RECEIVED"):
                 target_cmd["bridge_sent_at"] = datetime.now(timezone.utc).isoformat()
                 wearable_logger.info(f"[BRIDGE_RECEIVED] command={target_id}")
-            elif next_status in ("COMMAND_SENT", "WATCH_CONNECTED", "WATCH_DELIVERY_CONFIRMED", "WAITING_FOR_WATCH_ACK"):
+            elif next_status in ("COMMAND_SENT", "WATCH_DELIVERY_CONFIRMED"):
                 target_cmd["watch_delivery_status"] = "COMMAND_SENT"
                 target_cmd["delivered_at"] = datetime.now(timezone.utc).isoformat()
                 wearable_logger.info(f"[BLE_SEND] command={target_id} watch=CALLPLUS_7F1B status=COMMAND_SENT")
+            elif next_status in ("WAITING_FOR_WATCH_ACK", "WATCH_CONNECTED"):
+                target_cmd["watch_delivery_status"] = next_status
+                wearable_logger.info(f"[BLE_STATUS] command={target_id} watch=CALLPLUS_7F1B status={next_status}")
             elif next_status in ("WATCH_ACKNOWLEDGED", "ACKNOWLEDGED", "DELIVERED"):
-                self.active_commands[command_id]["watch_delivery_status"] = "WATCH_ACKNOWLEDGED"
-                self.active_commands[command_id]["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
-                wearable_logger.info(f"[WATCH_ACK] command={command_id} watch=CALLPLUS_7F1B status=WATCH_ACKNOWLEDGED")
+                target_cmd["watch_delivery_status"] = "WATCH_ACKNOWLEDGED"
+                target_cmd["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
+                wearable_logger.info(f"[WATCH_ACK] command={target_id} watch=CALLPLUS_7F1B status=WATCH_ACKNOWLEDGED")
             elif next_status in ("ACK_TIMEOUT", "COMMAND_WRITE_FAILED", "WATCH_DISCONNECTED", "GATT_ERROR", "ACK_INVALID", "DEVICE_MISMATCH"):
-                self.active_commands[command_id]["watch_delivery_status"] = next_status
-                wearable_logger.warning(f"[WATCH_ACK] command={command_id} watch=CALLPLUS_7F1B failure_status={next_status}")
+                target_cmd["watch_delivery_status"] = next_status
+                wearable_logger.warning(f"[WATCH_ACK] command={target_id} watch=CALLPLUS_7F1B failure_status={next_status}")
 
             try:
                 import db

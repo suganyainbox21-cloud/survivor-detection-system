@@ -777,6 +777,13 @@ def log_rescue_status_event(
     with _connect(db_path) as conn:
         conn.execute(
             """
+            INSERT OR IGNORE INTO sessions (session_id, started_at, enable_degradation, victim_count)
+            VALUES (?, ?, 0, 0)
+            """,
+            (session_id, timestamp or _now()),
+        )
+        conn.execute(
+            """
             INSERT INTO rescue_status_events
                 (session_id, timestamp, event_type, team_id, victim_id,
                  availability, eta_minutes, arrival_order, travel_seconds, notes)

@@ -72,12 +72,12 @@ class AndroidCompanionBridge:
             "watch_device_id": TARGET_DEVICE_ID,
             "watch_mac": TARGET_MAC,
             "watch_model": TARGET_MODEL,
-            "watch_connected": True,
+            "watch_connected": False,  # Companion bridge relays notifications; does not fake raw GATT client
             "bluetooth_state": "ENABLED",
             "gps_available": True,
             "location_source": "PHONE_GPS",
             "status": "ONLINE",
-            "notes": f"Phase 1.1 Companion Bridge active for {TARGET_MODEL} ({TARGET_MAC}){f' [Member: {self.member_id}]' if self.member_id else ''}",
+            "notes": f"Android Companion Notification Bridge active for {TARGET_MODEL} ({TARGET_MAC}){f' [Member: {self.member_id}]' if self.member_id else ''}",
         }
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})

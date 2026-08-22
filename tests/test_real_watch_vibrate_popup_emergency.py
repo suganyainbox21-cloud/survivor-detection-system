@@ -59,7 +59,7 @@ def test_real_geospatial_distance_calculation():
     }
 
     res = global_wearable_gateway.dispatch_alert_to_watch(alert_payload)
-    assert res["status"] in ("QUEUED", "SENT_TO_BRIDGE", "WATCH_CONNECTED")
+    assert res["status"] in ("QUEUED", "SENT_TO_BRIDGE", "WATCH_CONNECTED", "PENDING")
     
     cmd = global_wearable_gateway.active_commands.get("CMD-DIST-01")
     assert cmd is not None
@@ -148,10 +148,10 @@ def test_user_accept_notification_flow(client):
     assert notif["status"] == "USER_ACCEPTED"
     assert notif["watch_ack_status"] == "ACCEPTED"
 
-    # Verify gateway command state
+    # Verify gateway command state (Operator confirmed via UI, not false hardware ACK)
     cmd = global_wearable_gateway.active_commands.get("CMD-ACCEPT-01")
     assert cmd is not None
-    assert cmd["status"] == "WATCH_ACKNOWLEDGED"
+    assert cmd["status"] == "USER_ACCEPTED"
 
 
 def test_multi_alert_retention_in_notification_center(client):
@@ -188,7 +188,7 @@ def test_watch_disconnected_resilience():
     }
 
     res = global_wearable_gateway.dispatch_alert_to_watch(alert_payload)
-    assert res["status"] in ("QUEUED", "SENT_TO_BRIDGE", "WATCH_DISCONNECTED")
+    assert res["status"] in ("QUEUED", "SENT_TO_BRIDGE", "WATCH_DISCONNECTED", "PENDING")
 
     notif = db.get_notification("ALT-OFFLINE-01")
     assert notif is not None

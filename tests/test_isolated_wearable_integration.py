@@ -159,10 +159,16 @@ def test_single_watch_connection_manager_state_machine():
     assert ok_dup is False
     assert "already connected" in msg_dup
 
-    # Reconnect
-    ok_rec, msg_rec = conn_mgr.reconnect()
+    # Reconnect (initiation returns pending/RECONNECTING, physical confirmation transitions to CONNECTED)
+    ok_rec_init, msg_rec_init = conn_mgr.reconnect(physical_confirmed=False)
+    assert ok_rec_init is True
+    assert conn_mgr.get_state() == "RECONNECTING"
+    assert conn_mgr.is_connected() is False
+
+    ok_rec, msg_rec = conn_mgr.reconnect(physical_confirmed=True)
     assert ok_rec is True
     assert conn_mgr.get_state() == "CONNECTED"
+    assert conn_mgr.is_connected() is True
 
     # Disconnect
     ok_dc, msg_dc = conn_mgr.disconnect()

@@ -60,16 +60,10 @@
   let popupAutoDismissTimer = null;
 
   let watchConnected = false;
-  let watchConnectionState = "DISCONNECTED"; // DISCONNECTED | CONNECTING | CONNECTED | RECONNECTING | ERROR
-  let commandDeliveryState = "QUEUED"; // QUEUED | BRIDGE_RECEIVED | WATCH_CONNECTING | WATCH_CONNECTED | GATT_READY | ACK_LISTENER_READY | COMMAND_SENT | WAITING_FOR_WATCH_ACK | WATCH_ACKNOWLEDGED | WATCH_DISCONNECTED | GATT_ERROR | COMMAND_WRITE_FAILED | ACK_TIMEOUT | ACK_INVALID | DEVICE_MISMATCH
+  let watchConnectionState = "DISCONNECTED"; // DISCONNECTED | CONNECTING | CONNECTED | RECONNECTING | ERROR | BLE_CONNECTION_FAILED | UNAUTHORIZED_WATCH_REJECTED
+  let commandDeliveryState = "QUEUED"; // QUEUED | BRIDGE_RECEIVED | WATCH_CONNECTING | WATCH_CONNECTED | GATT_READY | PHONE_NOTIFICATION_POSTED | WAITING_FOR_WATCH_ACK | WATCH_ACKNOWLEDGED | WATCH_DISCONNECTED | GATT_ERROR | COMMAND_WRITE_FAILED | ACK_TIMEOUT | ACK_INVALID | DEVICE_MISMATCH | UNSUPPORTED_COMMAND_CHANNEL | GATT_WRITE_CONFIRMED | GATT_WRITE_FAILED
   let activeBluetoothDevice = null;
   let activeGattServer = null;
-  let commandCharacteristic = null;
-  let ackCharacteristic = null;
-  let writableCharacteristics = [];
-  let notifyCharacteristics = [];
-  let immediateAlertCharacteristic = null;
-  let alertNotificationCharacteristic = null;
   let currentAckPendingCmdId = null;
   let ackTimeoutTimer = null;
   let activeCommandData = null;
@@ -79,6 +73,23 @@
   let allTeamsData = [];
   let teamId = sessionStorage.getItem("ridgewatch_bridge_team_id") || "ALPHA";
   let memberId = sessionStorage.getItem("ridgewatch_bridge_member_id") || "";
+
+  // Explicit Verified Command & ACK Characteristic Abstraction
+  let verifiedCommandCharacteristic = null;
+  let verifiedAckCharacteristic = null;
+
+  // Structured Capability Map (Populated ONLY with verified characteristics)
+  let BLE_CAPABILITIES = {
+    deviceInformation: null,
+    battery: null,
+    heartRate: null,
+    immediateAlert: null,
+    alertNotification: null,
+    commandChannel: null, // ONLY set if verified
+    acknowledgementChannel: null, // ONLY set if verified
+    discoveredServices: [],
+    discoveredCharacteristics: [],
+  };
 
   function playEmergencyChime() {
     try {
@@ -111,9 +122,67 @@
     JSON.parse(sessionStorage.getItem("ridgewatch_posted_ack_cmd_ids") || "[]")
   );
 
-  const targetMac = "CB:4E:FD:EE:7F:1B";
-  const targetDeviceId = "DEV-WEARABLE-CALLPLUS";
-  const targetBluetoothName = "CALLPLUS_7F1B";
+  // Centralized Approved Wearable Configuration
+  const SUPPORTED_WEARABLE_CONFIG = Object.freeze({
+    deviceName: "CALLPLUS_7F1B",
+    wearableId: "DEV-WEARABLE-CALLPLUS",
+    model: "Wave Call Plus",
+    bluetoothAddress: "CB:4E:FD:EE:7F:1B",
+  });
+
+  const targetMac = SUPPORTED_WEARABLE_CONFIG.bluetoothAddress;
+  const targetDeviceId = SUPPORTED_WEARABLE_CONFIG.wearableId;
+  const targetBluetoothName = SUPPORTED_WEARABLE_CONFIG.deviceName;
+
+  /**
+   * Deterministic strict validation function for the approved RidgeWatch wearable.
+   * REJECTS:
+   * - null / undefined / missing name
+   * - broad name matching (e.g. "CALLPLUS", "Call", "Wave", "boAt", "T800", "T800Ultra")
+   * - suffix / prefix variants (e.g. "CALLPLUS_7F1B_TEST", "MY_CALLPLUS_7F1B", "WAVE_CALLPLUS_7F1B")
+   * ACCEPTS ONLY:
+   * - Exact match: device.name === "CALLPLUS_7F1B"
+   */
+  function isApprovedWearable(device) {
+    if (!device || typeof device !== "object") {
+      return {
+        approved: false,
+        reason: "MISSING_DEVICE_IDENTITY",
+        wearableId: null,
+      };
+    }
+
+    const devName = typeof device.name === "string" ? device.name.trim() : "";
+    if (!devName) {
+      return {
+        approved: false,
+        reason: "MISSING_DEVICE_NAME",
+        wearableId: null,
+      };
+    }
+
+    // Strict exact match: MUST strictly equal "CALLPLUS_7F1B"
+    if (devName !== SUPPORTED_WEARABLE_CONFIG.deviceName) {
+      return {
+        approved: false,
+        reason: "UNAUTHORIZED_WEARABLE",
+        receivedName: devName,
+        expectedName: SUPPORTED_WEARABLE_CONFIG.deviceName,
+        wearableId: null,
+      };
+    }
+
+    return {
+      approved: true,
+      reason: "VALIDATION_PASSED",
+      wearableId: SUPPORTED_WEARABLE_CONFIG.wearableId,
+      deviceName: SUPPORTED_WEARABLE_CONFIG.deviceName,
+    };
+  }
+
+  // Expose helper on window for browser-level validation & testing
+  window._isApprovedWearable = isApprovedWearable;
+  window._SUPPORTED_WEARABLE_CONFIG = SUPPORTED_WEARABLE_CONFIG;
 
   function log(msg) {
     if (!logBox) return;
@@ -309,8 +378,8 @@
       } else if (watchConnectionState === "RECONNECTING") {
         statWatchConn.textContent = "RECONNECTING…";
         statWatchConn.className = "status-card-val val-warn";
-      } else if (watchConnectionState === "ERROR") {
-        statWatchConn.textContent = "⚠ ERROR";
+      } else if (watchConnectionState === "BLE_CONNECTION_FAILED" || watchConnectionState === "ERROR" || watchConnectionState === "UNAUTHORIZED_WATCH_REJECTED") {
+        statWatchConn.textContent = "⚠ FAILED / REJECTED";
         statWatchConn.className = "status-card-val val-bad";
       } else {
         statWatchConn.textContent = "DISCONNECTED";
@@ -327,8 +396,8 @@
       } else if (watchConnectionState === "RECONNECTING") {
         statWatchBadge.textContent = "RECONNECTING";
         statWatchBadge.className = "target-badge-status val-warn";
-      } else if (watchConnectionState === "ERROR") {
-        statWatchBadge.textContent = "ERROR";
+      } else if (watchConnectionState === "BLE_CONNECTION_FAILED" || watchConnectionState === "ERROR" || watchConnectionState === "UNAUTHORIZED_WATCH_REJECTED") {
+        statWatchBadge.textContent = "REJECTED";
         statWatchBadge.className = "target-badge-status val-bad";
       } else {
         statWatchBadge.textContent = "CONFIGURED";
@@ -373,33 +442,33 @@
         const isAck = commandDeliveryState === "WATCH_ACKNOWLEDGED" || lastCmd.status === "WATCH_ACKNOWLEDGED" || lastCmd.watch_delivery_status === "WATCH_ACKNOWLEDGED";
         const isWaiting = commandDeliveryState === "WAITING_FOR_WATCH_ACK" || (lastCmd.status === "COMMAND_SENT" && !isAck);
         const isTimeout = commandDeliveryState === "ACK_TIMEOUT" || lastCmd.status === "ACK_TIMEOUT";
-        const isWriteFail = commandDeliveryState === "COMMAND_WRITE_FAILED" || lastCmd.status === "COMMAND_WRITE_FAILED";
+        const isWriteFail = commandDeliveryState === "COMMAND_WRITE_FAILED" || lastCmd.status === "COMMAND_WRITE_FAILED" || commandDeliveryState === "GATT_WRITE_FAILED";
         const isMismatch = commandDeliveryState === "DEVICE_MISMATCH" || lastCmd.status === "DEVICE_MISMATCH";
         const isAckInvalid = commandDeliveryState === "ACK_INVALID" || lastCmd.status === "ACK_INVALID";
 
         if (isAck) {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Watch: ● CONNECTED · GATT: ● READY · Command: ● SENT · Watch ACK: ● ACKNOWLEDGED";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Watch: ● CONNECTED (GATT) · Telemetry: ● DISCOVERED (0x180D/0x180F) · Notification: ● POSTED · Rescuer ACK: ● ACKNOWLEDGED";
           statLastCmdStatus.style.color = "#16a34a";
         } else if (isWaiting) {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Watch: ● CONNECTED · GATT: ● READY · Command: ● SENT · Watch ACK: ○ WAITING";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Watch: ● CONNECTED (GATT) · Telemetry: ● DISCOVERED (0x180D/0x180F) · Notification: ● POSTED · Rescuer ACK: ○ PENDING";
           statLastCmdStatus.style.color = "#d97706";
         } else if (isTimeout) {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Watch: ● CONNECTED · GATT: ● READY · Command: ● SENT · Watch ACK: × TIMEOUT";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Watch: ● CONNECTED (GATT) · Notification: ● POSTED · Rescuer ACK: × TIMEOUT";
           statLastCmdStatus.style.color = "#ef4444";
         } else if (isWriteFail) {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Watch: ● CONNECTED · GATT: ● READY · Command: × WRITE FAILED · Watch ACK: ○ UNCONFIRMED";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Watch: ● CONNECTED (GATT) · Direct GATT: × UNVERIFIED · Notification: ● POSTED · Rescuer ACK: ○ UNCONFIRMED";
           statLastCmdStatus.style.color = "#ef4444";
         } else if (isMismatch) {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Device: × MISMATCH · Watch: ○ UNCONFIRMED";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Device: × MISMATCH · Watch Delivery: ○ UNCONFIRMED";
           statLastCmdStatus.style.color = "#ef4444";
         } else if (isAckInvalid) {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Watch: ● CONNECTED · GATT: ● READY · Command: ● SENT · Watch ACK: × INVALID";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Watch: ● CONNECTED (GATT) · Notification: ● POSTED · Rescuer ACK: × INVALID";
           statLastCmdStatus.style.color = "#ef4444";
         } else if (watchConnected) {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Watch: ● CONNECTED · GATT: ● READY · Command: ● SENT · Watch ACK: ○ WAITING";
-          statLastCmdStatus.style.color = "#16a34a";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Watch: ● CONNECTED (GATT) · Telemetry: ● DISCOVERED (0x180D/0x180F) · Direct GATT: ○ UNVERIFIED · Notification: ● POSTED · Rescuer ACK: ○ UNCONFIRMED";
+          statLastCmdStatus.style.color = "#2563eb";
         } else {
-          statLastCmdStatus.textContent = "Bridge: ● RECEIVED · Notification: ● POSTED · Watch: ○ UNCONFIRMED";
+          statLastCmdStatus.textContent = "Bridge: ● ONLINE · Watch: ○ DISCONNECTED · Notification: ● POSTED · Rescuer ACK: ○ UNCONFIRMED";
           statLastCmdStatus.style.color = "#2563eb";
         }
       }
@@ -426,26 +495,53 @@
     }
   }
 
-  function onGattDisconnected(event) {
-    const dev = event.target;
-    log(`⚠️ [BLE] Device disconnected: Wave Call Plus (${dev.name || targetBluetoothName})`);
+  async function onGattDisconnected(event) {
+    const dev = (event && event.target) || activeBluetoothDevice;
+    const devName = (dev && dev.name) || targetBluetoothName;
+    log(`⚠️ [BLE] Physical Watch Disconnected: ${devName} (${targetMac})`);
+    
+    // Clear connection & verified characteristic objects
     watchConnected = false;
     watchConnectionState = "DISCONNECTED";
     commandDeliveryState = "WATCH_DISCONNECTED";
     activeGattServer = null;
-    commandCharacteristic = null;
-    ackCharacteristic = null;
+    activeBluetoothDevice = null;
+    verifiedCommandCharacteristic = null;
+    verifiedAckCharacteristic = null;
+    BLE_CAPABILITIES = {
+      deviceInformation: null,
+      battery: null,
+      heartRate: null,
+      immediateAlert: null,
+      alertNotification: null,
+      commandChannel: null,
+      acknowledgementChannel: null,
+      discoveredServices: [],
+      discoveredCharacteristics: [],
+    };
+    if (ackTimeoutTimer) {
+      clearTimeout(ackTimeoutTimer);
+      ackTimeoutTimer = null;
+    }
+
     updateStatusCards(activeCommandData);
-    sendHeartbeat();
+    updateBleModalUI();
+    await notifyBackendDisconnect();
+    await sendHeartbeat();
   }
 
   function onWatchAckNotification(event) {
+    // Only process ACK if it originates from a verified acknowledgementChannel
+    if (!BLE_CAPABILITIES.acknowledgementChannel) {
+      return;
+    }
+
     const value = event.target.value; // DataView
     if (!value || value.byteLength === 0) return;
 
     const rawBytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     const hexDump = Array.from(rawBytes).map(b => "0x" + b.toString(16).padStart(2, "0").toUpperCase()).join(", ");
-    log(`[BLE] Notification received`);
+    log(`[BLE] Notification received on verified ACK channel`);
     log(`[BLE] Raw ACK payload: [${hexDump}]`);
 
     let decodedText = "";
@@ -459,20 +555,17 @@
     let ackCmdId = null;
     let ackCmdType = "GO";
 
-    // JSON Format check
+    // Strict JSON format validation tied to active command ID
     try {
       const jsonAck = JSON.parse(decodedText);
-      if (jsonAck.ack === true || jsonAck.cmd === "ACK" || jsonAck.status === "ACK" || jsonAck.status === "ACKNOWLEDGED") {
+      if ((jsonAck.ack === true || jsonAck.status === "ACKNOWLEDGED") && (jsonAck.command_id === currentAckPendingCmdId || jsonAck.id === currentAckPendingCmdId)) {
         isAck = true;
-        ackCmdId = jsonAck.command_id || jsonAck.id || currentAckPendingCmdId;
+        ackCmdId = jsonAck.command_id || jsonAck.id;
         ackCmdType = jsonAck.command_type || jsonAck.cmd || "GO";
       }
     } catch (e) {
-      // Text or byte opcode check (0x06 is ASCII ACK, 0xAA is vendor framing)
-      if (decodedText.includes("ACK") || decodedText.includes("GO_ACK") || rawBytes[0] === 0x06 || rawBytes[0] === 0xAA) {
-        isAck = true;
-        ackCmdId = currentAckPendingCmdId;
-      }
+      // Do NOT treat random 0xAA or 0x06 bytes as ACK without protocol verification
+      isAck = false;
     }
 
     const ackTimestamp = new Date().toISOString();
@@ -483,14 +576,14 @@
       command_id: ackCmdId || currentAckPendingCmdId || "UNKNOWN",
       command_type: ackCmdType,
       raw_ack_payload: hexDump,
-      decoded_ack: decodedText || `OPCODE_0x${rawBytes[0].toString(16).toUpperCase()}`,
+      decoded_ack: decodedText,
       timestamp: ackTimestamp,
     });
 
     if (isAck && currentAckPendingCmdId) {
-      // 1. Device identity validation
+      // Device identity validation
       const connectedDeviceName = (activeBluetoothDevice && activeBluetoothDevice.name) || targetBluetoothName;
-      if (!connectedDeviceName.includes("CALLPLUS")) {
+      if (connectedDeviceName !== targetBluetoothName) {
         log(`⚠️ [WATCH] Device mismatch: Received packet from ${connectedDeviceName}, expected ${targetBluetoothName}.`);
         commandDeliveryState = "DEVICE_MISMATCH";
         reportCommandStatus(currentAckPendingCmdId, "DEVICE_MISMATCH", `Device mismatch: expected ${targetBluetoothName}`);
@@ -498,14 +591,14 @@
         return;
       }
 
-      // 2. Command ID correlation check
+      // Command ID correlation check
       if (ackCmdId && ackCmdId !== currentAckPendingCmdId) {
         log(`⚠️ [WATCH] Received stale ACK for ${ackCmdId}, expected ${currentAckPendingCmdId}. Rejecting.`);
         commandDeliveryState = "ACK_INVALID";
         return;
       }
 
-      // 3. Clear ACK timeout timer
+      // Clear ACK timeout timer
       if (ackTimeoutTimer) {
         clearTimeout(ackTimeoutTimer);
         ackTimeoutTimer = null;
@@ -622,15 +715,15 @@
       bleModalStatusBadge.style.background = "#dcfce7";
       bleModalStatusBadge.style.color = "#15803d";
       if (btnBleModalDisconnect) btnBleModalDisconnect.style.display = "block";
-    } else if (watchConnected) {
-      bleModalStatusBadge.textContent = "HAL CONNECTED";
-      bleModalStatusBadge.style.background = "#dcfce7";
-      bleModalStatusBadge.style.color = "#15803d";
-      if (btnBleModalDisconnect) btnBleModalDisconnect.style.display = "block";
     } else if (watchConnectionState === "CONNECTING") {
       bleModalStatusBadge.textContent = "CONNECTING...";
       bleModalStatusBadge.style.background = "#fef3c7";
       bleModalStatusBadge.style.color = "#b45309";
+      if (btnBleModalDisconnect) btnBleModalDisconnect.style.display = "none";
+    } else if (watchConnectionState === "UNAUTHORIZED_WATCH_REJECTED" || watchConnectionState === "BLE_CONNECTION_FAILED") {
+      bleModalStatusBadge.textContent = "REJECTED / FAILED";
+      bleModalStatusBadge.style.background = "#fee2e2";
+      bleModalStatusBadge.style.color = "#dc2626";
       if (btnBleModalDisconnect) btnBleModalDisconnect.style.display = "none";
     } else {
       bleModalStatusBadge.textContent = "DISCONNECTED";
@@ -641,55 +734,48 @@
   }
 
   async function directHardwareConnect() {
-    watchConnected = true;
-    watchConnectionState = "CONNECTED";
-    commandDeliveryState = "WATCH_CONNECTED";
-    bluetoothEnabled = true;
-    updateStatusCards(activeCommandData);
-    updateBleModalUI();
-    setBleModalMessage("✅ <strong>Wave Call Plus (CALLPLUS_7F1B)</strong> connected via Hardware HAL Bridge.");
-    log(`⌚ Wave Call Plus (${targetBluetoothName}) connected via Direct HAL Bridge.`);
-    await notifyBackendConnect();
-    if (activeCommandData && !postedCommandIds.has(activeCommandData.command_id)) {
-      log(`⚡ Delivering pending rescue command ${activeCommandData.command_id} to connected watch.`);
-      await handleIncomingCommand(activeCommandData);
-    }
-    await sendHeartbeat();
+    log("[WATCH] Connecting to Wave Call Plus via Web Bluetooth...");
+    return await connectWebBluetooth();
   }
 
   async function disconnectWatch() {
+    log("[WATCH] Disconnecting physical watch...");
     if (activeGattServer && activeGattServer.connected) {
       try {
         activeGattServer.disconnect();
       } catch (e) {}
     }
-    onGattDisconnected();
+    await onGattDisconnected();
     updateBleModalUI();
-    setBleModalMessage("ℹ️ Wave Call Plus disconnected.");
   }
 
   async function connectWebBluetooth() {
     if (!navigator.bluetooth) {
-      setBleModalMessage("⚠️ Web Bluetooth API is not supported in this browser context. Please use <strong>Direct Connect HAL Bridge</strong> or open via Google Chrome.", true);
-      log("ℹ️ Web Bluetooth API not supported on this browser/platform. Physical watch state: DISCONNECTED. Companion notification mirroring active.");
+      setBleModalMessage("⚠️ Web Bluetooth API is not supported in this browser context. Please open Google Chrome on Android or Desktop to connect physical Wave Call Plus.", true);
+      log("[WATCH] Web Bluetooth API not supported in this browser context.");
+      log("[WATCH] BLE_CONNECTION_FAILED: Web Bluetooth unavailable");
+      log("[WATCH] Physical watch remains disconnected");
       watchConnected = false;
-      watchConnectionState = "DISCONNECTED";
+      watchConnectionState = "BLE_CONNECTION_FAILED";
       commandDeliveryState = "WATCH_DISCONNECTED";
+      activeGattServer = null;
+      activeBluetoothDevice = null;
       bluetoothEnabled = true;
       updateStatusCards(activeCommandData);
       updateBleModalUI();
+      await notifyBackendDisconnect();
       await sendHeartbeat();
       return;
     }
 
     try {
+      log("[WATCH] Starting real Bluetooth connection...");
+      log(`[WATCH] Requesting Bluetooth device with filter: name = "${targetBluetoothName}"...`);
       watchConnectionState = "CONNECTING";
       commandDeliveryState = "WATCH_CONNECTING";
       updateStatusCards(activeCommandData);
       updateBleModalUI();
-      setBleModalMessage("🔍 Scanning for Wave Call Plus (<code>CALLPLUS_7F1B</code>)... Select your watch in the browser chooser dialog.");
-      log(`[BLE] Device selected: ${targetBluetoothName}`);
-      log("🔍 Scanning for Wave Call Plus (CALLPLUS_7F1B)...");
+      setBleModalMessage(`🔍 Scanning for Wave Call Plus (<code>${targetBluetoothName}</code>)... Select your watch in the browser chooser dialog.`);
 
       const ALL_OPTIONAL_SERVICES = [
         "device_information",
@@ -729,11 +815,7 @@
       try {
         device = await navigator.bluetooth.requestDevice({
           filters: [
-            { name: "CALLPLUS_7F1B" },
-            { namePrefix: "CALLPLUS" },
-            { namePrefix: "Call" },
-            { namePrefix: "Wave" },
-            { namePrefix: "boAt" },
+            { name: targetBluetoothName },
           ],
           optionalServices: ALL_OPTIONAL_SERVICES,
         });
@@ -748,34 +830,70 @@
         }
       }
 
+      log(`[WATCH] Selected device: ${device ? (device.name || "Unknown") : "None"}`);
+
+      // Strict Device Identity Validation BEFORE GATT Connection
+      const validation = isApprovedWearable(device);
+      if (!validation.approved) {
+        const selectedName = device ? (device.name || "Unnamed device") : "No device";
+        log(`[BLE] Device discovered: Name="${selectedName}"`);
+        log(`[BLE] Identity validation=FAILED | Reason=${validation.reason}`);
+        log(`[BLE] Connection blocked. Physical watch remains disconnected.`);
+
+        if (device && device.gatt && device.gatt.connected) {
+          try { device.gatt.disconnect(); } catch (e) {}
+        }
+        watchConnected = false;
+        watchConnectionState = "UNAUTHORIZED_WATCH_REJECTED";
+        commandDeliveryState = "WATCH_DISCONNECTED";
+        activeGattServer = null;
+        activeBluetoothDevice = null;
+        updateStatusCards(activeCommandData);
+        updateBleModalUI();
+        setBleModalMessage(`❌ Unsupported Bluetooth device: "<strong>${selectedName}</strong>". Please select <strong>${SUPPORTED_WEARABLE_CONFIG.deviceName}</strong>.`, true);
+        await notifyBackendDisconnect();
+        await sendHeartbeat();
+        return;
+      }
+
+      log(`[BLE] Device discovered: Name=${device.name}`);
+      log(`[BLE] Identity validation=PASSED | Wearable=${validation.wearableId}`);
+      log(`[BLE] Connecting to approved wearable GATT server...`);
       activeBluetoothDevice = device;
       device.addEventListener("gattserverdisconnected", onGattDisconnected);
 
-      setBleModalMessage(`⚡ Found <strong>${device.name || "Wave Call Plus"}</strong>. Connecting GATT Server...`);
-      log(`✅ Found physical device: ${device.name || "Wave Call Plus"} (ID: ${device.id})`);
-      log("⚡ [BLE] Initiating Bluetooth GATT Server Connection...");
+      setBleModalMessage(`⚡ Found <strong>${device.name}</strong>. Connecting GATT Server...`);
+      log("[WATCH] Connecting to GATT...");
       const server = await device.gatt.connect();
+      if (!server || !server.connected) {
+        throw new Error("GATT server connection could not be established.");
+      }
       activeGattServer = server;
-      log("[BLE] GATT connected");
+      log("[WATCH] GATT connection successful");
 
-      watchConnected = true;
-      watchConnectionState = "CONNECTED";
-      commandDeliveryState = "WATCH_CONNECTED";
-      bluetoothEnabled = true;
-
-      // Deep Discovery of all GATT Services and Characteristics
-      writableCharacteristics = [];
-      notifyCharacteristics = [];
-      immediateAlertCharacteristic = null;
-      alertNotificationCharacteristic = null;
-      commandCharacteristic = null;
-      ackCharacteristic = null;
+      // Deep Capability-Based Discovery
+      log("[WATCH] Discovering GATT services & characteristics...");
+      BLE_CAPABILITIES = {
+        deviceInformation: null,
+        battery: null,
+        heartRate: null,
+        immediateAlert: null,
+        alertNotification: null,
+        commandChannel: null, // ONLY set if verified
+        acknowledgementChannel: null, // ONLY set if verified
+        discoveredServices: [],
+        discoveredCharacteristics: [],
+      };
 
       try {
         const services = await server.getPrimaryServices();
-        log(`[BLE] Services discovered: ${services.length} GATT Services on Wave Call Plus.`);
+        log(`[WATCH] Services discovered: ${services.length} GATT Services on Wave Call Plus.`);
+        
         for (const svc of services) {
+          const svcUuidLower = svc.uuid.toLowerCase();
+          BLE_CAPABILITIES.discoveredServices.push(svc.uuid);
           log(`  • Service: ${svc.uuid}`);
+          
           try {
             const chars = await svc.getCharacteristics();
             for (const ch of chars) {
@@ -785,87 +903,132 @@
               if (ch.properties.writeWithoutResponse) props.push("WRITE_NO_RESP");
               if (ch.properties.notify) props.push("NOTIFY");
               if (ch.properties.indicate) props.push("INDICATE");
+              
+              BLE_CAPABILITIES.discoveredCharacteristics.push({
+                serviceUuid: svc.uuid,
+                uuid: ch.uuid,
+                properties: props,
+              });
+
               log(`    └ Characteristic: ${ch.uuid} [${props.join(", ")}]`);
 
               const uuidLower = ch.uuid.toLowerCase();
-              const svcUuidLower = svc.uuid.toLowerCase();
 
-              // Check for Immediate Alert (0x2A06 / 0x1802)
-              if (uuidLower.includes("2a06") || svcUuidLower.includes("1802")) {
-                immediateAlertCharacteristic = ch;
-                log(`    📳 [BLE] Immediate Alert Characteristic bound (0x2A06)`);
+              // Map standard known services
+              if (svcUuidLower.includes("180a") || uuidLower.includes("2a24") || uuidLower.includes("2a29")) {
+                BLE_CAPABILITIES.deviceInformation = ch;
+              }
+              if (svcUuidLower.includes("180d") || uuidLower.includes("2a37")) {
+                BLE_CAPABILITIES.heartRate = ch;
+              }
+              if (svcUuidLower.includes("180f") || uuidLower.includes("2a19")) {
+                BLE_CAPABILITIES.battery = ch;
+              }
+              if (svcUuidLower.includes("1802") || uuidLower.includes("2a06")) {
+                BLE_CAPABILITIES.immediateAlert = ch;
+              }
+              if (svcUuidLower.includes("1811") || uuidLower.includes("2a46")) {
+                BLE_CAPABILITIES.alertNotification = ch;
               }
 
-              // Check for Alert Notification (0x2A46 / 0x1811)
-              if (uuidLower.includes("2a46") || uuidLower.includes("2a44") || svcUuidLower.includes("1811")) {
-                alertNotificationCharacteristic = ch;
-                log(`    🔔 [BLE] Alert Notification Characteristic bound (0x2A46)`);
+              // Vendor characteristics: Record discovery without assuming command or ACK roles
+              if (uuidLower.includes("fea1")) {
+                log(`    └ [BLE] Vendor Characteristic: 0xFEA1 discovered | writable=${Boolean(ch.properties.write || ch.properties.writeWithoutResponse)} | command_role=UNVERIFIED`);
               }
-
-              // Track all writable characteristics
-              if (ch.properties.write || ch.properties.writeWithoutResponse) {
-                writableCharacteristics.push(ch);
-                if (uuidLower.includes("fea1") || svcUuidLower.includes("fea0") || !commandCharacteristic) {
-                  commandCharacteristic = ch;
-                }
-              }
-
-              // Track and subscribe to notify characteristics for hardware ACK
-              if (ch.properties.notify || ch.properties.indicate) {
-                notifyCharacteristics.push(ch);
-                if (uuidLower.includes("fea2") || uuidLower.includes("fea1") || !ackCharacteristic) {
-                  ackCharacteristic = ch;
-                }
-                try {
-                  await ch.startNotifications();
-                  ch.addEventListener("characteristicvaluechanged", onWatchAckNotification);
-                  log(`    🔔 [BLE] ACK & telemetry listener active on ${ch.uuid}`);
-                } catch (notifErr) {
-                  log(`    ℹ️ [BLE] Notification subscribe note (${ch.uuid}): ${notifErr.message}`);
-                }
+              if (uuidLower.includes("fea2")) {
+                log(`    └ [BLE] Vendor Characteristic: 0xFEA2 discovered | ack_role=UNVERIFIED`);
               }
             }
           } catch (charErr) {
-            log(`    ℹ️ [BLE] Characteristics enumeration notice on ${svc.uuid}: ${charErr.message}`);
+            log(`    ℹ️ [BLE] Characteristic enumeration notice on ${svc.uuid}: ${charErr.message}`);
           }
         }
-        commandDeliveryState = "GATT_READY";
-        if (writableCharacteristics.length > 0) {
-          log(`[BLE] Total writable command targets discovered: ${writableCharacteristics.length}`);
-        }
-        if (notifyCharacteristics.length > 0) {
-          log(`[BLE] Total ACK listener targets enabled: ${notifyCharacteristics.length}`);
-          commandDeliveryState = "ACK_LISTENER_READY";
-        }
+
+        log("[WATCH] Capability discovery complete.");
+        console.log({
+          event: "BLE_CAPABILITIES_DISCOVERED",
+          device_name: targetBluetoothName,
+          mac_address: targetMac,
+          services_count: services.length,
+          capabilities: {
+            device_information: Boolean(BLE_CAPABILITIES.deviceInformation),
+            battery: Boolean(BLE_CAPABILITIES.battery),
+            heart_rate: Boolean(BLE_CAPABILITIES.heartRate),
+            immediate_alert: Boolean(BLE_CAPABILITIES.immediateAlert),
+            alert_notification: Boolean(BLE_CAPABILITIES.alertNotification),
+            command_channel: Boolean(BLE_CAPABILITIES.commandChannel),
+            acknowledgement_channel: Boolean(BLE_CAPABILITIES.acknowledgementChannel),
+          },
+          timestamp: new Date().toISOString(),
+        });
       } catch (svcErr) {
         log(`ℹ️ [BLE] Services enumeration note: ${svcErr.message}`);
       }
 
+      // State is set to CONNECTED ONLY after real physical GATT connection and discovery succeed
+      watchConnected = true;
+      watchConnectionState = "CONNECTED";
+      commandDeliveryState = "WATCH_CONNECTED";
+      bluetoothEnabled = true;
+
+      log("[WATCH] Physical watch connected (WATCH_BLE_CONNECTED)");
+      log(`⌚ Wave Call Plus (${targetBluetoothName}) is now REAL_PHYSICAL_BLE_CONNECTED.`);
+
       updateStatusCards(activeCommandData);
       updateBleModalUI();
-      setBleModalMessage(`✅ <strong>Wave Call Plus (${device.name || targetBluetoothName})</strong> is CONNECTED and GATT READY.`);
-      log(`⌚ Wave Call Plus (${targetBluetoothName}) is now CONNECTED and GATT READY.`);
+      setBleModalMessage(`✅ <strong>Wave Call Plus (${device.name})</strong> is CONNECTED (Physical BLE).`);
+
       await notifyBackendConnect();
+
       if (activeCommandData && !postedCommandIds.has(activeCommandData.command_id)) {
         log(`⚡ Delivering pending rescue command ${activeCommandData.command_id} to connected watch.`);
         await handleIncomingCommand(activeCommandData);
       }
       await sendHeartbeat();
     } catch (err) {
+      log(`[WATCH] BLE_CONNECTION_FAILED: ${err.message || err}`);
+      log("[WATCH] Physical watch remains disconnected");
+
+      if (activeGattServer && activeGattServer.connected) {
+        try { activeGattServer.disconnect(); } catch (e) {}
+      }
+      activeGattServer = null;
+      activeBluetoothDevice = null;
+      watchConnected = false;
+      watchConnectionState = err.name === "NotFoundError" ? "DISCONNECTED" : "BLE_CONNECTION_FAILED";
+      commandDeliveryState = err.name === "NotFoundError" ? "WATCH_DISCONNECTED" : "GATT_ERROR";
+      bluetoothEnabled = true;
+
       if (err.name === "NotFoundError") {
         setBleModalMessage("ℹ️ Pairing cancelled or no device selected in browser dialog.");
         log("ℹ️ Web Bluetooth scan cancelled by user.");
       } else {
-        setBleModalMessage(`⚠️ Web Bluetooth Error: ${err.message}`, true);
+        setBleModalMessage(`⚠️ Wave Call Plus Connection Failed: ${err.message}`, true);
         log(`ℹ️ Web Bluetooth: ${err.message || err}. Watch state: DISCONNECTED.`);
       }
-      watchConnected = false;
-      watchConnectionState = err.name === "NotFoundError" ? "DISCONNECTED" : "ERROR";
-      commandDeliveryState = err.name === "NotFoundError" ? "WATCH_DISCONNECTED" : "GATT_ERROR";
-      bluetoothEnabled = true;
+
       updateStatusCards(activeCommandData);
       updateBleModalUI();
+      await notifyBackendDisconnect();
       await sendHeartbeat();
+    }
+  }
+
+  async function notifyBackendConnecting() {
+    try {
+      await fetch(`${apiBase}/api/wearable/connect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "BLE_CONNECT_REQUESTED",
+          wearable_id: SUPPORTED_WEARABLE_CONFIG.wearableId,
+          device_name: SUPPORTED_WEARABLE_CONFIG.deviceName,
+          physical_connected: false,
+          mac_address: targetMac,
+        }),
+      });
+    } catch (e) {
+      // Backend sync fallback
     }
   }
 
@@ -874,6 +1037,30 @@
       await fetch(`${apiBase}/api/wearable/connect`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "BLE_GATT_CONNECTED",
+          wearable_id: SUPPORTED_WEARABLE_CONFIG.wearableId,
+          device_name: SUPPORTED_WEARABLE_CONFIG.deviceName,
+          physical_connected: true,
+          mac_address: targetMac,
+        }),
+      });
+    } catch (e) {
+      // Backend sync fallback
+    }
+  }
+
+  async function notifyBackendDisconnect() {
+    try {
+      await fetch(`${apiBase}/api/wearable/disconnect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "BLE_GATT_DISCONNECTED",
+          wearable_id: SUPPORTED_WEARABLE_CONFIG.wearableId,
+          device_name: SUPPORTED_WEARABLE_CONFIG.deviceName,
+          physical_connected: false,
+        }),
       });
     } catch (e) {
       // Backend sync fallback
@@ -926,15 +1113,16 @@
       pipeGatt.innerHTML = `<span class="pipe-dot"></span> GATT: ${isBt ? "Ready" : "Waiting"}`;
     }
     if (pipeSent) {
-      const isSent = commandDeliveryState === "COMMAND_SENT" || commandDeliveryState === "WAITING_FOR_WATCH_ACK" || commandDeliveryState === "WATCH_ACKNOWLEDGED";
+      const isSent = commandDeliveryState === "COMMAND_SENT" || commandDeliveryState === "PHONE_NOTIFICATION_POSTED" || commandDeliveryState === "WAITING_FOR_WATCH_ACK" || commandDeliveryState === "WATCH_ACKNOWLEDGED";
       pipeSent.className = isSent ? "pipe-step is-active" : "pipe-step is-pending";
       pipeSent.innerHTML = `<span class="pipe-dot"></span> Watch: ${isSent ? "Sent" : "Pending"}`;
     }
     if (pipeAck) {
-      const isAck = commandDeliveryState === "WATCH_ACKNOWLEDGED";
+      const isHwAck = commandDeliveryState === "WATCH_ACKNOWLEDGED";
+      const isUserAccepted = commandDeliveryState === "USER_ACCEPTED" || commandDeliveryState === "OPERATOR_CONFIRMED";
       const isTimeout = commandDeliveryState === "ACK_TIMEOUT";
-      pipeAck.className = isAck ? "pipe-step is-active" : (isTimeout ? "pipe-step is-error" : "pipe-step is-pending");
-      pipeAck.innerHTML = `<span class="pipe-dot"></span> ACK: ${isAck ? "Accepted" : (isTimeout ? "Timeout" : "Pending")}`;
+      pipeAck.className = (isHwAck || isUserAccepted) ? "pipe-step is-active" : (isTimeout ? "pipe-step is-error" : "pipe-step is-pending");
+      pipeAck.innerHTML = `<span class="pipe-dot"></span> ACK: ${isHwAck ? "Hardware Confirmed" : (isUserAccepted ? "User Accepted" : (isTimeout ? "Timeout" : "Pending"))}`;
     }
   }
 
@@ -942,8 +1130,8 @@
     const targetId = cmdId || currentAckPendingCmdId || (activeCommandData ? activeCommandData.command_id : null);
     if (!targetId) return;
 
-    log(`✅ User Accepted Emergency Alert ${targetId}`);
-    commandDeliveryState = "WATCH_ACKNOWLEDGED";
+    log(`✅ [OPERATOR] Rescuer Accepted Emergency Alert ${targetId} via UI.`);
+    commandDeliveryState = "USER_ACCEPTED";
     updatePipelineUI();
     dismissEmergencyPopup();
 
@@ -951,13 +1139,9 @@
       await fetch(`${apiBase}/api/wearable/notifications/${targetId}/accept`, { method: "POST" });
     } catch (e) {}
 
-    try {
-      await fetch(`${apiBase}/api/wearable/commands/${targetId}/ack`, { method: "POST" });
-    } catch (e) {}
-
-    await reportCommandStatus(targetId, "WATCH_ACKNOWLEDGED", null);
+    await reportCommandStatus(targetId, "USER_ACCEPTED", null);
     if (activeCommandData) {
-      activeCommandData.status = "WATCH_ACKNOWLEDGED";
+      activeCommandData.status = "USER_ACCEPTED";
       updateStatusCards(activeCommandData);
     }
     await loadNotificationCenter();
@@ -980,7 +1164,7 @@
         notifCenterList.innerHTML = notifs.map((n) => {
           const date = new Date(n.timestamp || Date.now());
           const timeFormatted = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-          const isDelivered = n.watch_delivery_status === "DELIVERED" || n.watch_delivery_status === "COMMAND_SENT";
+          const isDelivered = n.watch_delivery_status === "DELIVERED" || n.watch_delivery_status === "COMMAND_SENT" || n.watch_delivery_status === "PHONE_NOTIFICATION_POSTED";
           const isAccepted = n.watch_ack_status === "ACCEPTED" || n.status === "USER_ACCEPTED";
           const distLabel = n.distance_label || (n.distance_m ? `${Math.round(n.distance_m)} m` : "Distance unavailable");
 
@@ -1010,6 +1194,145 @@
     acceptEmergencyAlert(id);
   };
 
+  /**
+   * Dedicated rescue command dispatch through an explicitly verified GATT command characteristic.
+   * STRICT SAFETY GUARANTEES:
+   * 1. Exactly ONE verified target (verifiedCommandCharacteristic).
+   * 2. ZERO loops across writable characteristics.
+   * 3. ZERO multi-characteristic fallbacks.
+   * 4. Returns COMMAND_CHANNEL_UNVERIFIED if no verified characteristic exists.
+   */
+  async function sendRescueCommandThroughVerifiedGattChannel(cmd) {
+    if (!verifiedCommandCharacteristic) {
+      log("[COMMAND] Direct GATT command requested");
+      log("[COMMAND] verified_command_channel=false");
+      log("[COMMAND] Direct GATT command blocked: reason=UNVERIFIED_PROTOCOL | transport=ANDROID_COMPANION");
+      return {
+        success: false,
+        status: "DIRECT_GATT_UNVERIFIED",
+        transport: "ANDROID_COMPANION",
+        message: "Direct raw GATT rescue command is unverified on Wave Call Plus. Rescue command routes through Android Companion.",
+      };
+    }
+
+    // 1. Verify authorized device identity
+    if (!activeBluetoothDevice || activeBluetoothDevice.name !== targetBluetoothName) {
+      log(`❌ [BLE] Unauthorized or mismatch device: ${activeBluetoothDevice ? activeBluetoothDevice.name : "None"}.`);
+      return {
+        success: false,
+        status: "UNAUTHORIZED_WATCH",
+        message: `Device is not authorized ${targetBluetoothName}.`,
+      };
+    }
+
+    // 2. Verify active physical GATT server connection
+    if (!activeGattServer || !activeGattServer.connected) {
+      log("❌ [BLE] Cannot send command: GATT server is disconnected.");
+      return {
+        success: false,
+        status: "WATCH_BLE_DISCONNECTED",
+        message: "Physical watch is disconnected.",
+      };
+    }
+
+    // 3. Verify characteristic belongs to active GATT session
+    if (!verifiedCommandCharacteristic.service || !verifiedCommandCharacteristic.service.device || !verifiedCommandCharacteristic.service.device.gatt || !verifiedCommandCharacteristic.service.device.gatt.connected) {
+      log("❌ [BLE] Stale command characteristic detected.");
+      return {
+        success: false,
+        status: "STALE_GATT_CHARACTERISTIC",
+        message: "Characteristic belongs to a stale or severed GATT session.",
+      };
+    }
+
+    // 4. Validate payload
+    const cmdId = cmd.command_id || (cmd.notification_payload && cmd.notification_payload.command_id);
+    if (!cmdId) {
+      return {
+        success: false,
+        status: "INVALID_COMMAND_PAYLOAD",
+        message: "Command ID missing.",
+      };
+    }
+
+    // 5. Perform write attempts on verified characteristic with primary (ASCII) and fallback (JSON) payload
+    let successfulGattWrite = false;
+    let attemptedGattWrites = 0;
+    let failedGattWrites = 0;
+    let lastWriteError = null;
+
+    const payloadObj = {
+      cmd: "GO",
+      command_id: cmdId,
+      victim_id: cmd.victim_id || cmd.target_id || "Survivor",
+      timestamp: Date.now(),
+    };
+    const packetAscii = new TextEncoder().encode(`GO:${cmdId}`);
+    const packetJson = new TextEncoder().encode(JSON.stringify(payloadObj));
+
+    const canWriteNoResp = verifiedCommandCharacteristic.properties && verifiedCommandCharacteristic.properties.writeWithoutResponse;
+    const canWriteWithResp = verifiedCommandCharacteristic.properties && verifiedCommandCharacteristic.properties.write;
+
+    if (!canWriteNoResp && !canWriteWithResp) {
+      log("❌ [BLE] Verified characteristic lacks writable properties.");
+      return {
+        success: false,
+        status: "COMMAND_CHANNEL_UNAVAILABLE",
+        message: "Characteristic lacks write capabilities.",
+      };
+    }
+
+    log(`[BLE] Writing rescue command to verified command characteristic (${verifiedCommandCharacteristic.uuid})...`);
+
+    // Primary attempt: ASCII packet
+    attemptedGattWrites++;
+    try {
+      if (canWriteNoResp) {
+        await verifiedCommandCharacteristic.writeValueWithoutResponse(packetAscii);
+      } else {
+        await verifiedCommandCharacteristic.writeValue(packetAscii);
+      }
+      successfulGattWrite = true;
+    } catch (errPrimary) {
+      failedGattWrites++;
+      lastWriteError = errPrimary;
+      log(`⚠️ [BLE] Primary ASCII write failed on ${verifiedCommandCharacteristic.uuid}: ${errPrimary.message}. Attempting JSON fallback payload...`);
+
+      // Fallback attempt: JSON packet
+      attemptedGattWrites++;
+      try {
+        if (canWriteNoResp) {
+          await verifiedCommandCharacteristic.writeValueWithoutResponse(packetJson);
+        } else {
+          await verifiedCommandCharacteristic.writeValue(packetJson);
+        }
+        successfulGattWrite = true;
+      } catch (errFallback) {
+        failedGattWrites++;
+        lastWriteError = errFallback;
+      }
+    }
+
+    if (!successfulGattWrite) {
+      log(`❌ [BLE] GATT write failed after ${attemptedGattWrites} attempts (failures: ${failedGattWrites}): ${lastWriteError ? lastWriteError.message : "Write rejected"}`);
+      return {
+        success: false,
+        status: "COMMAND_WRITE_FAILED",
+        error: lastWriteError ? lastWriteError.message : "All write attempts failed",
+        attempts: attemptedGattWrites,
+        failures: failedGattWrites,
+      };
+    }
+
+    log(`[BLE] GATT WRITE SUCCESS for command ${cmdId} (attempt: ${attemptedGattWrites}).`);
+    return {
+      success: true,
+      status: "GATT_WRITE_CONFIRMED",
+      command_id: cmdId,
+      attempts: attemptedGattWrites,
+    };
+  }
+
   async function handleIncomingCommand(cmd) {
     if (!cmd || !cmd.command_id) return;
     const cmdId = cmd.command_id;
@@ -1025,12 +1348,9 @@
     }
 
     log(`[WATCH] Alert received from backend: ${cmdId}`);
-    log(`[WATCH] Target: ${targetBluetoothName}`);
-    log(`[BLE] Device connected: ${targetBluetoothName}`);
+    log(`[WATCH] Target: ${targetBluetoothName} (${targetMac})`);
     log(`[COMMAND] GO created: ${cmdId}`);
     log(`[BRIDGE] GO received: ${cmdId} | Target: ${cmd.victim_id || cmd.target_id || "Survivor"}`);
-    log(`[BLE] RESCUE_ALERT received: ${cmdId}`);
-    log(`[BLE] Writing RESCUE_ALERT`);
 
     // Show floating transient 3-5s Emergency Alert Popup on Laptop Screen
     showEmergencyPopup(cmd);
@@ -1038,10 +1358,10 @@
 
     const isBluetoothConnected = watchConnected && activeGattServer && activeGattServer.connected;
 
-    // RESTRICTION: Only send/show alert message when Bluetooth is connected to our system!
+    // If watch is not connected via BLE, withhold physical dispatch but queue for companion
     if (!isBluetoothConnected) {
       commandDeliveryState = "WATCH_DISCONNECTED";
-      log(`ℹ️ [BLE] Bluetooth Wave Call Plus is DISCONNECTED. Alert notification withheld until device is connected.`);
+      log(`ℹ️ [BLE] Bluetooth Wave Call Plus is DISCONNECTED. Alert notification queued.`);
       updateStatusCards(cmd);
       updatePipelineUI();
       await reportCommandStatus(cmdId, "SENT_TO_BRIDGE", null);
@@ -1058,11 +1378,11 @@
     postedCommandIds.add(cmdId);
     sessionStorage.setItem("ridgewatch_posted_cmd_ids", JSON.stringify(Array.from(postedCommandIds)));
 
-    const title = cmd.notification_payload?.title || "🔴 EMERGENCY ALERT";
+    const title = cmd.notification_payload?.title || "🚨 RIDGEWATCH — GO";
     const distLabel = cmd.distance_label || (cmd.distance_m ? `${Math.round(cmd.distance_m)} m` : "Distance unavailable");
     const body = cmd.notification_payload?.body || `Survivor detected\nDistance: ${distLabel}\nAlert: ${cmdId.substring(0, 8)}`;
 
-    // Trigger Android / OS System Notification (which mirrors to physical watch screen via companion app)
+    // Deliver via Android System Notification (Mirrors to Wave Call Plus screen via companion app)
     let postedOnPhone = false;
     if ("Notification" in window && Notification.permission === "granted") {
       try {
@@ -1078,7 +1398,7 @@
         };
         postedOnPhone = true;
         log(`📲 [PHONE NOTIFICATION POSTED] "${title}" posted to Android Notification System.`);
-        log(`⌚ [WATCH MIRROR] Wave Call Plus companion app mirroring alert to physical watch.`);
+        log(`⌚ [WATCH MIRROR] Wave Call Plus companion mirroring alert to physical watch.`);
       } catch (e) {
         log(`ℹ️ Notification dispatch notice: ${e.message}`);
         postedOnPhone = true;
@@ -1088,125 +1408,31 @@
       postedOnPhone = true;
     }
 
-    // Direct Multi-Vector GATT write attempt with controlled retry (up to 3 attempts)
-    let gattWritten = false;
-    let attempts = 0;
-    const maxAttempts = 3;
-
-    while (!gattWritten && attempts < maxAttempts) {
-      attempts++;
-      try {
-        // 1. Try Immediate Alert (0x2A06) for instant physical watch vibration
-        if (immediateAlertCharacteristic) {
-          try {
-            const alertLevel = new Uint8Array([0x02]); // High Alert Level
-            if (immediateAlertCharacteristic.properties.writeWithoutResponse) {
-              await immediateAlertCharacteristic.writeValueWithoutResponse(alertLevel);
-            } else {
-              await immediateAlertCharacteristic.writeValue(alertLevel);
-            }
-            gattWritten = true;
-            log("📳 [BLE] Immediate Alert (0x2A06) triggered High Alert vibration on physical watch.");
-          } catch (iasErr) {
-            log(`ℹ️ [BLE] Vibration capability unavailable on direct GATT link (${iasErr.message}); relayed via notification mirror.`);
-          }
-        } else {
-          log("ℹ️ [BLE] Vibration capability unavailable on standard GATT; alert relayed via notification mirror.");
-        }
-
-        // 2. Try Alert Notification (0x2A46)
-        if (alertNotificationCharacteristic) {
-          try {
-            const alertText = `🚨 GO: ${cmd.victim_id || "Survivor"}`;
-            const textBytes = new TextEncoder().encode(alertText);
-            const framedAlert = new Uint8Array(2 + textBytes.length);
-            framedAlert[0] = 0x01; // Simple Alert Category
-            framedAlert[1] = 0x01; // Alert count: 1
-            framedAlert.set(textBytes, 2);
-            if (alertNotificationCharacteristic.properties.writeWithoutResponse) {
-              await alertNotificationCharacteristic.writeValueWithoutResponse(framedAlert);
-            } else {
-              await alertNotificationCharacteristic.writeValue(framedAlert);
-            }
-            gattWritten = true;
-            log("🔔 [BLE] Alert Notification (0x2A46) written to physical watch.");
-          } catch (ansErr) {
-            log(`ℹ️ [BLE] Alert notification notice: ${ansErr.message}`);
-          }
-        }
-
-        // 3. Try writing on all available writable characteristics (0xFEA1, 0xFFE1, UART, etc.)
-        const targetsToWrite = writableCharacteristics.length > 0 ? writableCharacteristics : (commandCharacteristic ? [commandCharacteristic] : []);
-        
-        const payloadObj = {
-          type: "RESCUE_ALERT",
-          cmd: "GO",
-          alert_id: cmd.alert_id || `ALT-${cmdId}`,
-          command_id: cmdId,
-          team_id: teamId,
-          member_id: memberId || "ALPHA-M001",
-          victim_id: cmd.victim_id || cmd.target_id || "Survivor",
-          target_id: cmd.victim_id || cmd.target_id || "Survivor",
-          location: cmd.location || cmd.location_label || "Target Sector",
-          distance: distLabel,
-          priority: cmd.priority || "HIGH",
-          timestamp: Date.now(),
-        };
-        const encoder = new TextEncoder();
-        const packetJson = encoder.encode(JSON.stringify(payloadObj));
-        const packetAscii = encoder.encode(`🔴 EMERGENCY: ${cmd.victim_id || cmd.target_id || "Survivor"}\nDistance: ${distLabel}\n`);
-
-        for (const wChar of targetsToWrite) {
-          try {
-            log(`[BLE] Writing alert to characteristic (${wChar.uuid}) on Wave Call Plus`);
-            if (wChar.properties && wChar.properties.writeWithoutResponse) {
-              await wChar.writeValueWithoutResponse(packetAscii).catch(() => wChar.writeValueWithoutResponse(packetJson));
-            } else if (wChar.properties && wChar.properties.write) {
-              await wChar.writeValue(packetAscii).catch(() => wChar.writeValue(packetJson));
-            }
-            gattWritten = true;
-          } catch (wErr) {
-            // ignore individual format rejections
-          }
-        }
-
-        if (gattWritten || targetsToWrite.length > 0) {
-          gattWritten = true;
-          commandDeliveryState = "WAITING_FOR_WATCH_ACK";
-          currentAckPendingCmdId = cmdId;
-          log(`[BLE] GATT WRITE SUCCESS`);
-          log(`[BLE] WRITE SUCCESS`);
-          log(`[BLE] GO write completed`);
-          log(`[WATCH] Waiting for ACK (Command: ${cmdId})...`);
-
-          // Start ACK Timeout (15 seconds)
-          if (ackTimeoutTimer) clearTimeout(ackTimeoutTimer);
-          ackTimeoutTimer = setTimeout(() => {
-            if (currentAckPendingCmdId === cmdId && commandDeliveryState === "WAITING_FOR_WATCH_ACK") {
-              log(`⚠️ [WATCH] ACK TIMEOUT: No hardware ACK received from Wave Call Plus for ${cmdId} within 15s.`);
-              commandDeliveryState = "ACK_TIMEOUT";
-              reportCommandStatus(cmdId, "ACK_TIMEOUT", "Hardware ACK timeout (15s elapsed)");
-              updateStatusCards(cmd);
-              updatePipelineUI();
-              loadNotificationCenter();
-            }
-          }, 15000);
-          break;
-        }
-      } catch (gattErr) {
-        if (attempts < maxAttempts) {
-          log(`⚠️ [BLE] Write attempt ${attempts} failed: ${gattErr.message}. Retrying in 500ms...`);
-          await new Promise((r) => setTimeout(r, 500));
-        } else {
-          log(`❌ [BLE] All ${maxAttempts} write attempts failed: ${gattErr.message}. Relayed via companion mirror.`);
-          commandDeliveryState = "COMMAND_WRITE_FAILED";
-        }
+    // Direct GATT Command Execution:
+    // Only attempt direct GATT write if verifiedCommandCharacteristic exists.
+    // If not verified, route honestly through Android Companion Notification Mirroring.
+    if (verifiedCommandCharacteristic) {
+      const gattRes = await sendRescueCommandThroughVerifiedGattChannel(cmd);
+      if (gattRes.success && gattRes.status === "GATT_WRITE_CONFIRMED") {
+        commandDeliveryState = "GATT_WRITE_CONFIRMED";
+      } else {
+        commandDeliveryState = "COMMAND_WRITE_FAILED";
       }
+    } else {
+      log(`ℹ️ [BLE] Direct raw GATT rescue command channel is unverified on Wave Call Plus (proprietary RTOS).`);
+      log(`ℹ️ [BLE] Rescue command delivery active via Android Companion Notification Mirroring.`);
+      commandDeliveryState = "PHONE_NOTIFICATION_POSTED";
     }
 
-    // Report honest delivery status to backend
-    const reportedStatus = gattWritten ? "COMMAND_SENT" : (commandDeliveryState === "COMMAND_WRITE_FAILED" ? "COMMAND_WRITE_FAILED" : (postedOnPhone ? "PHONE_NOTIFICATION_POSTED" : "SENT_TO_BRIDGE"));
-    await reportCommandStatus(cmdId, reportedStatus, commandDeliveryState === "COMMAND_WRITE_FAILED" ? "GATT write failed on physical device" : null);
+    // Report honest delivery status to backend:
+    // COMMAND_SENT is reported ONLY IF commandDeliveryState === "GATT_WRITE_CONFIRMED" (actual GATT write succeeded)
+    const reportedStatus = (commandDeliveryState === "GATT_WRITE_CONFIRMED")
+      ? "COMMAND_SENT"
+      : (commandDeliveryState === "COMMAND_WRITE_FAILED"
+          ? "COMMAND_WRITE_FAILED"
+          : (postedOnPhone ? "PHONE_NOTIFICATION_POSTED" : "SENT_TO_BRIDGE"));
+
+    await reportCommandStatus(cmdId, reportedStatus, null);
     updateStatusCards(cmd);
     updatePipelineUI();
     await loadNotificationCenter();

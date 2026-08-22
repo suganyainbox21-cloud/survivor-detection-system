@@ -5554,14 +5554,15 @@ def run_wearable_diagnostics_endpoint(device_id: str):
 
 @app.get("/api/wearable/capabilities")
 def get_wearable_capabilities_endpoint(device_id: str = "DEV-WEARABLE-CALLPLUS"):
-    if "T800" in device_id.upper():
+    dev_clean = (device_id or "").strip()
+    if dev_clean not in ("DEV-WEARABLE-CALLPLUS", "CALLPLUS_7F1B"):
         raise HTTPException(
             status_code=400,
-            detail="Device T800Ultra is unsupported and obsolete. System uses Wave Call Plus (CALLPLUS_7F1B) only.",
+            detail=f"Device '{device_id}' is unsupported. System uses Wave Call Plus (DEV-WEARABLE-CALLPLUS / CALLPLUS_7F1B) only.",
         )
-    adapter = global_wearable_gateway.get_adapter_for_device(device_id)
-    capabilities = adapter.discover_services(device_id)
-    return {"status": "success", "device_id": device_id, "capabilities": capabilities}
+    adapter = global_wearable_gateway.get_adapter_for_device(dev_clean)
+    capabilities = adapter.discover_services(dev_clean)
+    return {"status": "success", "device_id": dev_clean, "capabilities": capabilities}
 
 
 @app.get("/api/wearable/connection/state")
@@ -5573,6 +5574,8 @@ def get_wearable_connection_state_endpoint():
         "bluetooth_name": manager.ALLOWED_BLUETOOTH_NAME,
         "mac_address": manager.ALLOWED_MAC,
         "connection_state": manager.get_state(),
+        "backend_session": manager.get_state(),
+        "physical_ble": "CONNECTED" if manager.is_connected() else "DISCONNECTED",
         "is_connected": manager.is_connected(),
         "last_seen": manager.last_seen,
         "last_error": manager.last_error,
@@ -5583,18 +5586,18 @@ def get_wearable_connection_state_endpoint():
 @app.get("/api/devices")
 def list_wearable_devices_endpoint(team_id: Optional[str] = None):
     devs = db.list_wearable_devices(team_id=team_id)
-    sessions = db.list_bridge_sessions(team_id=team_id)
-    active_session = sessions[0] if sessions else None
     conn_mgr = global_wearable_gateway.wave_call_plus_adapter.connection_manager
 
     for d in devs:
-        if conn_mgr.is_connected() or (active_session and active_session.get("watch_connected")):
+        if conn_mgr.is_connected():
             d["connection_status"] = "CONNECTED"
+            d["physical_ble"] = "CONNECTED"
+        elif conn_mgr.get_state() == "CONNECTING":
+            d["connection_status"] = "CONNECTING"
+            d["physical_ble"] = "CONNECTING"
         else:
             d["connection_status"] = "DISCONNECTED"
-        if active_session:
-            d["bridge_session_id"] = active_session.get("session_id")
-            d["member_id"] = active_session.get("member_id")
+            d["physical_ble"] = "DISCONNECTED"
 
     return {"status": "success", "total": len(devs), "devices": devs}
 
@@ -5607,15 +5610,41 @@ def get_wearable_device_endpoint(device_id: str):
     return {"status": "success", "device": dev}
 
 
+class WearableConnectPayload(BaseModel):
+    event: Optional[str] = "BLE_GATT_CONNECTED"
+    wearable_id: Optional[str] = "DEV-WEARABLE-CALLPLUS"
+    device_name: Optional[str] = "CALLPLUS_7F1B"
+    physical_connected: Optional[bool] = None
+    mac_address: Optional[str] = None
+
+
 @app.post("/api/wearable/connect")
 @app.post("/api/bridge/connect")
-def connect_wearable_endpoint(mac_address: Optional[str] = None):
+def connect_wearable_endpoint(
+    req: Optional[WearableConnectPayload] = None,
+    mac_address: Optional[str] = None,
+    physical_connected: Optional[bool] = None,
+):
     manager = global_wearable_gateway.wave_call_plus_adapter.connection_manager
-    ok, msg = manager.connect("DEV-WEARABLE-CALLPLUS", mac_address=mac_address)
+    target_mac = (req.mac_address if req else None) or mac_address
+    target_dev = (req.wearable_id if req else None) or "DEV-WEARABLE-CALLPLUS"
+    target_name = (req.device_name if req else None) or "CALLPLUS_7F1B"
+    is_phys = True if (req is None and physical_connected is None) else ((req.physical_connected if req and req.physical_connected is not None else True) if physical_connected is None else physical_connected)
+
+    if req and req.event == "BLE_CONNECT_REQUESTED":
+        is_phys = False
+
+    ok, msg = manager.connect(target_dev, mac_address=target_mac, bluetooth_name=target_name, physical_confirmed=is_phys)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     db.update_wearable_device_status("DEV-WEARABLE-CALLPLUS", status=manager.get_state())
-    return {"status": "success", "message": msg, "state": manager.get_state()}
+    return {
+        "status": "success" if is_phys else "pending",
+        "message": msg,
+        "state": manager.get_state(),
+        "backend_session": manager.get_state(),
+        "physical_ble": "CONNECTED" if manager.is_connected() else ("CONNECTING" if manager.get_state() == "CONNECTING" else "DISCONNECTED"),
+    }
 
 
 @app.post("/api/wearable/disconnect")
@@ -5624,7 +5653,38 @@ def disconnect_wearable_endpoint():
     manager = global_wearable_gateway.wave_call_plus_adapter.connection_manager
     ok, msg = manager.disconnect()
     db.update_wearable_device_status("DEV-WEARABLE-CALLPLUS", status="DISCONNECTED")
-    return {"status": "success", "message": msg, "state": manager.get_state()}
+    return {
+        "status": "success",
+        "message": msg,
+        "state": manager.get_state(),
+        "backend_session": "DISCONNECTED",
+        "physical_ble": "DISCONNECTED",
+    }
+
+
+@app.post("/api/wearable/reconnect")
+@app.post("/api/bridge/reconnect")
+def reconnect_wearable_endpoint(
+    req: Optional[WearableConnectPayload] = None,
+    physical_connected: Optional[bool] = None,
+):
+    manager = global_wearable_gateway.wave_call_plus_adapter.connection_manager
+    is_phys = (req.physical_connected if req and req.physical_connected is not None else False) if physical_connected is None else physical_connected
+
+    if req and req.event == "BLE_GATT_CONNECTED":
+        is_phys = True
+
+    ok, msg = manager.reconnect(physical_confirmed=is_phys)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    db.update_wearable_device_status("DEV-WEARABLE-CALLPLUS", status=manager.get_state())
+    return {
+        "status": "success" if is_phys else "pending",
+        "message": msg,
+        "state": manager.get_state(),
+        "backend_session": manager.get_state(),
+        "physical_ble": "CONNECTED" if manager.is_connected() else ("RECONNECTING" if manager.get_state() == "RECONNECTING" else "DISCONNECTED"),
+    }
 @app.get("/api/wearable/commands/active")
 def get_active_wearable_command_endpoint(
     team_id: Optional[str] = None,
@@ -5717,12 +5777,21 @@ def get_active_wearable_alerts_endpoint(
 
 
 @app.post("/api/wearable/commands/{command_id}/ack")
-def ack_wearable_command_endpoint(command_id: str, device_id: Optional[str] = None):
-    res = global_wearable_gateway.acknowledge_command(command_id, device_id=device_id)
+def ack_wearable_command_endpoint(
+    command_id: str,
+    device_id: Optional[str] = None,
+    member_id: Optional[str] = None,
+    source: Optional[str] = "RESCUER_CONFIRMATION",
+):
+    res = global_wearable_gateway.acknowledge_command(
+        command_id, device_id=device_id, member_id=member_id, source=source
+    )
+    if res.get("status") == "error":
+        reason = res.get("reason", "VALIDATION_FAILED")
+        status_code = 400 if reason in ("WRONG_WEARABLE", "WRONG_MEMBER") else (404 if reason == "WRONG_COMMAND" else 409)
+        raise HTTPException(status_code=status_code, detail=f"Confirmation rejected: {reason}")
+
     cmd = db.get_rescue_command(command_id) or global_wearable_gateway.active_commands.get(command_id)
-    db.update_rescue_command_status(command_id, status="WATCH_ACKNOWLEDGED", watch_delivery_status="WATCH_ACKNOWLEDGED")
-    
-    # Log ACK event to rescue status events table
     session_id = (cmd.get("operation_id") or cmd.get("session_id") or "GLOBAL") if cmd else "GLOBAL"
     team_id = cmd.get("team_id", "ALPHA") if cmd else "ALPHA"
     victim_id = cmd.get("victim_id") if cmd else None
@@ -5812,6 +5881,20 @@ def accept_wearable_notification_endpoint(notification_id: str):
     """
     notif = db.get_notification(notification_id)
     if not notif:
+        cmd = db.get_rescue_command(notification_id) or global_wearable_gateway.active_commands.get(notification_id)
+        if cmd:
+            db.upsert_notification({
+                "alert_id": notification_id,
+                "team_id": cmd.get("team_id", "ALPHA"),
+                "member_id": cmd.get("member_id", "ALPHA-M001"),
+                "title": "Emergency Alert",
+                "message": f"Rescue Command: {cmd.get('command_type', 'GO')}",
+                "status": "USER_ACCEPTED",
+                "watch_delivery_status": "DELIVERED",
+                "watch_ack_status": "ACCEPTED",
+            })
+            notif = db.get_notification(notification_id)
+    if not notif:
         raise HTTPException(status_code=404, detail="Notification not found.")
 
     db.update_notification_status(
@@ -5822,8 +5905,8 @@ def accept_wearable_notification_endpoint(notification_id: str):
     )
 
     alert_id = notif.get("alert_id") or notification_id
-    global_wearable_gateway.acknowledge_command(alert_id)
-    db.update_rescue_command_status(alert_id, status="WATCH_ACKNOWLEDGED", watch_delivery_status="WATCH_ACKNOWLEDGED")
+    db.update_rescue_command_status(alert_id, status="USER_ACCEPTED", watch_delivery_status="PHONE_NOTIFICATION_POSTED")
+    global_wearable_gateway.update_command_status(alert_id, "USER_ACCEPTED")
 
     return {
         "status": "success",
@@ -5875,7 +5958,9 @@ def get_wearable_command_live_state_endpoint(
 
     status = cmd.get("status", "ASSIGNED")
     watch_del_st = cmd.get("watch_delivery_status", "WATCH_DELIVERY_UNCONFIRMED")
-    is_sent = status in ("COMMAND_SENT", "WAITING_FOR_WATCH_ACK", "WATCH_ACKNOWLEDGED", "ACKNOWLEDGED", "DELIVERED", "COMPLETED", "RESCUED", "ARRIVED")
+    is_bridge_delivered = status in ("SENT_TO_BRIDGE", "BRIDGE_RECEIVED", "COMMAND_SENT", "WAITING_FOR_WATCH_ACK", "PHONE_NOTIFICATION_POSTED", "WATCH_ACKNOWLEDGED", "USER_ACCEPTED", "ACCEPTED") or cmd.get("bridge_sent_at") is not None
+    is_phone_notif = status == "PHONE_NOTIFICATION_POSTED" or cmd.get("phone_notification_posted_at") is not None
+    is_sent = status in ("COMMAND_SENT", "WAITING_FOR_WATCH_ACK", "WATCH_ACKNOWLEDGED", "ACKNOWLEDGED", "DELIVERED", "COMPLETED", "RESCUED", "ARRIVED") or watch_del_st == "COMMAND_SENT"
     is_acked = status in ("WATCH_ACKNOWLEDGED", "ACKNOWLEDGED") or watch_del_st == "WATCH_ACKNOWLEDGED"
 
     return {
@@ -5890,8 +5975,13 @@ def get_wearable_command_live_state_endpoint(
         "device_name": "CALLPLUS_7F1B",
         "watch_connected": is_connected,
         "gatt_ready": is_connected,
+        "bridge_delivered": is_bridge_delivered,
         "command_sent": is_sent,
+        "phone_notification_posted": is_phone_notif,
         "watch_acknowledged": is_acked,
+        "bridge_sent_at": cmd.get("bridge_sent_at"),
+        "phone_notification_posted_at": cmd.get("phone_notification_posted_at"),
+        "delivered_at": cmd.get("delivered_at"),
         "ack_timestamp": cmd.get("acknowledged_at"),
         "command_status": status,
         "watch_delivery_status": watch_del_st,
