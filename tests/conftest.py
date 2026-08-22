@@ -45,10 +45,7 @@ SCOPED_PREFIXES = (
     "/queue",
     "/commander",
     "/watch",
-<<<<<<< HEAD
     "/teams",
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     "/staff",
     "/battery",
     "/power",

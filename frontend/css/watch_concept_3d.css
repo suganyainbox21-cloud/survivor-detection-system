@@ -1,29 +1,96 @@
 /* ==========================================================================
    RIDGEWATCH 3D / 4D SMARTWATCH RESCUE CONCEPT VISUALIZATION
-   Dedicated CSS for spatial 3D Wave Call Plus model, signal flow pipeline,
-   tactical vector map, and 4D time-based operational timeline.
+   Dedicated Light Theme (White & Blue Palette) for spatial 3D Wave Call Plus
+   model, signal flow pipeline, tactical vector map, and 4D timeline.
    ========================================================================== */
+
+/* ==========================================================================
+   VIEW TOGGLE STYLING (WATCH CONSOLE vs RESCUE FLOW)
+   ========================================================================== */
+.watch-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  background: #f0f7ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 3px;
+  gap: 4px;
+}
+
+.view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #475569;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-family: inherit;
+}
+
+.view-toggle-btn:hover {
+  color: #1e40af;
+  background: #ffffff;
+}
+
+.view-toggle-btn.is-active {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+}
+
+.view-toggle-btn.is-active span:first-child {
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.2));
+}
+
+/* View Sections visibility control */
+.watch-view-container {
+  display: block;
+  animation: fadeInView 0.22s ease-in-out;
+}
+
+.watch-view-container.is-hidden {
+  display: none !important;
+}
+
+@keyframes fadeInView {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 
 /* Main Container */
 .rw-concept-section {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #dbeafe;
   border-radius: 12px;
   margin-bottom: 20px;
-  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
+  box-shadow: 0 4px 20px -2px rgba(37, 99, 235, 0.06), 0 2px 6px -1px rgba(37, 99, 235, 0.03);
   overflow: hidden;
   position: relative;
 }
 
-/* Concept Header Bar */
+/* Concept Header Bar (White with Blue Tint) */
 .rw-concept-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 14px 20px;
-  background: #0f172a;
-  color: #ffffff;
-  border-bottom: 1px solid #1e293b;
+  background: linear-gradient(135deg, #ffffff 0%, #f0f7ff 100%);
+  color: #0f172a;
+  border-bottom: 1px solid #dbeafe;
   flex-wrap: wrap;
   gap: 12px;
 }
@@ -38,27 +105,30 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  background: rgba(37, 99, 235, 0.2);
-  border: 1px solid rgba(59, 130, 246, 0.4);
+  width: 34px;
+  height: 34px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
   border-radius: 8px;
   font-size: 16px;
+  color: #2563eb;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.1);
 }
 
 .rw-concept-title {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.5px;
-  color: #f8fafc;
+  color: #1e3a8a;
   text-transform: uppercase;
 }
 
 .rw-concept-subtitle {
   font-size: 11px;
-  color: #94a3b8;
+  color: #64748b;
   display: block;
   font-weight: 500;
+  margin-top: 1px;
 }
 
 .rw-concept-badges {
@@ -72,7 +142,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
+  padding: 4px 10px;
   border-radius: 6px;
   font-size: 10.5px;
   font-weight: 700;
@@ -81,21 +151,21 @@
 }
 
 .badge-live-concept {
-  background: rgba(37, 99, 235, 0.2);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.4);
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
 }
 
 .badge-wave-call-plus {
-  background: rgba(147, 51, 234, 0.2);
-  color: #c084fc;
-  border: 1px solid rgba(168, 85, 247, 0.4);
+  background: #f5f3ff;
+  color: #7c3aed;
+  border: 1px solid #ddd6fe;
 }
 
 .badge-on-hold {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
 }
 
 /* Controls Toolbar */
@@ -120,7 +190,7 @@
 .toolbar-label {
   font-size: 11px;
   font-weight: 700;
-  color: #64748b;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.3px;
 }
@@ -135,11 +205,13 @@
   font-weight: 600;
   cursor: pointer;
   outline: none;
-  transition: border-color 0.15s ease;
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 .toolbar-select:focus {
   border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
 }
 
 .btn-concept-ctrl {
@@ -159,7 +231,7 @@
   background: #2563eb;
   color: #ffffff;
   border-color: #1d4ed8;
-  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25);
 }
 .btn-play-sim:hover {
   background: #1d4ed8;
@@ -169,25 +241,30 @@
   background: #ffffff;
   color: #334155;
   border-color: #cbd5e1;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .btn-pause-sim:hover {
   background: #f1f5f9;
   color: #0f172a;
+  border-color: #94a3b8;
 }
 
 .btn-step-sim {
   background: #ffffff;
   color: #2563eb;
   border-color: #bfdbfe;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .btn-step-sim:hover {
   background: #eff6ff;
+  border-color: #93c5fd;
 }
 
 .btn-reset-sim {
   background: #ffffff;
   color: #64748b;
   border-color: #cbd5e1;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .btn-reset-sim:hover {
   background: #f1f5f9;
@@ -201,11 +278,12 @@
   font-weight: 800;
   letter-spacing: 0.5px;
   text-transform: uppercase;
-  background: #e2e8f0;
+  background: #f1f5f9;
   color: #475569;
+  border: 1px solid #cbd5e1;
   transition: all 0.25s ease;
 }
-.sim-state-pill.state-standby { background: #e2e8f0; color: #475569; }
+.sim-state-pill.state-standby { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
 .sim-state-pill.state-go { background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; }
 .sim-state-pill.state-accepted { background: #fef3c7; color: #d97706; border: 1px solid #fcd34d; }
 .sim-state-pill.state-enroute { background: #dbeafe; color: #2563eb; border: 1px solid #93c5fd; }
@@ -232,30 +310,31 @@
    ========================================================================== */
 .concept-col-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #dbeafe;
   border-radius: 10px;
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.04);
 }
 
 .col-card-title {
   font-size: 12px;
   font-weight: 800;
-  color: #0f172a;
+  color: #1e3a8a;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   display: flex;
   align-items: center;
   gap: 8px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid #e0effe;
 }
 
 .commander-dispatch-box {
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
+  background: #f0f7ff;
+  border: 1px solid #dbeafe;
   border-radius: 8px;
   padding: 12px;
   font-size: 11.5px;
@@ -361,12 +440,12 @@
 }
 
 /* ==========================================================================
-   CENTER COLUMN: 3D REALISTIC WAVE CALL PLUS SMARTWATCH
+   CENTER COLUMN: 3D REALISTIC WAVE CALL PLUS SMARTWATCH (WHITE & BLUE STAGE)
    ========================================================================== */
 .concept-watch-stage {
-  background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+  background: radial-gradient(circle at center, #ffffff 0%, #f0f7ff 60%, #e0effe 100%);
   border-radius: 12px;
-  border: 1px solid #334155;
+  border: 1px solid #bfdbfe;
   padding: 24px 16px;
   display: flex;
   flex-direction: column;
@@ -376,6 +455,7 @@
   min-height: 380px;
   perspective: 1000px;
   overflow: hidden;
+  box-shadow: inset 0 2px 10px rgba(37, 99, 235, 0.04), 0 4px 16px -2px rgba(37, 99, 235, 0.06);
 }
 
 .watch-stage-label {
@@ -385,7 +465,7 @@
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.8px;
-  color: #94a3b8;
+  color: #1e40af;
   text-transform: uppercase;
 }
 
@@ -395,11 +475,11 @@
   right: 16px;
   font-size: 9.5px;
   font-weight: 700;
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.15);
+  color: #1d4ed8;
+  background: #eff6ff;
   padding: 3px 8px;
   border-radius: 4px;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  border: 1px solid #bfdbfe;
 }
 
 /* 3D Smartwatch Wrapper */
@@ -423,9 +503,9 @@
 .watch-strap-top, .watch-strap-bottom {
   width: 110px;
   height: 48px;
-  background: linear-gradient(180deg, #090a0f 0%, #171923 100%);
+  background: linear-gradient(180deg, #1e293b 0%, #334155 100%);
   border-radius: 6px;
-  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.08), 0 4px 8px rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.15), 0 4px 10px rgba(15, 23, 42, 0.2);
   position: relative;
   z-index: 1;
 }
@@ -437,25 +517,25 @@
   right: 10px;
   top: 12px;
   height: 2px;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: 0 6px 0 rgba(255, 255, 255, 0.05), 0 12px 0 rgba(255, 255, 255, 0.05), 0 18px 0 rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 6px 0 rgba(255, 255, 255, 0.1), 0 12px 0 rgba(255, 255, 255, 0.1), 0 18px 0 rgba(255, 255, 255, 0.1);
 }
 
 .watch-strap-bottom {
-  background: linear-gradient(180deg, #171923 0%, #090a0f 100%);
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
 }
 
 /* Smartwatch Casing (Wave Call Plus Form Factor) */
 .watch-case-body {
   width: 200px;
   height: 245px;
-  background: linear-gradient(145deg, #2b303c 0%, #151821 50%, #0c0e14 100%);
+  background: linear-gradient(145deg, #475569 0%, #1e293b 60%, #0f172a 100%);
   border-radius: 36px;
   padding: 10px;
   box-sizing: border-box;
-  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.8), 
-              0 0 0 1.5px rgba(255, 255, 255, 0.12),
-              inset 0 1px 2px rgba(255, 255, 255, 0.2);
+  box-shadow: 0 20px 40px -10px rgba(37, 99, 235, 0.25), 
+              0 0 0 1.5px rgba(148, 163, 184, 0.4),
+              inset 0 1px 2px rgba(255, 255, 255, 0.3);
   position: relative;
   z-index: 2;
   margin: -10px 0;
@@ -471,9 +551,9 @@
   top: 60px;
   width: 7px;
   height: 32px;
-  background: linear-gradient(90deg, #475569 0%, #94a3b8 50%, #1e293b 100%);
+  background: linear-gradient(90deg, #94a3b8 0%, #cbd5e1 50%, #475569 100%);
   border-radius: 0 4px 4px 0;
-  box-shadow: 1px 0 4px rgba(0, 0, 0, 0.6);
+  box-shadow: 1px 0 4px rgba(0, 0, 0, 0.3);
 }
 
 /* Haptic Ripple Animation */
@@ -498,7 +578,7 @@
   100% { transform: scale(1.15); opacity: 0; border-color: rgba(37, 99, 235, 0); }
 }
 
-/* OLED Screen */
+/* OLED Screen (Crisp True Black for Display) */
 .watch-oled-screen {
   width: 100%;
   height: 100%;
@@ -565,7 +645,7 @@
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.8px;
-  color: #64748b;
+  color: #94a3b8;
   text-transform: uppercase;
   margin-bottom: 2px;
 }
@@ -589,11 +669,11 @@
 }
 
 .screen-big-text.text-enroute {
-  color: #3b82f6;
+  color: #38bdf8;
 }
 
 .screen-big-text.text-arrived {
-  color: #8b5cf6;
+  color: #a855f7;
 }
 
 .screen-big-text.text-rescued {
@@ -609,8 +689,8 @@
 
 .screen-dist-badge {
   display: inline-block;
-  background: rgba(37, 99, 235, 0.3);
-  border: 1px solid rgba(59, 130, 246, 0.5);
+  background: rgba(37, 99, 235, 0.35);
+  border: 1px solid rgba(59, 130, 246, 0.6);
   color: #93c5fd;
   padding: 3px 8px;
   border-radius: 6px;
@@ -627,37 +707,39 @@
   align-items: center;
   font-size: 8.5px;
   font-weight: 700;
-  color: #64748b;
+  color: #94a3b8;
   text-transform: uppercase;
   z-index: 3;
 }
 
-/* Hover HUD Information */
+/* Hover HUD Information (Light Glassmorphism) */
 .watch-hover-hud {
   position: absolute;
   bottom: 10px;
-  background: rgba(15, 23, 42, 0.85);
-  backdrop-filter: blur(4px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  border: 1px solid #bfdbfe;
   border-radius: 6px;
-  padding: 4px 10px;
+  padding: 5px 12px;
   font-size: 9.5px;
-  color: #94a3b8;
+  color: #334155;
   display: flex;
-  gap: 12px;
+  gap: 14px;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
 }
 
 /* ==========================================================================
-   RIGHT COLUMN: SPATIAL TACTICAL RESCUE MAP (LIVE LOCATION CONCEPT)
+   RIGHT COLUMN: SPATIAL TACTICAL RESCUE MAP (LIGHT BLUE THEME)
    ========================================================================== */
 .tactical-map-wrap {
   position: relative;
   width: 100%;
   height: 250px;
-  background: #0f172a;
+  background: linear-gradient(135deg, #f0f7ff 0%, #e0f2fe 100%);
   border-radius: 8px;
   overflow: hidden;
-  border: 1px solid #1e293b;
+  border: 1px solid #bfdbfe;
+  box-shadow: inset 0 1px 4px rgba(37, 99, 235, 0.05);
 }
 
 .tactical-map-svg {
@@ -670,15 +752,16 @@
   position: absolute;
   top: 8px;
   left: 8px;
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #93c5fd;
   border-radius: 4px;
   padding: 2px 6px;
   font-size: 9px;
   font-weight: 700;
-  color: #60a5fa;
+  color: #1d4ed8;
   text-transform: uppercase;
   font-family: var(--font-mono, monospace);
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.1);
 }
 
 .map-telemetry-readout {
@@ -689,7 +772,8 @@
 }
 
 .telemetry-item {
-  background: #f1f5f9;
+  background: #f0f7ff;
+  border: 1px solid #dbeafe;
   border-radius: 6px;
   padding: 6px 10px;
 }
@@ -702,7 +786,7 @@
 .telemetry-item-val {
   font-size: 12px;
   font-weight: 800;
-  color: #0f172a;
+  color: #1e3a8a;
   font-family: var(--font-mono, monospace);
 }
 
@@ -725,7 +809,7 @@
 .concept-timeline-title {
   font-size: 12px;
   font-weight: 800;
-  color: #0f172a;
+  color: #1e3a8a;
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -789,12 +873,14 @@
   color: #64748b;
   transition: all 0.2s ease;
   margin-bottom: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
 .concept-step-node.completed .concept-step-dot {
   background: #2563eb;
   border-color: #2563eb;
   color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
 }
 
 .concept-step-node.active .concept-step-dot {

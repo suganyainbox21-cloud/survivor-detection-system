@@ -2084,11 +2084,8 @@ class MemberStatus(str, Enum):
     HOLD = "hold"           # awaiting CMD leader assignment (Step 21-23 safety gate)
     EN_ROUTE = "en_route"   # assigned + moving toward a victim
     ARRIVED = "arrived"     # reached the assigned victim's location
-<<<<<<< HEAD
     RESCUED = "rescued"     # completed rescue of assigned survivor
     COMPLETED = "completed" # mission completed
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 @dataclass

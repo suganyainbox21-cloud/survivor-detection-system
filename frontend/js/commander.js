@@ -1656,6 +1656,154 @@
   }
 
   // ------------------------------------------------------------------ //
+  // Commander Manual Assignment Form Handler (POST /commander/assign)
+  // ------------------------------------------------------------------ //
+  let cachedTeamMembers = [];
+  let cachedVictims = [];
+
+  const formScenario = document.getElementById("cmdFormScenario");
+  const formTeam = document.getElementById("cmdFormTeam");
+  const formMember = document.getElementById("cmdFormMember");
+  const formVictim = document.getElementById("cmdFormVictim");
+  const formAssignBtn = document.getElementById("cmdFormAssignBtn");
+  const formResult = document.getElementById("cmdFormResult");
+  const confirmBanner = document.getElementById("cmdConfirmBanner");
+  const confirmText = document.getElementById("cmdConfirmText");
+
+  function populateTeamDropdown(members, victims = []) {
+    cachedTeamMembers = members || [];
+    if (victims && victims.length > 0) cachedVictims = victims;
+
+    if (formScenario) {
+      formScenario.value = scenarioName || (mapState.scenarioMeta && mapState.scenarioMeta.scenario_name) || "Active Operation";
+    }
+
+    if (!formTeam) return;
+
+    // Collect unique team IDs
+    const teamsSet = new Set();
+    cachedTeamMembers.forEach(m => { if (m.team_id) teamsSet.add(m.team_id); });
+    const teams = Array.from(teamsSet);
+
+    const currentTeamVal = formTeam.value;
+    formTeam.innerHTML = '<option value="">Select team…</option>';
+    teams.forEach(t => {
+      const opt = document.createElement("option");
+      opt.value = t;
+      const teamLabel = t === "ALPHA" ? "Rescue Team Alpha" : t === "BRAVO" ? "Rescue Team Bravo" : t === "CHARLIE" ? "Rescue Team Charlie" : `Rescue Team ${t}`;
+      opt.textContent = teamLabel;
+      formTeam.appendChild(opt);
+    });
+
+    if (currentTeamVal && teams.includes(currentTeamVal)) {
+      formTeam.value = currentTeamVal;
+    }
+  }
+
+  function setupAssignFormListeners() {
+    if (!formTeam || !formMember || !formVictim || !formAssignBtn) return;
+
+    formTeam.addEventListener("change", () => {
+      const selectedTeam = formTeam.value;
+      formMember.innerHTML = '<option value="">Select member…</option>';
+      formVictim.innerHTML = '<option value="">Select member first…</option>';
+      formVictim.disabled = true;
+      formAssignBtn.disabled = true;
+      if (confirmBanner) confirmBanner.hidden = true;
+
+      if (!selectedTeam) {
+        formMember.disabled = true;
+        return;
+      }
+
+      const teamMems = cachedTeamMembers.filter(m => m.team_id === selectedTeam);
+      teamMems.forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.member_id;
+        opt.textContent = `${m.callsign || m.name} (${(m.status || "").toUpperCase()})`;
+        opt.dataset.status = m.status;
+        formMember.appendChild(opt);
+      });
+      formMember.disabled = false;
+    });
+
+    formMember.addEventListener("change", () => {
+      const selectedMemberId = formMember.value;
+      formVictim.innerHTML = '<option value="">Select survivor / victim…</option>';
+      formAssignBtn.disabled = true;
+
+      if (!selectedMemberId) {
+        formVictim.disabled = true;
+        if (confirmBanner) confirmBanner.hidden = true;
+        return;
+      }
+
+      const mem = cachedTeamMembers.find(m => m.member_id === selectedMemberId);
+      if (mem && mem.status !== "hold") {
+        if (confirmBanner) {
+          confirmBanner.hidden = false;
+          if (confirmText) confirmText.textContent = `Member ${mem.callsign} is currently ${mem.status.toUpperCase()}. Assigning will override active task.`;
+        }
+      } else {
+        if (confirmBanner) confirmBanner.hidden = true;
+      }
+
+      // Populate victims
+      const availableVictims = mapState.lastVictims || cachedVictims || [];
+      availableVictims.forEach(v => {
+        const opt = document.createElement("option");
+        opt.value = v.victim_id;
+        opt.textContent = `${v.label || v.victim_id} (${v.priority || v.triage_category || 'URGENT'})`;
+        formVictim.appendChild(opt);
+      });
+      formVictim.disabled = false;
+    });
+
+    formVictim.addEventListener("change", () => {
+      const hasMember = Boolean(formMember.value);
+      const hasVictim = Boolean(formVictim.value);
+      formAssignBtn.disabled = !(hasMember && hasVictim);
+    });
+
+    formAssignBtn.addEventListener("click", async () => {
+      const memberId = formMember.value;
+      const victimId = formVictim.value;
+      if (!memberId || !victimId) return;
+
+      formAssignBtn.disabled = true;
+      formAssignBtn.textContent = "⏳ Dispatching GO Command…";
+      if (formResult) {
+        formResult.textContent = "Creating backend rescue command...";
+        formResult.className = "admin-result";
+      }
+
+      try {
+        const res = await apiPost("/commander/assign", {
+          member_id: memberId,
+          victim_id: victimId,
+        });
+
+        if (formResult) {
+          formResult.textContent = `✅ Rescue command dispatched: ${res.callsign || memberId} ➔ ${victimId} (Status: ${res.status.toUpperCase()})`;
+          formResult.className = "admin-result success";
+        }
+        formAssignBtn.textContent = "✅ Confirm & Assign";
+        formAssignBtn.disabled = false;
+        
+        // Immediate refresh
+        poll();
+      } catch (err) {
+        if (formResult) {
+          formResult.textContent = `❌ Assignment failed: ${err.message}`;
+          formResult.className = "admin-result error";
+        }
+        formAssignBtn.textContent = "✅ Confirm & Assign";
+        formAssignBtn.disabled = false;
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ //
   // Main Polling Loop
   // ------------------------------------------------------------------ //
 
@@ -1672,7 +1820,7 @@
 
         renderMap(data.victims || [], data.team_members || [], data.jobs || []);
         renderMemberList(data.team_members || []);
-        populateTeamDropdown(data.team_members || []);
+        populateTeamDropdown(data.team_members || [], data.victims || []);
 
         for (const arrived of (data.newly_arrived || [])) {
           showArrivalToast(`✅ ${arrived.callsign} reached ${arrived.assigned_victim_id}!`);
@@ -1695,7 +1843,6 @@
       const res = await fetch(`${apiBase}/api/wearable/devices`);
       if (!res.ok) return;
       const data = await res.json();
-<<<<<<< HEAD
       const bBridge = document.getElementById("badgeCmdBridge");
       const bCallPlus = document.getElementById("badgeCmdCallPlus");
       if (bBridge) {
@@ -1717,27 +1864,10 @@
         bBridge.style.color = "#ef4444";
       }
     }
-=======
-      const bT800 = document.getElementById("badgeCmdT800");
-      const bCallPlus = document.getElementById("badgeCmdCallPlus");
-      if (data.devices) {
-        data.devices.forEach((dev) => {
-          if (dev.device_id === "DEV-WEARABLE-T800" && bT800) {
-            const isConn = dev.connection_status === "CONNECTED";
-            bT800.textContent = `⌚ T800: ${dev.connection_status || "STANDBY"}`;
-            bT800.style.color = isConn ? "#34d399" : "#38bdf8";
-          } else if (dev.device_id === "DEV-WEARABLE-CALLPLUS" && bCallPlus) {
-            const isConn = dev.connection_status === "CONNECTED";
-            bCallPlus.textContent = `⌚ CALLPLUS: ${dev.connection_status || "STANDBY"}`;
-            bCallPlus.style.color = isConn ? "#34d399" : "#38bdf8";
-          }
-        });
-      }
-    } catch (e) {}
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   }
 
   // Initialize interactivity and start polling
   setupMapInteractivity();
+  setupAssignFormListeners();
   poll();
 })();

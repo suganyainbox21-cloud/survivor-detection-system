@@ -1,383 +1,229 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RIDGEWATCH — Wearable Watch Console</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
-<<<<<<< HEAD
-<link rel="stylesheet" href="css/watch_concept_3d.css">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RIDGEWATCH — Wearable Smartwatch Console</title>
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/watch_concept_3d.css" />
+<link rel="stylesheet" href="css/live_rescue_flow.css" />
 <style>
-  /* ==========================================================================
-     RIDGEWATCH Watch Module — Exact Match to Visual Reference Specification
-     Light theme, crisp emergency operations styling
-     ========================================================================== */
-
+  /* Base page typography and layout adjustments */
   body {
-    background-color: #f0f4f9;
+    background: #f8fafc;
     color: #0f172a;
-    font-family: var(--font-display, 'Space Grotesk', -apple-system, sans-serif);
-    margin: 0;
-    padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
 
-  .app-shell {
-    display: flex;
-    min-height: 100vh;
-    background-color: #f0f4f9;
-  }
-
-  /* Sidebar Styles */
-  .sidebar {
-    width: 230px;
-    min-width: 230px;
-    background: #ffffff;
-    border-right: 1px solid #e2e8f0;
-    display: flex;
-    flex-direction: column;
-    padding: 20px 14px;
-    box-shadow: 1px 0 3px rgba(0, 0, 0, 0.02);
-  }
-  .sidebar-brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 24px;
-    padding-left: 6px;
-  }
-  .brand-mark {
-    color: #2563eb;
-    font-size: 18px;
-    font-weight: 800;
-  }
-  .brand-name {
-    font-size: 14px;
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    color: #0f172a;
-    display: block;
-    line-height: 1.2;
-  }
-  .brand-sub {
-    font-size: 10px;
-    color: #64748b;
-    display: block;
-    font-weight: 500;
-  }
-  .sidebar-nav {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    flex: 1;
-  }
-  .sidebar-link {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 9px 12px;
-    border-radius: 8px;
-    color: #475569;
-    text-decoration: none;
-    font-size: 13px;
-    font-weight: 600;
-    transition: all 0.15s ease;
-  }
-  .sidebar-link:hover {
-    background: #f1f5f9;
-    color: #0f172a;
-  }
-  .sidebar-link.is-active {
-    background: #e0edff;
-    color: #2563eb;
-    font-weight: 700;
-    border-left: 3px solid #2563eb;
-    border-radius: 0 8px 8px 0;
-    padding-left: 9px;
-  }
-  .sidebar-foot {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 6px 0 6px;
-    border-top: 1px solid #f1f5f9;
-  }
-  .sidebar-foot-avatar {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: #2563eb;
-    color: #ffffff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 13px;
-  }
-  .sidebar-foot-name {
-    font-size: 12px;
-    font-weight: 700;
-    color: #0f172a;
-    display: block;
-  }
-  .sidebar-foot-role {
-    font-size: 10px;
-    color: #64748b;
-    display: block;
-  }
-
-  /* Main Content Layout */
-  .main-content {
-    flex: 1;
-    padding: 16px 24px 28px 24px;
-    overflow-y: auto;
-  }
-
-  /* Topbar Header */
   .watch-topbar {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    padding: 12px 20px;
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
-    margin-bottom: 16px;
+    justify-content: space-between;
+    padding: 12px 24px;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    gap: 16px;
+    flex-wrap: wrap;
   }
   .watch-topbar-title-group {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    gap: 10px;
   }
   .watch-topbar-tag {
     font-size: 10px;
-    font-weight: 700;
+    font-weight: 800;
     color: #64748b;
-    letter-spacing: 0.6px;
+    background: #f1f5f9;
+    padding: 2px 7px;
+    border-radius: 4px;
+    letter-spacing: 0.5px;
     text-transform: uppercase;
   }
   .watch-topbar-title {
-    font-size: 13.5px;
+    font-size: 15px;
     font-weight: 700;
     color: #0f172a;
-    margin-top: 1px;
   }
+
   .watch-topbar-controls {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 12px;
   }
+
   .mode-switch-pill {
     display: inline-flex;
-    background: #0f172a;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
     border-radius: 20px;
-    padding: 3px;
-    gap: 2px;
+    padding: 2px;
   }
   .mode-switch-btn {
     border: none;
     background: transparent;
-    color: #94a3b8;
-    font-size: 11px;
-    font-weight: 700;
-    padding: 5px 12px;
+    padding: 4px 10px;
     border-radius: 16px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #64748b;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: all 0.2s ease;
   }
   .mode-switch-btn.is-active {
-    background: #2563eb;
+    background: #0f172a;
     color: #ffffff;
-    box-shadow: 0 1px 4px rgba(37, 99, 235, 0.35);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
   }
+
   .phone-bridge-link {
-    color: #2563eb;
-    font-size: 13px;
-    font-weight: 600;
-    text-decoration: none;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    transition: opacity 0.15s ease;
+    font-size: 12px;
+    font-weight: 600;
+    color: #2563eb;
+    text-decoration: none;
+    padding: 5px 11px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    transition: background 0.15s ease;
   }
   .phone-bridge-link:hover {
-    opacity: 0.85;
-    text-decoration: underline;
+    background: #dbeafe;
   }
+
   .user-avatar-badge {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
+    background: #e2e8f0;
+    color: #475569;
     border-radius: 50%;
-    background: #2563eb;
-    color: #ffffff;
     display: flex;
     align-items: center;
     justify-content: center;
+    font-size: 12px;
     font-weight: 700;
-    font-size: 13px;
   }
 
-  /* Two Column Main Grid */
+  /* 2-Column Grid Layout for Watch Console */
   .watch-main-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 16px;
-    margin-bottom: 16px;
+    gap: 18px;
+    padding: 20px;
+    max-width: 1440px;
+    margin: 0 auto;
   }
 
   .watch-col {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 18px;
   }
 
-  /* Refined White Card Container */
+  /* Card Containers */
   .rw-card {
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 10px;
-    padding: 16px 20px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+    padding: 16px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   }
   .rw-card-header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 11.5px;
-    font-weight: 700;
-    color: #475569;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    font-size: 11px;
+    font-weight: 800;
     letter-spacing: 0.6px;
+    color: #475569;
     text-transform: uppercase;
-    margin-bottom: 14px;
   }
   .rw-card-header-icon {
     font-size: 13px;
-    color: #64748b;
+    margin-right: 6px;
   }
 
-  /* Wearable Hardware Table Rows */
+  /* Hardware Specifications List */
   .hw-rows-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
   }
   .hw-row-item {
-    display: grid;
-    grid-template-columns: 32px 140px 1fr 70px;
+    display: flex;
     align-items: center;
-    gap: 10px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid #f1f5f9;
-  }
-  .hw-row-item:last-child {
-    border-bottom: none;
-    padding-bottom: 0;
+    gap: 12px;
+    padding: 8px 10px;
+    background: #f8fafc;
+    border: 1px solid #f1f5f9;
+    border-radius: 6px;
   }
   .hw-icon-box {
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     border-radius: 6px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 14px;
+    font-size: 15px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.03);
   }
-  .hw-icon-gps { background: #fee2e2; color: #ef4444; }
-  .hw-icon-lora { background: #ede9fe; color: #8b5cf6; }
-  .hw-icon-display { background: #e0f2fe; color: #0284c7; }
-  .hw-icon-haptic { background: #ffedd5; color: #f97316; }
-  .hw-icon-battery { background: #dcfce7; color: #16a34a; }
-
   .hw-col-title {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     color: #0f172a;
   }
   .hw-col-model {
-    font-size: 11px;
-    color: #475569;
-    font-family: var(--font-mono, monospace);
-  }
-  .hw-col-desc {
-    font-size: 11px;
-    color: #64748b;
-    line-height: 1.35;
-  }
-  .hw-col-status {
-    text-align: right;
-    font-size: 11px;
-    font-weight: 700;
-    color: #16a34a;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-  }
-
-  /* Hardware & Bridge Status 2x3 Grid */
-  .status-cards-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
-  }
-  .status-box {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    padding: 12px 14px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .status-box-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: #eff6ff;
-    color: #2563eb;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 16px;
-    flex-shrink: 0;
-  }
-  .status-box-content {
-    display: flex;
-    flex-direction: column;
-  }
-  .status-box-label {
-    font-size: 9.5px;
-    font-weight: 700;
-    color: #64748b;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-  }
-  .status-box-val {
-    font-size: 12px;
-    font-weight: 700;
-    color: #16a34a;
-    margin: 1px 0;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .status-box-sub {
     font-size: 10.5px;
     color: #64748b;
   }
 
-  /* Live Watch Preview Card */
+  /* Status Badge Grid */
+  .status-badge-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .status-badge-cell {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 8px;
+  }
+  .status-badge-lbl {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+  }
+  .status-badge-val {
+    font-size: 11px;
+    font-weight: 700;
+    color: #16a34a;
+  }
+  .status-badge-sub {
+    font-size: 9.5px;
+    color: #94a3b8;
+  }
+
+  /* Live Watch Preview Elements */
   .preview-member-bar {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     margin-bottom: 12px;
   }
   .preview-member-label {
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: 11px;
+    font-weight: 700;
     color: #475569;
   }
   .preview-member-select {
@@ -394,7 +240,6 @@
     font-family: inherit;
   }
 
-  /* Big Circular Watch Display */
   .watch-circle-screen {
     width: 170px;
     height: 170px;
@@ -483,6 +328,31 @@
   .compass-you-dot { width: 8px; height: 8px; border-radius: 50%; background: #2563eb; margin-bottom: 2px; }
   .compass-you-label { font-size: 9.5px; font-weight: 600; color: #475569; }
 
+  /* Info Strip */
+  .watch-info-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .info-strip-cell {
+    text-align: center;
+  }
+  .info-strip-lbl {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+  }
+  .info-strip-val {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
   /* Current Rescue Location Card Split Layout */
   .rescue-location-split {
     display: grid;
@@ -530,196 +400,81 @@
     width: 100%;
     height: 100%;
   }
-  .map-zoom-controls {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    display: flex;
-    flex-direction: column;
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    overflow: hidden;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-  }
-  .map-zoom-btn {
-    border: none;
-    background: transparent;
-    width: 20px;
-    height: 20px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #334155;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .map-zoom-btn:first-child { border-bottom: 1px solid #e2e8f0; }
-  .map-target-btn {
-    position: absolute;
-    bottom: 8px;
-    right: 8px;
-    width: 20px;
-    height: 20px;
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    font-size: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-  }
 
-  /* Bottom Full-Width Timeline Card */
-  .timeline-track-wrap {
+  /* Timeline Styles */
+  .timeline-nodes-track {
     display: flex;
     justify-content: space-between;
     position: relative;
-    padding: 10px 10px 4px 10px;
+    margin: 14px 0 6px 0;
   }
-  .timeline-track-line {
+  .timeline-bar-bg {
     position: absolute;
-    top: 20px;
-    left: 40px;
-    right: 40px;
-    height: 3px;
-    background: #cbd5e1;
+    top: 10px;
+    left: 12px;
+    right: 12px;
+    height: 2px;
+    background: #e2e8f0;
     z-index: 1;
   }
-  .timeline-track-line-progress {
+  .timeline-bar-progress {
     position: absolute;
-    top: 20px;
-    left: 40px;
-    height: 3px;
+    top: 10px;
+    left: 12px;
+    height: 2px;
     background: #16a34a;
-    z-index: 1;
-    width: 50%;
+    z-index: 2;
     transition: width 0.3s ease;
   }
   .timeline-node {
-    position: relative;
-    z-index: 2;
     display: flex;
     flex-direction: column;
     align-items: center;
-    text-align: center;
+    z-index: 3;
+    width: 60px;
   }
   .timeline-circle {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
     background: #ffffff;
-    border: 2.5px solid #cbd5e1;
+    border: 2px solid #cbd5e1;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
-    font-weight: 800;
-    color: #ffffff;
-    margin-bottom: 8px;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #64748b;
+    margin-bottom: 4px;
   }
   .timeline-node.completed .timeline-circle {
     background: #16a34a;
     border-color: #16a34a;
+    color: #ffffff;
   }
   .timeline-node.active .timeline-circle {
-    background: #2563eb;
     border-color: #2563eb;
-    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.2);
+    color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
   }
-  .timeline-node-title {
-    font-size: 10.5px;
+  .timeline-node-time {
+    font-size: 9px;
     font-weight: 700;
     color: #64748b;
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
   }
-  .timeline-node.completed .timeline-node-title { color: #0f172a; }
-  .timeline-node.active .timeline-node-title { color: #2563eb; font-weight: 800; }
-  
-  .timeline-node-time {
-    font-size: 10px;
-    color: #64748b;
-    font-family: var(--font-mono, monospace);
+  .timeline-node-label {
+    font-size: 9px;
+    font-weight: 600;
+    color: #475569;
+    text-align: center;
+    line-height: 1.1;
     margin-top: 2px;
   }
 
-  /* Responsive Rules */
   @media (max-width: 1024px) {
     .watch-main-grid {
       grid-template-columns: 1fr;
     }
-=======
-<style>
-  .watch-devices-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 1rem;
-    margin-bottom: 1.5rem;
-  }
-  .watch-device-card {
-    background: var(--surface, #1e293b);
-    border: 1px solid var(--border, #334155);
-    border-radius: 8px;
-    padding: 1rem;
-    position: relative;
-  }
-  .watch-device-card.active-device {
-    border-color: var(--accent-ice, #38bdf8);
-    box-shadow: 0 0 10px rgba(56, 189, 248, 0.15);
-  }
-  .watch-device-card .dev-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.5rem;
-  }
-  .watch-device-card .dev-title {
-    font-weight: 600;
-    font-size: 0.95rem;
-    color: var(--ink, #f8fafc);
-  }
-  .watch-device-card .dev-badge {
-    font-size: 0.75rem;
-    padding: 2px 8px;
-    border-radius: 4px;
-    font-weight: 600;
-  }
-  .badge-connected { background: rgba(52, 211, 153, 0.2); color: #34d399; }
-  .badge-disconnected { background: rgba(148, 163, 184, 0.2); color: #94a3b8; }
-  .watch-action-bar {
-    display: flex;
-    gap: 0.5rem;
-    margin-top: 1rem;
-    justify-content: center;
-  }
-  .watch-btn {
-    padding: 6px 14px;
-    border-radius: 4px;
-    font-size: 0.85rem;
-    font-weight: 600;
-    cursor: pointer;
-    border: none;
-    transition: all 0.2s ease;
-  }
-  .watch-btn-route { background: #3b82f6; color: white; }
-  .watch-btn-arrive { background: #10b981; color: white; }
-  .watch-btn-rescue { background: #8b5cf6; color: white; }
-  .watch-btn:hover { opacity: 0.9; transform: translateY(-1px); }
-  .watch-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
-  .watch-mission-badge {
-    display: inline-block;
-    padding: 2px 6px;
-    background: rgba(239, 68, 68, 0.2);
-    color: #ef4444;
-    border-radius: 4px;
-    font-size: 0.75rem;
-    font-weight: 600;
-    margin-bottom: 6px;
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   }
 </style>
 </head>
@@ -727,12 +482,9 @@
 
 <div class="app-shell">
 
-<<<<<<< HEAD
   <!-- ============================================================ -->
   <!-- LEFT SIDEBAR                                                 -->
   <!-- ============================================================ -->
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   <aside class="sidebar">
     <div class="sidebar-brand">
       <span class="brand-mark" aria-hidden="true">▲</span>
@@ -742,7 +494,6 @@
       </div>
     </div>
     <nav class="sidebar-nav">
-<<<<<<< HEAD
       <a href="index.html" class="sidebar-link"><span>📡</span> <span>Dashboard</span></a>
       <a href="hardware.html" class="sidebar-link"><span>🔧</span> <span>Hardware</span></a>
       <a href="logic.html" class="sidebar-link"><span>🧠</span> <span>Logic</span></a>
@@ -754,20 +505,6 @@
       <a href="scenarios.html" class="sidebar-link"><span>🗺️</span> <span>Scenarios</span></a>
       <a href="victims.html" class="sidebar-link"><span>🧍</span> <span>Victims</span></a>
       <a href="teams.html" class="sidebar-link"><span>🚁</span> <span>Teams</span></a>
-=======
-      <a href="index.html" class="sidebar-link">📡 <span>Dashboard</span></a>
-      <a href="visual.html" class="sidebar-link">🌐 <span>Visual 3D</span></a>
-      <a href="hardware.html" class="sidebar-link">🔧 <span>Hardware</span></a>
-      <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
-      <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
-      <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
-      <a href="watch.html" class="sidebar-link is-active">⌚ <span>Watch</span></a>
-      <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
-      <a href="analytics.html" class="sidebar-link">📊 <span>Analytics</span></a>
-      <a href="scenarios.html" class="sidebar-link">🗺️ <span>Scenarios</span></a>
-      <a href="victims.html" class="sidebar-link">🧍 <span>Victims</span></a>
-      <a href="teams.html" class="sidebar-link">🚁 <span>Teams</span></a>
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     </nav>
     <div class="sidebar-foot">
       <span class="sidebar-foot-avatar" aria-hidden="true">R</span>
@@ -778,7 +515,6 @@
     </div>
   </aside>
 
-<<<<<<< HEAD
   <!-- ============================================================ -->
   <!-- MAIN VIEWPORT                                                -->
   <!-- ============================================================ -->
@@ -787,9 +523,23 @@
     <!-- TOP HEADER -->
     <header class="watch-topbar">
       <div class="watch-topbar-title-group">
-        <span class="watch-topbar-tag">VIEW</span>
-        <span class="watch-topbar-title">Wearable · Wave Call Plus Live Console</span>
+        <span class="watch-topbar-tag">MODULE</span>
+        <span class="watch-topbar-title">Smartwatch Operations</span>
       </div>
+
+      <!-- Center Three-View Switcher Toggle -->
+      <div class="watch-view-toggle" id="watchViewToggle" role="tablist" aria-label="Watch Module View Selector">
+        <button type="button" class="view-toggle-btn is-active" id="btnViewConsole" data-view="console" role="tab" aria-selected="true">
+          <span>📟</span> <span>WATCH CONSOLE</span>
+        </button>
+        <button type="button" class="view-toggle-btn" id="btnViewRescueFlow" data-view="rescue_flow" role="tab" aria-selected="false">
+          <span>🎮</span> <span>SIMULATION</span>
+        </button>
+        <button type="button" class="view-toggle-btn" id="btnViewLiveRescueFlow" data-view="live_rescue_flow" role="tab" aria-selected="false">
+          <span>🚨</span> <span>LIVE RESCUE FLOW</span>
+        </button>
+      </div>
+
       <div class="watch-topbar-controls">
         <div class="mode-switch-pill" id="modeSwitchWrap" title="Toggle Operation Mode">
           <button type="button" class="mode-switch-btn" id="btnModeSim">SIMULATION</button>
@@ -803,758 +553,886 @@
     </header>
 
     <!-- ============================================================ -->
-    <!-- 3D / 4D SMARTWATCH RESCUE CONCEPT VISUALIZATION               -->
+    <!-- VIEW A: WATCH CONSOLE (Default View)                          -->
     <!-- ============================================================ -->
-    <section class="rw-concept-section" aria-label="Smartwatch Rescue Concept 3D Visualization">
-      
-      <!-- Section Header -->
-      <div class="rw-concept-header">
-        <div class="rw-concept-title-group">
-          <div class="rw-concept-icon-badge">🌐</div>
-          <div>
-            <span class="rw-concept-title">Smartwatch Rescue Flow · 3D / 4D Concept Visualization</span>
-            <span class="rw-concept-subtitle">End-to-End Operational Concept: Commander Dispatch ➔ Signal Flow ➔ Smartwatch ➔ Tactical Movement ➔ Rescue</span>
-          </div>
-        </div>
-        <div class="rw-concept-badges">
-          <span class="concept-badge badge-live-concept">● LIVE CONCEPT VISUALIZATION</span>
-          <span class="concept-badge badge-wave-call-plus">⌚ SIMULATION — WAVE CALL PLUS</span>
-          <span class="concept-badge badge-on-hold">⚠ REAL HARDWARE ON HOLD</span>
-        </div>
-      </div>
+    <div class="watch-view-container" id="viewWatchConsole" role="tabpanel" aria-labelledby="btnViewConsole">
+      <div class="watch-main-grid">
 
-      <!-- Interactive Toolbar -->
-      <div class="rw-concept-toolbar">
-        <div class="toolbar-group">
-          <span class="toolbar-label">Scenario:</span>
-          <select class="toolbar-select" id="conceptScenarioSelect">
-            <option value="Landslide" selected>Landslide Zone</option>
-            <option value="Heavy Rain">Heavy Rain / Flood</option>
-            <option value="Building Collapse">Building Collapse</option>
-            <option value="Missing Person">Missing Person Search</option>
-          </select>
+        <!-- LEFT COLUMN -->
+        <div class="watch-col">
 
-          <span class="toolbar-label" style="margin-left: 8px;">Assigned Member:</span>
-          <select class="toolbar-select" id="conceptMemberSelect">
-            <option value="ALPHA-M001" selected>Rescue Team Alpha — Alpha Member 1</option>
-            <option value="ALPHA-M002">Rescue Team Alpha — Alpha Member 2</option>
-            <option value="BRAVO-M001">Rescue Team Bravo — Bravo Member 1</option>
-          </select>
-        </div>
-
-        <div class="toolbar-group">
-          <button type="button" class="btn-concept-ctrl btn-play-sim" id="btnConceptPlay">
-            <span>▶</span> <span>PLAY SIMULATION</span>
-          </button>
-          <button type="button" class="btn-concept-ctrl btn-pause-sim" id="btnConceptPause">
-            <span>⏸</span> <span>PAUSE</span>
-          </button>
-          <button type="button" class="btn-concept-ctrl btn-step-sim" id="btnConceptStep" title="Advance one operational stage">
-            <span>⏭</span> <span>STEP</span>
-          </button>
-          <button type="button" class="btn-concept-ctrl btn-reset-sim" id="btnConceptReset">
-            <span>↺</span> <span>RESET</span>
-          </button>
-          <span class="sim-state-pill state-standby" id="conceptStatePill">T+00 · STANDBY</span>
-        </div>
-      </div>
-
-      <!-- 3-Column Spatial Grid -->
-      <div class="rw-concept-grid">
-
-        <!-- 1. LEFT COLUMN: COMMANDER DISPATCH & SIGNAL FLOW -->
-        <div class="concept-col-card">
-          <div class="col-card-title">
-            <span>🎖️</span> <span>Commander Dispatch</span>
-          </div>
-
-          <div class="commander-dispatch-box">
-            <div class="dispatch-row">
-              <span class="dispatch-label">Operation ID:</span>
-              <span class="dispatch-val">CMD-OP-7041</span>
-            </div>
-            <div class="dispatch-row">
-              <span class="dispatch-label">Scenario:</span>
-              <span class="dispatch-val" id="dispConceptScenario">Landslide</span>
-            </div>
-            <div class="dispatch-row">
-              <span class="dispatch-label">Priority:</span>
-              <span class="dispatch-val" id="dispConceptPriority" style="color: #ef4444;">HIGH (P1)</span>
-            </div>
-            <div class="dispatch-row">
-              <span class="dispatch-label">Target:</span>
-              <span class="dispatch-val" id="dispConceptTarget">Survivor VIC-001</span>
-            </div>
-            <div class="dispatch-row">
-              <span class="dispatch-label">Rescuer:</span>
-              <span class="dispatch-val" id="dispConceptMember">Alpha Member 1 (ALPHA-M001)</span>
-            </div>
-          </div>
-
-          <button type="button" class="btn-concept-ctrl btn-play-sim" id="btnConceptSendGo" style="width: 100%; justify-content: center; background: #dc2626; border-color: #b91c1c;">
-            <span>🚨</span> <span>SEND RESCUE GO</span>
-          </button>
-
-          <!-- Signal Pipeline Track -->
-          <div class="col-card-title" style="margin-top: 4px;">
-            <span>📡</span> <span>Rescue Signal Pipeline</span>
-          </div>
-
-          <div class="signal-pipeline-wrap">
-            <div class="pipeline-node active" id="pipeCommander">
-              <span class="node-icon">🎖️</span>
-              <div class="node-info">
-                <div class="node-title">1. Commander Console</div>
-                <div class="node-status">Dispatch created</div>
+          <!-- 1. WEARABLE HARDWARE CARD -->
+          <section class="rw-card">
+            <div class="rw-card-header">
+              <div>
+                <span class="rw-card-header-icon">🔧</span>
+                <span>WEARABLE HARDWARE</span>
               </div>
             </div>
-
-            <div class="pipeline-connector" id="pipeConn1"></div>
-
-            <div class="pipeline-node" id="pipeCore">
-              <span class="node-icon">🌐</span>
-              <div class="node-info">
-                <div class="node-title">2. RidgeWatch Core</div>
-                <div class="node-status">Rescue command routed</div>
+            <div class="hw-rows-list">
+              <div class="hw-row-item">
+                <div class="hw-icon-box">📍</div>
+                <div>
+                  <div class="hw-col-title">GPS/GNSS module</div>
+                  <div class="hw-col-model">u-blox NEO-M9N</div>
+                </div>
+              </div>
+              <div class="hw-row-item">
+                <div class="hw-icon-box">📡</div>
+                <div>
+                  <div class="hw-col-title">BLE/LoRa receiver</div>
+                  <div class="hw-col-model">Nordic nRF52840</div>
+                </div>
+              </div>
+              <div class="hw-row-item">
+                <div class="hw-icon-box">📺</div>
+                <div>
+                  <div class="hw-col-title">Display</div>
+                  <div class="hw-col-model">1.83" AMOLED (240x284)</div>
+                </div>
+              </div>
+              <div class="hw-row-item">
+                <div class="hw-icon-box">📳</div>
+                <div>
+                  <div class="hw-col-title">Haptic motor</div>
+                  <div class="hw-col-model">ERM Vibration (Active on GO)</div>
+                </div>
+              </div>
+              <div class="hw-row-item">
+                <div class="hw-icon-box">🔋</div>
+                <div>
+                  <div class="hw-col-title">Battery</div>
+                  <div class="hw-col-model">380 mAh Li-Po (~18h)</div>
+                </div>
               </div>
             </div>
+          </section>
 
-            <div class="pipeline-connector" id="pipeConn2"></div>
-
-            <div class="pipeline-node" id="pipeBridge">
-              <span class="node-icon">📲</span>
-              <div class="node-info">
-                <div class="node-title">3. Android Companion Bridge</div>
-                <div class="node-status">BLE Gateway mirror</div>
+          <!-- 2. HARDWARE & BRIDGE STATUS CARD -->
+          <section class="rw-card">
+            <div class="rw-card-header">
+              <div>
+                <span class="rw-card-header-icon">📡</span>
+                <span>HARDWARE &amp; BRIDGE STATUS</span>
               </div>
+              <span style="font-size: 10px; color: #94a3b8; text-transform: none;">
+                Sync: <span id="statSyncTime">--:--:--</span> · <span id="statSyncDate">-- --- ----</span>
+              </span>
             </div>
 
-            <div class="pipeline-connector" id="pipeConn3"></div>
-
-            <div class="pipeline-node" id="pipeWatch">
-              <span class="node-icon">⌚</span>
-              <div class="node-info">
-                <div class="node-title">4. Wave Call Plus</div>
-                <div class="node-status">Conceptual Smartwatch Display</div>
+            <div class="status-badge-grid">
+              <div class="status-badge-cell">
+                <div class="status-badge-lbl">Bridge (Phone)</div>
+                <div class="status-badge-val" id="statBridgeVal">● ONLINE</div>
+                <div class="status-badge-sub" id="statBridgeSub">Connected (Sim)</div>
+              </div>
+              <div class="status-badge-cell">
+                <div class="status-badge-lbl">Bluetooth (BLE)</div>
+                <div class="status-badge-val" id="statBleVal">● ENABLED</div>
+                <div class="status-badge-sub" id="statBleSub">Adapter active</div>
+              </div>
+              <div class="status-badge-cell">
+                <div class="status-badge-lbl">Watch (CALLPLUS)</div>
+                <div class="status-badge-val" id="statWatchVal">● CONNECTED</div>
+                <div class="status-badge-sub" id="statWatchSub">Signal strong</div>
+              </div>
+              <div class="status-badge-cell">
+                <div class="status-badge-lbl">GPS/GNSS</div>
+                <div class="status-badge-val" id="statGpsVal">● AVAILABLE</div>
+                <div class="status-badge-sub" id="statGpsSub">Location active</div>
+              </div>
+              <div class="status-badge-cell">
+                <div class="status-badge-lbl">Sync Protocol</div>
+                <div class="status-badge-val" id="statProtocolVal">● DETECTED</div>
+                <div class="status-badge-sub" id="statProtocolSub">BLE services found</div>
               </div>
             </div>
-          </div>
-        </div>
+          </section>
 
-        <!-- 2. CENTER COLUMN: 3D REALISTIC WAVE CALL PLUS SMARTWATCH -->
-        <div class="concept-watch-stage">
-          <span class="watch-stage-label">3D Wave Call Plus (CALLPLUS_7F1B)</span>
-          <span class="watch-stage-disclaimer">SIMULATION MODE · ON HOLD</span>
-
-          <!-- 3D Smartwatch Model -->
-          <div class="watch-3d-wrapper" id="watch3dWrapper" title="Wave Call Plus (Interactive 3D View — Move pointer to rotate)">
+          <!-- 3. CURRENT RESCUE LOCATION CARD -->
+          <section class="rw-card">
+            <div class="rw-card-header">
+              <div>
+                <span class="rw-card-header-icon">📍</span>
+                <span>CURRENT RESCUE LOCATION</span>
+              </div>
+            </div>
             
-            <!-- Top Strap -->
-            <div class="watch-strap-top"></div>
+            <div class="rescue-location-split">
+              <div>
+                <div class="loc-param-group">
+                  <div class="loc-param-label">Latitude</div>
+                  <div class="loc-param-val" id="locValLat">12.9798° N</div>
+                </div>
+                <div class="loc-param-group">
+                  <div class="loc-param-label">Longitude</div>
+                  <div class="loc-param-val" id="locValLon">77.5901° E</div>
+                </div>
+                <div class="loc-param-group">
+                  <div class="loc-param-label">Assigned Sector</div>
+                  <div class="loc-param-val" id="locValLabel">Base Operations · Sector 1</div>
+                </div>
+                <div class="loc-param-group">
+                  <div class="loc-param-label">Distance to Target</div>
+                  <div class="loc-param-dist" id="locValDist">0 m</div>
+                </div>
+              </div>
 
-            <!-- Smartwatch Casing -->
-            <div class="watch-case-body">
-              <div class="watch-side-crown"></div>
-              <div class="watch-haptic-ripple" id="watchHapticRipple"></div>
+              <!-- Vector Mini Map -->
+              <div class="mini-map-container">
+                <svg class="mini-map-svg" viewBox="0 0 200 120">
+                  <rect width="200" height="120" fill="#eef7f0"></rect>
+                  <path d="M0,40 Q50,20 100,60 T200,30" fill="none" stroke="#d1e7dd" stroke-width="1.5"></path>
+                  <path d="M0,80 Q70,60 140,90 T200,70" fill="none" stroke="#d1e7dd" stroke-width="1.5"></path>
+                  <line x1="150" y1="90" x2="150" y2="35" stroke="#94a3b8" stroke-dasharray="3,3" stroke-width="1.5"></line>
+                  <!-- Target Dot (Red) -->
+                  <circle cx="150" cy="35" r="5" fill="#ef4444"></circle>
+                  <text x="150" y="24" font-size="8" font-weight="bold" fill="#b91c1c" text-anchor="middle">TARGET</text>
+                  <!-- Member Dot (Blue) -->
+                  <circle cx="150" cy="90" r="5" fill="#2563eb"></circle>
+                  <text x="150" y="106" font-size="8" font-weight="bold" fill="#1d4ed8" text-anchor="middle">RESCUER</text>
+                </svg>
+              </div>
+            </div>
+          </section>
 
-              <!-- OLED Screen Display -->
-              <div class="watch-oled-screen">
-                
-                <!-- Status Header -->
-                <div class="screen-status-bar">
-                  <span class="screen-time" id="conceptScreenTime">10:42</span>
-                  <div class="screen-battery">
-                    <span>94%</span>
-                    <span>🔋</span>
+        </div>
+
+        <!-- RIGHT COLUMN -->
+        <div class="watch-col">
+
+          <!-- 4. LIVE WATCH PREVIEW CARD -->
+          <section class="rw-card">
+            <div class="rw-card-header">
+              <div>
+                <span class="rw-card-header-icon">📱</span>
+                <span>LIVE WATCH PREVIEW</span>
+              </div>
+            </div>
+
+            <!-- Member Selector -->
+            <div class="preview-member-bar">
+              <span class="preview-member-label" id="watchMemberLabel">Assigned member:</span>
+              <select class="preview-member-select" id="watchMemberSelect">
+                <option value="ALPHA-M001">Rescue Team Alpha - Alpha Member 1</option>
+                <option value="ALPHA-M002">Rescue Team Alpha - Alpha Member 2</option>
+                <option value="BRAVO-M001">Rescue Team Bravo - Bravo Member 1</option>
+                <option value="BRAVO-M002">Rescue Team Bravo - Bravo Member 2</option>
+              </select>
+            </div>
+
+            <div style="text-align: center;">
+              <span style="font-size: 10.5px; font-weight: 800; color: #16a34a; letter-spacing: 0.5px;" id="watchStateTag">ACTIVE RESCUE</span>
+            </div>
+
+            <!-- Big Circular Watch Display -->
+            <div class="watch-circle-screen" id="watchCircleScreen">
+              <div class="watch-sphere-icon" id="watchSphereIcon"></div>
+              <div class="watch-go-text" id="watchGoText">GO</div>
+              <div class="watch-sub-bearing" id="watchSubBearing">Rescue assignment received</div>
+              <div style="font-size: 9.5px; font-weight: 700; color: #2563eb; margin-top: 4px;" id="watchDeliveryBadge">GO — SENT TO PHONE</div>
+            </div>
+
+            <!-- Compass Visual -->
+            <div class="watch-compass-wrap" id="watchCompassWrap">
+              <span class="compass-label-n">N</span>
+              <span class="compass-label-s">S</span>
+              <span class="compass-label-e">E</span>
+              <span class="compass-label-w">W</span>
+              <div class="compass-line"></div>
+              
+              <div class="compass-node-target" id="compassTargetNode">
+                <span class="compass-target-label" id="compassTargetLabel">V3</span>
+                <div class="compass-target-dot"></div>
+              </div>
+
+              <div class="compass-node-you">
+                <div class="compass-you-dot"></div>
+                <span class="compass-you-label">You</span>
+              </div>
+            </div>
+
+            <!-- Minimal Info Strip -->
+            <div class="watch-info-strip">
+              <div class="info-strip-cell">
+                <div class="info-strip-lbl">Scenario</div>
+                <div class="info-strip-val" id="watchInfoScenario">Landslide</div>
+              </div>
+              <div class="info-strip-cell">
+                <div class="info-strip-lbl">Priority</div>
+                <div class="info-strip-val" id="watchInfoPriority" style="color: #ef4444;">HIGH</div>
+              </div>
+              <div class="info-strip-cell">
+                <div class="info-strip-lbl">Command</div>
+                <div class="info-strip-val" id="watchInfoCommand" style="color: #2563eb;">GO</div>
+              </div>
+              <div class="info-strip-cell">
+                <div class="info-strip-lbl">Assignment</div>
+                <div class="info-strip-val" id="watchInfoAssignment" style="color: #16a34a;">Active</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 5. RESCUE OPERATION TIMELINE CARD -->
+          <section class="rw-card">
+            <div class="rw-card-header">
+              <div>
+                <span class="rw-card-header-icon">📊</span>
+                <span>RESCUE OPERATION TIMELINE</span>
+              </div>
+            </div>
+
+            <div class="timeline-nodes-track">
+              <div class="timeline-bar-bg"></div>
+              <div class="timeline-bar-progress" id="timelineTrackProgress" style="width: 25%;"></div>
+
+              <!-- Node 1 -->
+              <div class="timeline-node completed" id="tlNode1">
+                <div class="timeline-circle">✓</div>
+                <div class="timeline-node-time" id="tlTime1">23:31:12</div>
+                <div class="timeline-node-label">Command received</div>
+              </div>
+
+              <!-- Node 2 -->
+              <div class="timeline-node completed" id="tlNode2">
+                <div class="timeline-circle">✓</div>
+                <div class="timeline-node-time" id="tlTime2">23:31:35</div>
+                <div class="timeline-node-label">Command accepted</div>
+              </div>
+
+              <!-- Node 3 -->
+              <div class="timeline-node active" id="tlNode3">
+                <div class="timeline-circle">●</div>
+                <div class="timeline-node-time" id="tlTime3">23:32:48</div>
+                <div class="timeline-node-label">En route</div>
+              </div>
+
+              <!-- Node 4 -->
+              <div class="timeline-node" id="tlNode4">
+                <div class="timeline-circle">○</div>
+                <div class="timeline-node-time" id="tlTime4">--:--:--</div>
+                <div class="timeline-node-label">Arrived at target</div>
+              </div>
+
+              <!-- Node 5 -->
+              <div class="timeline-node" id="tlNode5">
+                <div class="timeline-circle">○</div>
+                <div class="timeline-node-time" id="tlTime5">--:--:--</div>
+                <div class="timeline-node-label">Rescue complete</div>
+              </div>
+            </div>
+          </section>
+
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- VIEW B: RESCUE FLOW (3D / 4D Concept Visualization)           -->
+    <!-- ============================================================ -->
+    <div class="watch-view-container is-hidden" id="viewRescueFlow" role="tabpanel" aria-labelledby="btnViewRescueFlow">
+      <div style="padding: 20px; max-width: 1440px; margin: 0 auto;">
+        
+        <section class="rw-concept-section" aria-label="Smartwatch Rescue Concept 3D Visualization">
+          
+          <!-- Section Header -->
+          <div class="rw-concept-header">
+            <div class="rw-concept-title-group">
+              <div class="rw-concept-icon-badge">🌐</div>
+              <div>
+                <span class="rw-concept-title">Smartwatch Rescue Flow · 3D / 4D Concept Visualization</span>
+                <span class="rw-concept-subtitle">End-to-End Operational Concept: Commander Dispatch ➔ Signal Flow ➔ Smartwatch ➔ Tactical Movement ➔ Rescue</span>
+              </div>
+            </div>
+            <div class="rw-concept-badges">
+              <span class="concept-badge badge-live-concept">● LIVE CONCEPT VISUALIZATION</span>
+              <span class="concept-badge badge-wave-call-plus">⌚ SIMULATION — WAVE CALL PLUS</span>
+              <span class="concept-badge badge-on-hold">⚠ REAL HARDWARE ON HOLD</span>
+            </div>
+          </div>
+
+          <!-- Interactive Toolbar -->
+          <div class="rw-concept-toolbar">
+            <div class="toolbar-group">
+              <span class="toolbar-label">Scenario:</span>
+              <select class="toolbar-select" id="conceptScenarioSelect">
+                <option value="Landslide" selected>Landslide Zone</option>
+                <option value="Heavy Rain">Heavy Rain / Flood</option>
+                <option value="Building Collapse">Building Collapse</option>
+                <option value="Missing Person">Missing Person Search</option>
+              </select>
+
+              <span class="toolbar-label" style="margin-left: 8px;">Assigned Member:</span>
+              <select class="toolbar-select" id="conceptMemberSelect">
+                <option value="ALPHA-M001" selected>Rescue Team Alpha — Alpha Member 1</option>
+                <option value="ALPHA-M002">Rescue Team Alpha — Alpha Member 2</option>
+                <option value="BRAVO-M001">Rescue Team Bravo — Bravo Member 1</option>
+              </select>
+            </div>
+
+            <div class="toolbar-group">
+              <button type="button" class="btn-concept-ctrl btn-play-sim" id="btnConceptPlay">
+                <span>▶</span> <span>PLAY SIMULATION</span>
+              </button>
+              <button type="button" class="btn-concept-ctrl btn-pause-sim" id="btnConceptPause">
+                <span>⏸</span> <span>PAUSE</span>
+              </button>
+              <button type="button" class="btn-concept-ctrl btn-step-sim" id="btnConceptStep" title="Advance one operational stage">
+                <span>⏭</span> <span>STEP</span>
+              </button>
+              <button type="button" class="btn-concept-ctrl btn-reset-sim" id="btnConceptReset">
+                <span>↺</span> <span>RESET</span>
+              </button>
+              <span class="sim-state-pill state-standby" id="conceptStatePill">T+00 · STANDBY</span>
+            </div>
+          </div>
+
+          <!-- 3-Column Spatial Grid -->
+          <div class="rw-concept-grid">
+
+            <!-- 1. LEFT COLUMN: COMMANDER DISPATCH & SIGNAL FLOW -->
+            <div class="concept-col-card">
+              <div class="col-card-title">
+                <span>🎖️</span> <span>Commander Dispatch</span>
+              </div>
+
+              <div class="commander-dispatch-box">
+                <div class="dispatch-row">
+                  <span class="dispatch-label">Operation ID:</span>
+                  <span class="dispatch-val" id="dispConceptOpId">—</span>
+                </div>
+                <div class="dispatch-row">
+                  <span class="dispatch-label">Scenario:</span>
+                  <span class="dispatch-val" id="dispConceptScenario">—</span>
+                </div>
+                <div class="dispatch-row">
+                  <span class="dispatch-label">Priority:</span>
+                  <span class="dispatch-val" id="dispConceptPriority" style="color: #ef4444;">—</span>
+                </div>
+                <div class="dispatch-row">
+                  <span class="dispatch-label">Target:</span>
+                  <span class="dispatch-val" id="dispConceptTarget">—</span>
+                </div>
+                <div class="dispatch-row">
+                  <span class="dispatch-label">Rescuer:</span>
+                  <span class="dispatch-val" id="dispConceptMember">—</span>
+                </div>
+              </div>
+
+              <button type="button" class="btn-concept-ctrl btn-play-sim" id="btnConceptSendGo" style="width: 100%; justify-content: center; background: #dc2626; border-color: #b91c1c;">
+                <span>🚨</span> <span>SEND RESCUE GO</span>
+              </button>
+
+              <!-- Signal Pipeline Track -->
+              <div class="col-card-title" style="margin-top: 4px;">
+                <span>📡</span> <span>Rescue Signal Pipeline</span>
+              </div>
+
+              <div class="signal-pipeline-wrap">
+                <div class="pipeline-node active" id="pipeCommander">
+                  <span class="node-icon">🎖️</span>
+                  <div class="node-info">
+                    <div class="node-title">1. Commander Console</div>
+                    <div class="node-status" id="pipeCommanderStatus">Dispatch created</div>
                   </div>
                 </div>
 
-                <!-- Main Display Area -->
-                <div class="screen-main-content">
-                  <div class="screen-state-header" id="conceptScreenStateHeader">AWAITING ASSIGNMENT</div>
-                  <div class="screen-big-text" id="conceptScreenBigText">STANDBY</div>
-                  <div class="screen-sub-detail" id="conceptScreenSubDetail">Listening on rescue channel</div>
-                  <div class="screen-dist-badge" id="conceptScreenDistBadge" style="display: none;">-- m</div>
+                <div class="pipeline-connector" id="pipeConn1"></div>
+
+                <div class="pipeline-node" id="pipeCore">
+                  <span class="node-icon">🌐</span>
+                  <div class="node-info">
+                    <div class="node-title">2. RidgeWatch Core</div>
+                    <div class="node-status" id="pipeCoreStatus">Rescue command routed</div>
+                  </div>
                 </div>
 
-                <!-- Footer Team Badge -->
-                <div class="screen-footer-bar">
-                  <span id="conceptScreenFooterTeam">Rescue Team Alpha</span>
-                  <span>RIDGEWATCH</span>
+                <div class="pipeline-connector" id="pipeConn2"></div>
+
+                <div class="pipeline-node" id="pipeBridge">
+                  <span class="node-icon">📲</span>
+                  <div class="node-info">
+                    <div class="node-title">3. Android Companion Bridge</div>
+                    <div class="node-status" id="pipeBridgeStatus">BLE Gateway mirror</div>
+                  </div>
                 </div>
 
+                <div class="pipeline-connector" id="pipeConn3"></div>
+
+                <div class="pipeline-node" id="pipeWatch">
+                  <span class="node-icon">⌚</span>
+                  <div class="node-info">
+                    <div class="node-title">4. Wave Call Plus</div>
+                    <div class="node-status" id="pipeWatchStatus">Smartwatch Display</div>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <!-- Bottom Strap -->
-            <div class="watch-strap-bottom"></div>
+            <!-- 2. CENTER COLUMN: 3D REALISTIC WAVE CALL PLUS SMARTWATCH -->
+            <div class="concept-watch-stage">
+              <span class="watch-stage-label">3D Wave Call Plus (CALLPLUS_7F1B)</span>
+              <span class="watch-stage-disclaimer" id="watchStageModeBadge">LIVE BACKEND</span>
 
-          </div>
+              <!-- 3D Smartwatch Model -->
+              <div class="watch-3d-wrapper" id="watch3dWrapper" title="Wave Call Plus (Interactive 3D View — Move pointer to rotate)">
+                
+                <!-- Top Strap -->
+                <div class="watch-strap-top"></div>
 
-          <!-- Hover HUD -->
-          <div class="watch-hover-hud">
-            <span><strong>Device:</strong> Wave Call Plus</span>
-            <span><strong>Chassis:</strong> Rectangular OLED</span>
-            <span><strong>Status:</strong> Conceptual</span>
-          </div>
-        </div>
+                <!-- Smartwatch Casing -->
+                <div class="watch-case-body">
+                  <div class="watch-side-crown"></div>
+                  <div class="watch-haptic-ripple" id="watchHapticRipple"></div>
 
-        <!-- 3. RIGHT COLUMN: SPATIAL TACTICAL RESCUE MAP (LIVE LOCATION CONCEPT) -->
-        <div class="concept-col-card">
-          <div class="col-card-title">
-            <span>🗺️</span> <span>Tactical Rescue Map</span>
-          </div>
+                  <!-- OLED Screen Display -->
+                  <div class="watch-oled-screen">
+                    
+                    <!-- Status Header -->
+                    <div class="screen-status-bar">
+                      <span class="screen-time" id="conceptScreenTime">--:--</span>
+                      <div class="screen-battery">
+                        <span>94%</span>
+                        <span>🔋</span>
+                      </div>
+                    </div>
 
-          <div class="tactical-map-wrap">
-            <span class="map-badge-overlay">SIMULATED LOCATION</span>
-            <svg class="tactical-map-svg" viewBox="0 0 280 250" preserveAspectRatio="none">
-              <!-- Grid background -->
-              <defs>
-                <pattern id="gridPattern" width="20" height="20" patternUnits="userSpaceOnUse">
-                  <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1e293b" stroke-width="0.75"></path>
-                </pattern>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#gridPattern)"></rect>
+                    <!-- Main Display Area -->
+                    <div class="screen-main-content">
+                      <div class="screen-state-header" id="conceptScreenStateHeader">AWAITING ASSIGNMENT</div>
+                      <div class="screen-big-text" id="conceptScreenBigText">STANDBY</div>
+                      <div class="screen-sub-detail" id="conceptScreenSubDetail">Listening on rescue channel</div>
+                      <div class="screen-dist-badge" id="conceptScreenDistBadge" style="display: none;">-- m</div>
+                    </div>
 
-              <!-- Topographic contour paths -->
-              <path d="M0,60 Q80,20 160,80 T280,40" fill="none" stroke="#1e3a8a" stroke-width="1.2" opacity="0.3"></path>
-              <path d="M0,140 Q100,100 180,160 T280,120" fill="none" stroke="#1e3a8a" stroke-width="1.2" opacity="0.3"></path>
-              <path d="M0,200 Q120,170 200,220 T280,190" fill="none" stroke="#1e3a8a" stroke-width="1.2" opacity="0.3"></path>
+                    <!-- Footer Team Badge -->
+                    <div class="screen-footer-bar">
+                      <span id="conceptScreenFooterTeam">—</span>
+                      <span>RIDGEWATCH</span>
+                    </div>
 
-              <!-- Full Planned Route (Dashed) -->
-              <line x1="50" y1="200" x2="230" y2="55" stroke="#334155" stroke-width="2.5" stroke-dasharray="4,4" id="conceptMapRouteLine"></line>
+                  </div>
+                </div>
 
-              <!-- Active Traversed Path (Solid blue) -->
-              <line x1="50" y1="200" x2="50" y2="200" stroke="#3b82f6" stroke-width="3" id="conceptMapActivePath"></line>
+                <!-- Bottom Strap -->
+                <div class="watch-strap-bottom"></div>
 
-              <!-- Survivor Target Marker (Red) -->
-              <g id="conceptMapTargetMarker">
-                <circle cx="230" cy="55" r="14" fill="none" stroke="#ef4444" stroke-width="1.5" opacity="0.6">
-                  <animate attributeName="r" values="10;18;10" dur="2s" repeatCount="indefinite" />
-                  <animate attributeName="opacity" values="0.8;0.2;0.8" dur="2s" repeatCount="indefinite" />
-                </circle>
-                <circle cx="230" cy="55" r="6" fill="#ef4444"></circle>
-                <text x="230" y="36" fill="#fca5a5" font-size="9" font-weight="bold" text-anchor="middle">SURVIVOR</text>
-              </g>
-
-              <!-- Rescue Team Marker (Blue) -->
-              <g id="conceptMapTeamGroup">
-                <circle cx="50" cy="200" r="10" fill="rgba(37, 99, 235, 0.3)" id="conceptMapTeamPulse">
-                  <animate attributeName="r" values="6;14;6" dur="1.5s" repeatCount="indefinite" />
-                </circle>
-                <circle cx="50" cy="200" r="5.5" fill="#2563eb" id="conceptMapTeamMarker"></circle>
-                <text x="50" y="222" fill="#93c5fd" font-size="9" font-weight="bold" text-anchor="middle">TEAM</text>
-              </g>
-            </svg>
-          </div>
-
-          <!-- Telemetry Readout Box -->
-          <div class="map-telemetry-readout">
-            <div class="telemetry-item">
-              <span class="telemetry-item-label">Distance to Target</span>
-              <div class="telemetry-item-val" id="conceptTelemDist" style="color: #2563eb;">250 m</div>
-            </div>
-            <div class="telemetry-item">
-              <span class="telemetry-item-label">Estimated ETA</span>
-              <div class="telemetry-item-val" id="conceptTelemEta">45s</div>
-            </div>
-            <div class="telemetry-item">
-              <span class="telemetry-item-label">Vector Heading</span>
-              <div class="telemetry-item-val" id="conceptTelemBearing">042° NE</div>
-            </div>
-            <div class="telemetry-item">
-              <span class="telemetry-item-label">Target Callsign</span>
-              <div class="telemetry-item-val" id="conceptTelemTarget">VIC-001</div>
-            </div>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- 4. BOTTOM: 4D OPERATION TIMELINE -->
-      <div class="concept-timeline-wrap">
-        <div class="concept-timeline-header">
-          <span class="concept-timeline-title">📊 4D Operation Timeline (Simulated Timeline)</span>
-          <span class="concept-timeline-disclaimer">Click any stage to inspect state · Timing is illustrative simulation</span>
-        </div>
-
-        <div class="concept-timeline-track">
-          <div class="concept-track-progress" id="conceptTrackProgress"></div>
-
-          <!-- Step 0 -->
-          <div class="concept-step-node active" id="conceptTl0">
-            <div class="concept-step-dot">01</div>
-            <span class="concept-step-time">T+00</span>
-            <span class="concept-step-label">COMMAND CREATED</span>
-          </div>
-
-          <!-- Step 1 -->
-          <div class="concept-step-node" id="conceptTl1">
-            <div class="concept-step-dot">02</div>
-            <span class="concept-step-time">T+02</span>
-            <span class="concept-step-label">GO ALERT</span>
-          </div>
-
-          <!-- Step 2 -->
-          <div class="concept-step-node" id="conceptTl2">
-            <div class="concept-step-dot">03</div>
-            <span class="concept-step-time">T+05</span>
-            <span class="concept-step-label">TEAM ACCEPTED</span>
-          </div>
-
-          <!-- Step 3 -->
-          <div class="concept-step-node" id="conceptTl3">
-            <div class="concept-step-dot">04</div>
-            <span class="concept-step-time">T+15</span>
-            <span class="concept-step-label">EN ROUTE</span>
-          </div>
-
-          <!-- Step 4 -->
-          <div class="concept-step-node" id="conceptTl4">
-            <div class="concept-step-dot">05</div>
-            <span class="concept-step-time">T+45</span>
-            <span class="concept-step-label">ARRIVED</span>
-          </div>
-
-          <!-- Step 5 -->
-          <div class="concept-step-node" id="conceptTl5">
-            <div class="concept-step-dot">06</div>
-            <span class="concept-step-time">T+60</span>
-            <span class="concept-step-label">RESCUE COMPLETE</span>
-          </div>
-        </div>
-      </div>
-
-    </section>
-
-    <!-- 2-COLUMN MAIN GRID -->
-    <div class="watch-main-grid">
-
-      <!-- LEFT COLUMN -->
-      <div class="watch-col">
-
-        <!-- 1. WEARABLE HARDWARE CARD -->
-        <section class="rw-card">
-          <div class="rw-card-header">
-            <span class="rw-card-header-icon">🔧</span>
-            <span>WEARABLE HARDWARE</span>
-          </div>
-          <div class="hw-rows-list">
-            
-            <!-- Row 1: GPS/GNSS -->
-            <div class="hw-row-item">
-              <div class="hw-icon-box hw-icon-gps">📍</div>
-              <div>
-                <div class="hw-col-title">GPS/GNSS module</div>
-                <div class="hw-col-model">u-blox NEO-M9N</div>
               </div>
-              <div class="hw-col-desc">Member's own live location</div>
-              <div class="hw-col-status">● ACTIVE</div>
-            </div>
 
-            <!-- Row 2: BLE/LoRa -->
-            <div class="hw-row-item">
-              <div class="hw-icon-box hw-icon-lora">🔬</div>
-              <div>
-                <div class="hw-col-title">BLE/LoRa receiver</div>
-                <div class="hw-col-model">RFM95 / nRF52 SoC</div>
-              </div>
-              <div class="hw-col-desc">Receives site-wide broadcast — no per-device unicast, scales to 500+</div>
-              <div class="hw-col-status">● ACTIVE</div>
-            </div>
-
-            <!-- Row 3: Display -->
-            <div class="hw-row-item">
-              <div class="hw-icon-box hw-icon-display">🖥️</div>
-              <div>
-                <div class="hw-col-title">Display</div>
-                <div class="hw-col-model">1.3" OLED (low-power)</div>
-              </div>
-              <div class="hw-col-desc">Distance + compass + HOLD/GO status</div>
-              <div class="hw-col-status">● ACTIVE</div>
-            </div>
-
-            <!-- Row 4: Haptic -->
-            <div class="hw-row-item">
-              <div class="hw-icon-box hw-icon-haptic">📳</div>
-              <div>
-                <div class="hw-col-title">Haptic motor</div>
-                <div class="hw-col-model">Standard vibration motor</div>
-              </div>
-              <div class="hw-col-desc">Silent GO alert — audible alerts unreliable in loud disaster zones</div>
-              <div class="hw-col-status">● ACTIVE</div>
-            </div>
-
-            <!-- Row 5: Battery -->
-            <div class="hw-row-item">
-              <div class="hw-icon-box hw-icon-battery">🔋</div>
-              <div>
-                <div class="hw-col-title">Battery + solar patch</div>
-                <div class="hw-col-model">Li-ion + BMS (see Step 3/4)</div>
-              </div>
-              <div class="hw-col-desc">Field-duration power</div>
-              <div class="hw-col-status">● ACTIVE</div>
-            </div>
-
-          </div>
-        </section>
-
-        <!-- 2. HARDWARE & BRIDGE STATUS CARD -->
-        <section class="rw-card">
-          <div class="rw-card-header">
-            <span class="rw-card-header-icon">📱</span>
-            <span>HARDWARE &amp; BRIDGE STATUS</span>
-          </div>
-          <div class="status-cards-grid">
-
-            <!-- Box 1: Android Bridge -->
-            <div class="status-box">
-              <div class="status-box-icon">📱</div>
-              <div class="status-box-content">
-                <span class="status-box-label">ANDROID BRIDGE</span>
-                <span class="status-box-val" id="statBridgeVal">● ONLINE</span>
-                <span class="status-box-sub" id="statBridgeSub">Connected</span>
+              <!-- Hover HUD -->
+              <div class="watch-hover-hud">
+                <span><strong>Device:</strong> Wave Call Plus</span>
+                <span><strong>Chassis:</strong> Rectangular OLED</span>
+                <span><strong>Status:</strong> Live State Synchronized</span>
               </div>
             </div>
 
-            <!-- Box 2: Bluetooth -->
-            <div class="status-box">
-              <div class="status-box-icon">ᛒ</div>
-              <div class="status-box-content">
-                <span class="status-box-label">BLUETOOTH</span>
-                <span class="status-box-val" id="statBleVal">● ENABLED</span>
-                <span class="status-box-sub" id="statBleSub">Adapter active</span>
+            <!-- 3. RIGHT COLUMN: SPATIAL TACTICAL RESCUE MAP (LIVE LOCATION CONCEPT) -->
+            <div class="concept-col-card">
+              <div class="col-card-title">
+                <span>🗺️</span> <span>Tactical Rescue Map</span>
               </div>
-            </div>
 
-            <!-- Box 3: Wave Call Plus -->
-            <div class="status-box">
-              <div class="status-box-icon" style="color: #0d9488; background: #ccfbf1;">⌚</div>
-              <div class="status-box-content">
-                <span class="status-box-label">WAVE CALL PLUS</span>
-                <span class="status-box-val" id="statWatchVal">● CONNECTED</span>
-                <span class="status-box-sub" id="statWatchSub">Signal strong</span>
+              <div class="tactical-map-wrap">
+                <span class="map-badge-overlay" id="conceptMapLocationBadge">SIMULATED LOCATION</span>
+                <svg class="tactical-map-svg" viewBox="0 0 280 250" preserveAspectRatio="none">
+                  <!-- Grid background -->
+                  <defs>
+                    <pattern id="gridPattern" width="20" height="20" patternUnits="userSpaceOnUse">
+                      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#bfdbfe" stroke-width="0.75"></path>
+                    </pattern>
+                  </defs>
+                  <rect width="100%" height="100%" fill="url(#gridPattern)"></rect>
+
+                  <!-- Topographic contour paths -->
+                  <path d="M0,60 Q80,20 160,80 T280,40" fill="none" stroke="#93c5fd" stroke-width="1.2" opacity="0.6"></path>
+                  <path d="M0,140 Q100,100 180,160 T280,120" fill="none" stroke="#93c5fd" stroke-width="1.2" opacity="0.6"></path>
+                  <path d="M0,200 Q120,170 200,220 T280,190" fill="none" stroke="#93c5fd" stroke-width="1.2" opacity="0.6"></path>
+
+                  <!-- Full Planned Route (Dashed) -->
+                  <line x1="50" y1="200" x2="230" y2="55" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="4,4" id="conceptMapRouteLine"></line>
+
+                  <!-- Active Traversed Path (Solid blue) -->
+                  <line x1="50" y1="200" x2="50" y2="200" stroke="#2563eb" stroke-width="3" id="conceptMapActivePath"></line>
+
+                  <!-- Survivor Target Marker (Red) -->
+                  <g id="conceptMapTargetMarker">
+                    <circle cx="230" cy="55" r="14" fill="none" stroke="#ef4444" stroke-width="1.5" opacity="0.6">
+                      <animate attributeName="r" values="10;18;10" dur="2s" repeatCount="indefinite" />
+                      <animate attributeName="opacity" values="0.8;0.2;0.8" dur="2s" repeatCount="indefinite" />
+                    </circle>
+                    <circle cx="230" cy="55" r="6" fill="#ef4444"></circle>
+                    <text x="230" y="36" fill="#dc2626" font-size="9" font-weight="bold" text-anchor="middle" id="conceptMapTargetLabel">SURVIVOR</text>
+                  </g>
+
+                  <!-- Rescue Team Marker (Blue) -->
+                  <g id="conceptMapTeamGroup">
+                    <circle cx="50" cy="200" r="10" fill="rgba(37, 99, 235, 0.3)" id="conceptMapTeamPulse">
+                      <animate attributeName="r" values="6;14;6" dur="1.5s" repeatCount="indefinite" />
+                    </circle>
+                    <circle cx="50" cy="200" r="5.5" fill="#2563eb" id="conceptMapTeamMarker"></circle>
+                    <text x="50" y="222" fill="#1d4ed8" font-size="9" font-weight="bold" text-anchor="middle" id="conceptMapTeamLabel">TEAM</text>
+                  </g>
+                </svg>
               </div>
-            </div>
 
-            <!-- Box 4: GPS -->
-            <div class="status-box">
-              <div class="status-box-icon">📍</div>
-              <div class="status-box-content">
-                <span class="status-box-label">GPS</span>
-                <span class="status-box-val" id="statGpsVal">● AVAILABLE</span>
-                <span class="status-box-sub" id="statGpsSub">Location active</span>
-              </div>
-            </div>
-
-            <!-- Box 5: Watch Protocol -->
-            <div class="status-box">
-              <div class="status-box-icon">🛡️</div>
-              <div class="status-box-content">
-                <span class="status-box-label">WATCH PROTOCOL</span>
-                <span class="status-box-val" id="statProtocolVal">● DETECTED</span>
-                <span class="status-box-sub" id="statProtocolSub">BLE services found</span>
-              </div>
-            </div>
-
-            <!-- Box 6: Last Sync -->
-            <div class="status-box">
-              <div class="status-box-icon">🔄</div>
-              <div class="status-box-content">
-                <span class="status-box-label">LAST SYNC</span>
-                <span class="status-box-val" id="statSyncTime" style="color: #2563eb; font-size: 14px; font-family: var(--font-mono, monospace);">23:34:05</span>
-                <span class="status-box-sub" id="statSyncDate">21 Aug 2026</span>
+              <!-- Telemetry Readout Box -->
+              <div class="map-telemetry-readout">
+                <div class="telemetry-item">
+                  <span class="telemetry-item-label">Distance to Target</span>
+                  <div class="telemetry-item-val" id="conceptTelemDist" style="color: #2563eb;">—</div>
+                </div>
+                <div class="telemetry-item">
+                  <span class="telemetry-item-label">Estimated ETA</span>
+                  <div class="telemetry-item-val" id="conceptTelemEta">—</div>
+                </div>
+                <div class="telemetry-item">
+                  <span class="telemetry-item-label">Vector Heading</span>
+                  <div class="telemetry-item-val" id="conceptTelemBearing">—</div>
+                </div>
+                <div class="telemetry-item">
+                  <span class="telemetry-item-label">Target Callsign</span>
+                  <div class="telemetry-item-val" id="conceptTelemTarget">—</div>
+                </div>
               </div>
             </div>
 
           </div>
+
+          <!-- 4. BOTTOM: 4D OPERATION TIMELINE -->
+          <div class="concept-timeline-wrap">
+            <div class="concept-timeline-header">
+              <span class="concept-timeline-title" id="conceptTimelineTitle">📊 4D Operation Timeline (Simulated Timeline)</span>
+              <span class="concept-timeline-disclaimer" id="conceptTimelineDisclaimer">Live operation events synchronized with backend state</span>
+            </div>
+
+            <div class="concept-timeline-track">
+              <div class="concept-track-progress" id="conceptTrackProgress"></div>
+
+              <!-- Step 0 -->
+              <div class="concept-step-node active" id="conceptTl0">
+                <div class="concept-step-dot">01</div>
+                <span class="concept-step-time" id="conceptTlTime0">T+00</span>
+                <span class="concept-step-label" id="conceptTlLabel0">COMMAND CREATED</span>
+              </div>
+
+              <!-- Step 1 -->
+              <div class="concept-step-node" id="conceptTl1">
+                <div class="concept-step-dot">02</div>
+                <span class="concept-step-time" id="conceptTlTime1">T+02</span>
+                <span class="concept-step-label" id="conceptTlLabel1">GO ALERT</span>
+              </div>
+
+              <!-- Step 2 -->
+              <div class="concept-step-node" id="conceptTl2">
+                <div class="concept-step-dot">03</div>
+                <span class="concept-step-time" id="conceptTlTime2">T+05</span>
+                <span class="concept-step-label" id="conceptTlLabel2">TEAM ACCEPTED</span>
+              </div>
+
+              <!-- Step 3 -->
+              <div class="concept-step-node" id="conceptTl3">
+                <div class="concept-step-dot">04</div>
+                <span class="concept-step-time" id="conceptTlTime3">T+15</span>
+                <span class="concept-step-label" id="conceptTlLabel3">EN ROUTE</span>
+              </div>
+
+              <!-- Step 4 -->
+              <div class="concept-step-node" id="conceptTl4">
+                <div class="concept-step-dot">05</div>
+                <span class="concept-step-time" id="conceptTlTime4">T+45</span>
+                <span class="concept-step-label" id="conceptTlLabel4">ARRIVED</span>
+              </div>
+
+              <!-- Step 5 -->
+              <div class="concept-step-node" id="conceptTl5">
+                <div class="concept-step-dot">06</div>
+                <span class="concept-step-time" id="conceptTlTime5">T+60</span>
+                <span class="concept-step-label" id="conceptTlLabel5">RESCUE COMPLETE</span>
+              </div>
+            </div>
+          </div>
+
         </section>
 
       </div>
+    </div>
 
-      <!-- RIGHT COLUMN -->
-      <div class="watch-col">
-
-        <!-- 3. LIVE WATCH PREVIEW CARD -->
-        <section class="rw-card">
-          <div class="rw-card-header">
-            <span class="rw-card-header-icon">📱</span>
-            <span>LIVE WATCH PREVIEW</span>
-          </div>
-
-          <!-- Preview / Assigned Member Selector -->
-          <div class="preview-member-bar">
-            <span class="preview-member-label" id="watchMemberLabel">Assigned member:</span>
-            <select class="preview-member-select" id="watchMemberSelect">
-              <option value="ALPHA-M001">Rescue Team Alpha - Alpha Member 1</option>
-              <option value="ALPHA-M002">Rescue Team Alpha - Alpha Member 2</option>
-              <option value="BRAVO-M001">Rescue Team Bravo - Bravo Member 1</option>
-              <option value="BRAVO-M002">Rescue Team Bravo - Bravo Member 2</option>
-            </select>
-          </div>
-
-          <div style="text-align: center; margin-bottom: 8px;">
-            <span class="watch-state-tag" id="watchStateTag" style="font-size: 10px; font-weight: 800; letter-spacing: 0.8px; color: #64748b; text-transform: uppercase;">STANDBY</span>
-          </div>
-
-          <!-- Circular GO Display -->
-          <div class="watch-circle-screen" id="watchCircleScreen">
-            <div class="watch-sphere-icon" id="watchSphereIcon"></div>
-            <div class="watch-go-text" id="watchGoText">STANDBY</div>
-            <div class="watch-sub-bearing" id="watchSubBearing">Awaiting Assignment</div>
-            <div class="watch-delivery-badge" id="watchDeliveryBadge" style="font-size: 10px; font-weight: 700; margin-top: 4px; color: #64748b; text-transform: uppercase;">AWAITING ASSIGNMENT</div>
-          </div>
-
-          <!-- Minimal Useful Information Strip (Phase 1.1) -->
-          <div class="watch-info-strip" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 12px 0; padding: 10px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; font-size: 11px; text-align: center;">
-            <div>
-              <span style="color: #64748b; font-size: 9px; font-weight: 700; display: block; text-transform: uppercase;">Scenario</span>
-              <strong id="watchInfoScenario" style="color: #0f172a; font-weight: 700;">Landslide</strong>
+    <!-- ============================================================ -->
+    <!-- VIEW C: LIVE RESCUE FLOW (OPERATIONAL HARDWARE PIPELINE)     -->
+    <!-- ============================================================ -->
+    <div class="watch-view-container is-hidden" id="viewLiveRescueFlow" role="tabpanel" aria-labelledby="btnViewLiveRescueFlow">
+      <div class="lrf-container">
+        
+        <section class="lrf-section" aria-label="Live Smartwatch Rescue Flow Operational Dashboard">
+          
+          <!-- Header Bar -->
+          <div class="lrf-header">
+            <div class="lrf-title-group">
+              <div class="lrf-icon-badge">🚨</div>
+              <div>
+                <span class="lrf-title">LIVE RESCUE FLOW</span>
+                <span class="lrf-subtitle">Real-Time Commander ➔ Backend ➔ Bridge ➔ Physical Watch</span>
+              </div>
             </div>
-            <div>
-              <span style="color: #64748b; font-size: 9px; font-weight: 700; display: block; text-transform: uppercase;">Priority</span>
-              <strong id="watchInfoPriority" style="color: #ef4444; font-weight: 700;">HIGH</strong>
-            </div>
-            <div>
-              <span style="color: #64748b; font-size: 9px; font-weight: 700; display: block; text-transform: uppercase;">Command</span>
-              <strong id="watchInfoCommand" style="color: #2563eb; font-weight: 700;">GO</strong>
-            </div>
-            <div>
-              <span style="color: #64748b; font-size: 9px; font-weight: 700; display: block; text-transform: uppercase;">Assignment</span>
-              <strong id="watchInfoAssignment" style="color: #16a34a; font-weight: 700;">Active</strong>
+
+            <!-- High-Level Hardware & Backend Status Bar -->
+            <div class="lrf-status-bar">
+              <div class="lrf-status-pill success" id="lrfStatBackend">
+                <span class="lrf-status-dot pulse"></span> BACKEND ● CONNECTED
+              </div>
+              <div class="lrf-status-pill online" id="lrfStatCommander">
+                <span class="lrf-status-dot pulse"></span> COMMANDER ● READY
+              </div>
+              <div class="lrf-status-pill success" id="lrfStatBridge">
+                <span class="lrf-status-dot pulse"></span> BRIDGE ● ONLINE
+              </div>
+              <div class="lrf-status-pill success" id="lrfStatBluetooth">
+                <span class="lrf-status-dot pulse"></span> BLUETOOTH ● CONNECTED
+              </div>
+              <div class="lrf-status-pill success" id="lrfStatWatch">
+                <span class="lrf-status-dot pulse"></span> WATCH ● CONNECTED
+              </div>
             </div>
           </div>
 
-          <!-- Minimal Compass Display -->
-          <div class="watch-compass-wrap" id="watchCompassWrap">
-            <span class="compass-label-n">N</span>
-            <span class="compass-label-s">S</span>
-            <span class="compass-label-e">E</span>
-            <span class="compass-label-w">W</span>
-            <div class="compass-line"></div>
-            
-            <div class="compass-node-target" id="compassTargetNode">
-              <span class="compass-target-label" id="compassTargetLabel">V3</span>
-              <div class="compass-target-dot"></div>
+          <!-- 3-Column Operational Grid -->
+          <div class="lrf-grid">
+
+            <!-- 1. LEFT COLUMN: LOGICAL ASSIGNMENT & PHYSICAL ENDPOINT -->
+            <div style="display: flex; flex-direction: column; gap: 16px;">
+              
+              <!-- Logical Assignment Card -->
+              <div class="lrf-card">
+                <div class="lrf-card-title">
+                  <span>🎖️ LOGICAL ASSIGNMENT</span>
+                  <span style="font-size: 10px; color: #2563eb; font-weight: 700;">COMMANDER</span>
+                </div>
+                <div class="lrf-details-box">
+                  <div class="lrf-row">
+                    <span class="lrf-label">Team:</span>
+                    <span class="lrf-val" id="lrfValTeam">Rescue Team Alpha</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">Member:</span>
+                    <span class="lrf-val" id="lrfValMember">Alpha Member 1</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">Operation ID:</span>
+                    <span class="lrf-val" id="lrfValOpId">—</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">Target:</span>
+                    <span class="lrf-val" id="lrfValTarget">—</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">Priority:</span>
+                    <span class="lrf-val" id="lrfValPriority">—</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">Command:</span>
+                    <span class="lrf-val cmd-go" id="lrfValCommand">STANDBY</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Physical Hardware Endpoint Card -->
+              <div class="lrf-card">
+                <div class="lrf-card-title">
+                  <span>⌚ PHYSICAL ENDPOINT</span>
+                  <span style="font-size: 10px; color: #15803d; font-weight: 700;">HARDWARE</span>
+                </div>
+                <div class="lrf-details-box">
+                  <div class="lrf-row">
+                    <span class="lrf-label">Device:</span>
+                    <span class="lrf-val highlight" id="lrfValHwDevice">Wave Call Plus</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">Device ID:</span>
+                    <span class="lrf-val" id="lrfValHwId">CALLPLUS_7F1B</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">MAC Address:</span>
+                    <span class="lrf-val" id="lrfValHwMac">CB:4E:FD:EE:7F:1B</span>
+                  </div>
+                  <div class="lrf-row">
+                    <span class="lrf-label">Bluetooth:</span>
+                    <span class="lrf-val" id="lrfValHwBtState" style="color: #15803d;">CONNECTED (GATT)</span>
+                  </div>
+                </div>
+                <div class="lrf-hw-note">
+                  💡 <strong>Dynamic Hardware Routing:</strong> Commander selects the logical team/member. The backend routes the command to the currently connected active physical watch on your hand.
+                </div>
+              </div>
+
             </div>
 
-            <div class="compass-node-you">
-              <div class="compass-you-dot"></div>
-              <span class="compass-you-label">You</span>
+            <!-- 2. CENTER COLUMN: LIVE COMMAND PIPELINE -->
+            <div class="lrf-card">
+              <div class="lrf-card-title">
+                <span>📡 LIVE COMMAND PIPELINE</span>
+                <span style="font-size: 10px; color: #64748b; font-weight: 600;" id="lrfBannerTimestamp">LIVE</span>
+              </div>
+
+              <div class="lrf-pipeline-wrap">
+                <!-- 1. Commander -->
+                <div class="lrf-pipe-node active" id="lrfPipeCommander">
+                  <div class="lrf-pipe-icon">🎖️</div>
+                  <div class="lrf-pipe-info">
+                    <div class="lrf-pipe-title">1. Commander Console</div>
+                    <div class="lrf-pipe-status" id="lrfPipeCommanderStatus">Assignment created</div>
+                  </div>
+                  <div class="lrf-pipe-time" id="lrfPipeCommanderTime">READY</div>
+                </div>
+
+                <div class="lrf-pipe-connector" id="lrfConn1"></div>
+
+                <!-- 2. Backend -->
+                <div class="lrf-pipe-node" id="lrfPipeBackend">
+                  <div class="lrf-pipe-icon">🌐</div>
+                  <div class="lrf-pipe-info">
+                    <div class="lrf-pipe-title">2. RidgeWatch Backend</div>
+                    <div class="lrf-pipe-status" id="lrfPipeBackendStatus">Command routed to BLE Gateway</div>
+                  </div>
+                  <div class="lrf-pipe-time" id="lrfPipeBackendTime">SYNC</div>
+                </div>
+
+                <div class="lrf-pipe-connector" id="lrfConn2"></div>
+
+                <!-- 3. Android Companion Bridge -->
+                <div class="lrf-pipe-node" id="lrfPipeBridge">
+                  <div class="lrf-pipe-icon">📲</div>
+                  <div class="lrf-pipe-info">
+                    <div class="lrf-pipe-title">3. Android Companion Bridge</div>
+                    <div class="lrf-pipe-status" id="lrfPipeBridgeStatus">BLE Gateway mirror</div>
+                  </div>
+                  <div class="lrf-pipe-time" id="lrfPipeBridgeTime">GATT</div>
+                </div>
+
+                <div class="lrf-pipe-connector" id="lrfConn3"></div>
+
+                <!-- 4. Bluetooth -->
+                <div class="lrf-pipe-node" id="lrfPipeBluetooth">
+                  <div class="lrf-pipe-icon">📶</div>
+                  <div class="lrf-pipe-info">
+                    <div class="lrf-pipe-title">4. Bluetooth Transmission</div>
+                    <div class="lrf-pipe-status" id="lrfPipeBluetoothStatus">BLE Notification payload pushed</div>
+                  </div>
+                  <div class="lrf-pipe-time" id="lrfPipeBluetoothTime">RF</div>
+                </div>
+
+                <div class="lrf-pipe-connector" id="lrfConn4"></div>
+
+                <!-- 5. Physical Watch -->
+                <div class="lrf-pipe-node" id="lrfPipeWatch">
+                  <div class="lrf-pipe-icon">⌚</div>
+                  <div class="lrf-pipe-info">
+                    <div class="lrf-pipe-title">5. Wave Call Plus (Physical Watch)</div>
+                    <div class="lrf-pipe-status" id="lrfPipeWatchStatus">Hardware endpoint active on wrist</div>
+                  </div>
+                  <div class="lrf-pipe-time" id="lrfPipeWatchTime">RX</div>
+                </div>
+
+                <div class="lrf-pipe-connector" id="lrfConn5"></div>
+
+                <!-- 6. Display / Execution -->
+                <div class="lrf-pipe-node" id="lrfPipeDisplay">
+                  <div class="lrf-pipe-icon">🚨</div>
+                  <div class="lrf-pipe-info">
+                    <div class="lrf-pipe-title">6. GO Command Displayed</div>
+                    <div class="lrf-pipe-status" id="lrfPipeDisplayStatus">Hardware command active</div>
+                  </div>
+                  <div class="lrf-pipe-time" id="lrfPipeDisplayTime">OLED</div>
+                </div>
+              </div>
+
+              <!-- Live Command Status Banner -->
+              <div class="lrf-cmd-banner" id="lrfBannerStatus">
+                STATUS: STANDBY — Awaiting rescue assignment from Commander Console
+              </div>
             </div>
+
+            <!-- 3. RIGHT COLUMN: WATCH MONITOR & LOCATION TELEMETRY -->
+            <div style="display: flex; flex-direction: column; gap: 16px;">
+              
+              <!-- Physical Watch Monitor -->
+              <div class="lrf-card">
+                <div class="lrf-card-title">
+                  <span>⌚ WATCH MONITOR</span>
+                  <span style="font-size: 10px; color: #1d4ed8; font-weight: 700;">LIVE HARDWARE</span>
+                </div>
+                <div class="lrf-watch-monitor-stage">
+                  <div class="lrf-mini-watch-frame">
+                    <div class="lrf-mini-screen">
+                      <div class="lrf-mini-header">
+                        <span id="lrfMonitorTime">--:--</span>
+                        <span>94% 🔋</span>
+                      </div>
+                      <div class="lrf-mini-body">
+                        <div class="lrf-mini-big-cmd" id="lrfMonitorBigCmd">STANDBY</div>
+                        <div class="lrf-mini-target" id="lrfMonitorTarget">Awaiting Assignment</div>
+                        <div class="lrf-mini-sub" id="lrfMonitorSub">Listening on rescue channel</div>
+                      </div>
+                      <div class="lrf-mini-footer">
+                        <span>WAVE CALL PLUS</span>
+                        <span>RIDGEWATCH</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Real-Time Rescuer Location Readout -->
+              <div class="lrf-card">
+                <div class="lrf-card-title">
+                  <span>🗺️ LOCATION & NAVIGATION</span>
+                  <span style="font-size: 10px; color: #64748b; font-weight: 600;">GNSS / TELEMETRY</span>
+                </div>
+                <div class="lrf-loc-grid">
+                  <div class="lrf-loc-item">
+                    <div class="lrf-loc-item-label">Rescuer GPS</div>
+                    <div class="lrf-loc-item-val" id="lrfLocRescuer">GPS DATA WAITING</div>
+                  </div>
+                  <div class="lrf-loc-item">
+                    <div class="lrf-loc-item-label">Target GPS</div>
+                    <div class="lrf-loc-item-val" id="lrfLocTarget">—</div>
+                  </div>
+                  <div class="lrf-loc-item">
+                    <div class="lrf-loc-item-label">Distance to Target</div>
+                    <div class="lrf-loc-item-val" id="lrfLocDist" style="color: #2563eb;">—</div>
+                  </div>
+                  <div class="lrf-loc-item">
+                    <div class="lrf-loc-item-label">Vector Heading</div>
+                    <div class="lrf-loc-item-val" id="lrfLocHeading">—</div>
+                  </div>
+                  <div class="lrf-loc-item">
+                    <div class="lrf-loc-item-label">Estimated ETA</div>
+                    <div class="lrf-loc-item-val" id="lrfLocEta">—</div>
+                  </div>
+                  <div class="lrf-loc-item">
+                    <div class="lrf-loc-item-label">Last GPS Update</div>
+                    <div class="lrf-loc-item-val" id="lrfLocLastGps">—</div>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+
           </div>
+
         </section>
 
-        <!-- 4. CURRENT RESCUE LOCATION CARD -->
-        <section class="rw-card">
-          <div class="rw-card-header">
-            <span>CURRENT RESCUE LOCATION</span>
-          </div>
-          <div class="rescue-location-split">
-            
-            <!-- Left Parameter Details -->
-            <div class="rescue-params-col">
-              <div class="loc-param-group">
-                <div class="loc-param-label">Latitude</div>
-                <div class="loc-param-val" id="locValLat">12.9798° N</div>
-              </div>
-              <div class="loc-param-group">
-                <div class="loc-param-label">Longitude</div>
-                <div class="loc-param-val" id="locValLon">77.5901° E</div>
-              </div>
-              <div class="loc-param-group">
-                <div class="loc-param-label">Location Label</div>
-                <div class="loc-param-val" id="locValLabel" style="font-size: 11.5px; color: #334155;">Landslide Zone - Sector 7</div>
-              </div>
-              <div class="loc-param-group">
-                <div class="loc-param-label">Distance (You → Target)</div>
-                <div class="loc-param-dist" id="locValDist">35 m North</div>
-              </div>
-            </div>
-
-            <!-- Right Vector Mini Map -->
-            <div class="mini-map-container" id="miniMapContainer">
-              <svg class="mini-map-svg" viewBox="0 0 200 120" preserveAspectRatio="xMidYMid slice">
-                <path d="M0,40 Q50,20 100,60 T200,40 L200,120 L0,120 Z" fill="#dcf2e3" opacity="0.6"></path>
-                <path d="M0,70 Q70,50 140,90 T200,80 L200,120 L0,120 Z" fill="#c3e8cd" opacity="0.7"></path>
-                <!-- Dotted bearing path -->
-                <line x1="150" y1="90" x2="150" y2="35" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="3,3"></line>
-                <!-- Member Marker (You) -->
-                <circle cx="150" cy="90" r="4.5" fill="#2563eb"></circle>
-                <!-- Target Marker (Ring + Red center) -->
-                <circle cx="150" cy="35" r="7" fill="none" stroke="#ef4444" stroke-width="2"></circle>
-                <circle cx="150" cy="35" r="2.5" fill="#ef4444"></circle>
-              </svg>
-              <div class="map-zoom-controls">
-                <button type="button" class="map-zoom-btn" title="Zoom in">+</button>
-                <button type="button" class="map-zoom-btn" title="Zoom out">−</button>
-              </div>
-              <button type="button" class="map-target-btn" title="Center location">🎯</button>
-            </div>
-
-          </div>
-        </section>
-
       </div>
-
     </div>
 
-    <!-- 5. RESCUE OPERATION TIMELINE CARD (FULL WIDTH) -->
-    <section class="rw-card">
-      <div class="rw-card-header">
-        <span class="rw-card-header-icon">📊</span>
-        <span>RESCUE OPERATION TIMELINE</span>
-      </div>
-
-      <div class="timeline-track-wrap">
-        <div class="timeline-track-line"></div>
-        <div class="timeline-track-line-progress" id="timelineTrackProgress"></div>
-
-        <!-- Step 1: Received -->
-        <div class="timeline-node completed" id="tlNode1">
-          <div class="timeline-circle">✓</div>
-          <div class="timeline-node-title">COMMAND RECEIVED</div>
-          <div class="timeline-node-time" id="tlTime1">23:31:12</div>
-        </div>
-
-        <!-- Step 2: Accepted -->
-        <div class="timeline-node completed" id="tlNode2">
-          <div class="timeline-circle">✓</div>
-          <div class="timeline-node-title">COMMAND ACCEPTED</div>
-          <div class="timeline-node-time" id="tlTime2">23:31:35</div>
-        </div>
-
-        <!-- Step 3: En Route -->
-        <div class="timeline-node active" id="tlNode3">
-          <div class="timeline-circle">●</div>
-          <div class="timeline-node-title">EN ROUTE</div>
-          <div class="timeline-node-time" id="tlTime3">23:32:48</div>
-        </div>
-
-        <!-- Step 4: Arrived -->
-        <div class="timeline-node" id="tlNode4">
-          <div class="timeline-circle">○</div>
-          <div class="timeline-node-title">ARRIVED</div>
-          <div class="timeline-node-time" id="tlTime4">--:--:--</div>
-        </div>
-
-        <!-- Step 5: Rescued -->
-        <div class="timeline-node" id="tlNode5">
-          <div class="timeline-circle">○</div>
-          <div class="timeline-node-title">RESCUED</div>
-          <div class="timeline-node-time" id="tlTime5">--:--:--</div>
-        </div>
-
-      </div>
-    </section>
-
-=======
-  <div class="main-content watch-console">
-
-  <!-- ============================================================ -->
-  <!-- HEADER / CONTROL BAR                                          -->
-  <!-- ============================================================ -->
-  <header class="topbar">
-    <div class="site-tag">
-      <span class="site-tag-label">VIEW</span>
-      <span class="site-tag-value">Wearable · Real Smartwatch &amp; Live Indication Console</span>
-    </div>
-    <div class="topbar-right">
-      <a href="bridge.html" class="topbar-link" style="color: var(--accent-ice); margin-right: 1rem; text-decoration: none; font-size: 0.85rem; font-weight: 500;">📲 Open Phone Bridge</a>
-      <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
-    </div>
-  </header>
-
-  <!-- ============================================================ -->
-  <!-- MAIN LAYOUT                                                   -->
-  <!-- ============================================================ -->
-
-  <main class="watch-layout" style="padding: 1.5rem;">
-    <!-- Registered Smartwatch Hardware Inventory -->
-    <section class="watch-devices-grid" id="watchDevicesGrid">
-      <!-- Injected dynamically: T800Ultra and Wave Call Plus cards -->
-      <div class="watch-device-card" id="cardT800">
-        <div class="dev-header">
-          <span class="dev-title">⌚ T800 Ultra</span>
-          <span class="dev-badge badge-disconnected" id="badgeT800">STANDBY</span>
-        </div>
-        <div style="font-size: 0.8rem; color: var(--ink-dim, #94a3b8); line-height: 1.5;">
-          <div><strong>MAC:</strong> <code>70:20:33:14:11:66</code> | <strong>FW:</strong> V18170</div>
-          <div><strong>Assigned Team:</strong> Rescue Team Alpha (RESCUE-1)</div>
-          <div><strong>Transport:</strong> Android Companion BLE / Notification Mirroring</div>
-          <div><strong>Location:</strong> <span style="color: #38bdf8;">PHONE_GPS</span> (High Precision GNSS)</div>
-        </div>
-      </div>
-
-      <div class="watch-device-card" id="cardCallPlus">
-        <div class="dev-header">
-          <span class="dev-title">⌚ Wave Call Plus (CALLPLUS_7F1B)</span>
-          <span class="dev-badge badge-disconnected" id="badgeCallPlus">STANDBY</span>
-        </div>
-        <div style="font-size: 0.8rem; color: var(--ink-dim, #94a3b8); line-height: 1.5;">
-          <div><strong>MAC:</strong> <code>CB:4E:FD:EE:7F:1B</code> | <strong>SW:</strong> 6.4.3582.28</div>
-          <div><strong>Assigned Team:</strong> Rescue Team Bravo (RESCUE-2)</div>
-          <div><strong>Transport:</strong> Android Companion BLE / PPG Heart Rate Sync</div>
-          <div><strong>Location:</strong> <span style="color: #38bdf8;">PHONE_GPS</span> (High Precision GNSS)</div>
-        </div>
-      </div>
-    </section>
-
-    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;">
-      <!-- Live Watch Preview Panel -->
-      <section class="panel watch-preview-panel">
-        <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center;">
-          <h2>📱 Live Smartwatch Screen</h2>
-          <label style="font-size: 0.85rem;">Target Watch: 
-            <select id="watchDeviceSelect" style="padding: 4px 8px; background: var(--bg, #0f172a); color: var(--ink, #fff); border: 1px solid var(--border, #334155); border-radius: 4px;">
-              <option value="DEV-WEARABLE-T800">T800 Ultra (Team Alpha)</option>
-              <option value="DEV-WEARABLE-CALLPLUS">Wave Call Plus (Team Bravo)</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="watch-screen" id="watchScreen">
-          <div id="watchMissionBadgeWrap" hidden><span class="watch-mission-badge" id="watchMissionBadge">HIGH PRIORITY</span></div>
-          <div class="watch-status-icon" id="watchIcon">⏸</div>
-          <div class="watch-status-label" id="watchStatusLabel">STANDBY</div>
-          <div class="watch-detail" id="watchDetail">Waiting for Commander assignment.</div>
-        </div>
-
-        <div class="watch-action-bar" id="watchActionBar" hidden>
-          <button class="watch-btn watch-btn-route" id="btnEnRoute">🏃 En Route</button>
-          <button class="watch-btn watch-btn-arrive" id="btnArrive">📍 Arrived</button>
-          <button class="watch-btn watch-btn-rescue" id="btnRescue">✅ Rescued</button>
-        </div>
-
-        <div class="watch-minimap-wrap" id="watchMinimapWrap" hidden>
-          <svg id="watchMinimap" viewBox="0 0 200 200" class="watch-minimap-svg"></svg>
-        </div>
-      </section>
-
-      <!-- Hardware Specs & Protocols Panel -->
-      <section class="panel watch-hardware-panel">
-        <div class="panel-head"><h2>🔧 Wearable Integration &amp; GATT Profile</h2></div>
-        <table class="watch-hw-table">
-          <tr><td>🎯 Architecture</td><td><strong>Isolated Extension Layer</strong> — Disconnected watch NEVER fails Commander</td></tr>
-          <tr><td>📡 Bluetooth BLE</td><td>GATT Services (0x1800 Generic, 0x180A Info, 0xFEE7/0xFEA0 Push)</td></tr>
-          <tr><td>📲 Companion Bridge</td><td>Android Web Bluetooth + Notification Mirroring Relay</td></tr>
-          <tr><td>📍 GNSS Location</td><td>Phone GPS High Precision (Honest tag: <code>PHONE_GPS</code>)</td></tr>
-          <tr><td>💓 Biometrics</td><td>Optical PPG Heart Rate / SpO2 Monitoring (0x180D)</td></tr>
-          <tr><td>📳 Haptic Motor</td><td>Vibration Pulse Alert on GO Assignment</td></tr>
-        </table>
-      </section>
-    </div>
-  </main>
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
   </div>
 
 </div>
 
 <script src="js/config.js"></script>
 <script src="js/watch.js"></script>
-<<<<<<< HEAD
 <script src="js/watch_concept_3d.js"></script>
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
+<script src="js/live_rescue_flow.js"></script>
 </body>
 </html>

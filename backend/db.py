@@ -92,6 +92,24 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return default
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    if val is None:
+        return default
+    try:
+        return int(val)
+    except (ValueError, TypeError):
+        return default
+
+
 # --------------------------------------------------------------------------- #
 # Schema
 # --------------------------------------------------------------------------- #
@@ -1224,6 +1242,26 @@ def get_admin_team(team_ref_id, db_path=None) -> Optional[dict]:
         return team
 
 
+def list_team_roster_members(team_ref_id: str, db_path=None) -> list:
+    """Return all roster members belonging to a team ref ID from admin_team_members joined with personnel."""
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        members = conn.execute(
+            "SELECT m.person_id, p.full_name, m.role_on_team, m.added_at, p.phone, p.scenarios "
+            "FROM admin_team_members m JOIN personnel p ON p.person_id = m.person_id "
+            "WHERE m.team_ref_id = ? "
+            "ORDER BY m.added_at ASC",
+            (team_ref_id,),
+        ).fetchall()
+        member_dicts = []
+        for m in members:
+            md = dict(m)
+            md["scenarios"] = _parse_scenarios_json(md.get("scenarios"))
+            member_dicts.append(md)
+        return member_dicts
+
+
+
 # --------------------------------------------------------------------------- #
 # Commander Jobs & Mission Assignments
 # --------------------------------------------------------------------------- #
@@ -1439,11 +1477,7 @@ def update_job_assignment_status(
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
         updates = ["status = ?", "updated_at = ?"]
-<<<<<<< HEAD
         params: list[Any] = [status, now_ts]
-=======
-        params = [status, now_ts]
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if progress_pct is not None:
             updates.append("progress_pct = ?")
             params.append(progress_pct)
@@ -1691,11 +1725,7 @@ def resolve_active_alert(alert_key: str, db_path: Optional[str] = None) -> bool:
 def get_sensor_history(session_id: str, victim_id: Optional[str] = None, sensor_type: Optional[str] = None, limit: int = 100, db_path: Optional[str] = None) -> list[dict]:
     with _connect(db_path) as conn:
         query = "SELECT * FROM sensor_readings WHERE session_id = ?"
-<<<<<<< HEAD
         params: list[Any] = [session_id]
-=======
-        params = [session_id]
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if victim_id:
             query += " AND victim_id = ?"
             params.append(victim_id)
@@ -1742,18 +1772,18 @@ def log_gas_smoke_reading(
                 d.get("sensor_id", "GAS-SMOKE-SITE"),
                 d.get("device_id", "DEV-GAS-01"),
                 d.get("gas_type", "GENERIC_SMOKE"),
-                float(d.get("gas_concentration", 0.0)),
+                _safe_float(d.get("gas_concentration"), 0.0),
                 d.get("gas_unit", "ppm"),
                 d.get("gas_level", "NORMAL"),
-                float(d.get("smoke_density_pct", 0.0)),
+                _safe_float(d.get("smoke_density_pct"), 0.0),
                 d.get("smoke_level", "NO_SMOKE"),
-                float(d.get("rate_of_change_gas", 0.0)),
-                float(d.get("rate_of_change_smoke", 0.0)),
+                _safe_float(d.get("rate_of_change_gas"), 0.0),
+                _safe_float(d.get("rate_of_change_smoke"), 0.0),
                 lat,
                 lon,
                 d.get("status", "ONLINE"),
-                float(d.get("confidence", 0.95)),
-                float(d.get("quality", 0.95)),
+                _safe_float(d.get("confidence"), 0.95),
+                _safe_float(d.get("quality"), 0.95),
                 json.dumps(d.get("raw_data", {})),
                 json.dumps(d.get("metadata", {})),
                 now_ts,
@@ -1783,18 +1813,18 @@ def log_gas_smoke_readings_batch(
             d.get("sensor_id", "GAS-SMOKE-SITE"),
             d.get("device_id", "DEV-GAS-01"),
             d.get("gas_type", "GENERIC_SMOKE"),
-            float(d.get("gas_concentration", 0.0)),
+            _safe_float(d.get("gas_concentration"), 0.0),
             d.get("gas_unit", "ppm"),
             d.get("gas_level", "NORMAL"),
-            float(d.get("smoke_density_pct", 0.0)),
+            _safe_float(d.get("smoke_density_pct"), 0.0),
             d.get("smoke_level", "NO_SMOKE"),
-            float(d.get("rate_of_change_gas", 0.0)),
-            float(d.get("rate_of_change_smoke", 0.0)),
+            _safe_float(d.get("rate_of_change_gas"), 0.0),
+            _safe_float(d.get("rate_of_change_smoke"), 0.0),
             lat,
             lon,
             d.get("status", "ONLINE"),
-            float(d.get("confidence", 0.95)),
-            float(d.get("quality", 0.95)),
+            _safe_float(d.get("confidence"), 0.95),
+            _safe_float(d.get("quality"), 0.95),
             json.dumps(d.get("raw_data", {})),
             json.dumps(d.get("metadata", {})),
             d.get("timestamp") or _now(),
@@ -1899,17 +1929,17 @@ def log_barometric_reading(
                 session_id,
                 d.get("sensor_id", "ENV-BARO-01"),
                 d.get("device_id", "DEV-BARO-01"),
-                float(d.get("pressure_hpa", 1013.25)),
+                _safe_float(d.get("pressure_hpa"), 1013.25),
                 d.get("unit", "hPa"),
-                float(d.get("rate_of_change", 0.0)),
+                _safe_float(d.get("rate_of_change"), 0.0),
                 d.get("trend", "STABLE"),
                 d.get("drop_severity", "NORMAL"),
                 d.get("anomaly_level", "NORMAL"),
                 lat,
                 lon,
                 d.get("status", "ONLINE"),
-                float(d.get("confidence", 0.95)),
-                float(d.get("quality", 0.95)),
+                _safe_float(d.get("confidence"), 0.95),
+                _safe_float(d.get("quality"), 0.95),
                 json.dumps(d.get("raw_data", {})),
                 json.dumps(d.get("metadata", {})),
                 now_ts,
@@ -1945,17 +1975,17 @@ def log_barometric_readings_batch(
             session_id,
             d.get("sensor_id", "ENV-BARO-01"),
             d.get("device_id", "DEV-BARO-01"),
-            float(d.get("pressure_hpa", 1013.25)),
+            _safe_float(d.get("pressure_hpa"), 1013.25),
             d.get("unit", "hPa"),
-            float(d.get("rate_of_change", 0.0)),
+            _safe_float(d.get("rate_of_change"), 0.0),
             d.get("trend", "STABLE"),
             d.get("drop_severity", "NORMAL"),
             d.get("anomaly_level", "NORMAL"),
             lat,
             lon,
             d.get("status", "ONLINE"),
-            float(d.get("confidence", 0.95)),
-            float(d.get("quality", 0.95)),
+            _safe_float(d.get("confidence"), 0.95),
+            _safe_float(d.get("quality"), 0.95),
             json.dumps(d.get("raw_data", {})),
             json.dumps(d.get("metadata", {})),
             d.get("timestamp") or _now(),
@@ -2180,21 +2210,32 @@ def log_landslide_reading(
         r_dict = reading.to_dict() if hasattr(reading, "to_dict") else dict(reading)
         rid = r_dict.get("reading_id") or f"LSR-{uuid.uuid4().hex[:8]}"
         nid = r_dict.get("node_id") or "SLOPE-NODE-01"
-        sm = float(r_dict.get("soil_moisture_pct", 38.0))
+        sm_val = r_dict.get("soil_moisture_pct")
+        sm = float(sm_val if sm_val is not None else 38.0)
         m_trend = str(r_dict.get("moisture_trend", "STABLE"))
-        m_rate = float(r_dict.get("moisture_rate", r_dict.get("rate_of_change", 0.0)))
+        m_rate_val = r_dict.get("moisture_rate")
+        if m_rate_val is None:
+            m_rate_val = r_dict.get("rate_of_change")
+        m_rate = float(m_rate_val if m_rate_val is not None else 0.0)
         tx = r_dict.get("tilt_x")
         ty = r_dict.get("tilt_y")
         tz = r_dict.get("tilt_z")
-        t_ang = float(r_dict.get("tilt_angle_deg", 0.5))
-        t_rate = float(r_dict.get("tilt_rate", 0.0))
+        t_ang_val = r_dict.get("tilt_angle_deg")
+        t_ang = float(t_ang_val if t_ang_val is not None else 0.5)
+        t_rate_val = r_dict.get("tilt_rate")
+        t_rate = float(t_rate_val if t_rate_val is not None else 0.0)
         t_trend = str(r_dict.get("tilt_trend", "STABLE"))
-        r_score = float(r_dict.get("landslide_risk_score", r_dict.get("risk_score", 10.0)))
+        r_score_val = r_dict.get("landslide_risk_score")
+        if r_score_val is None:
+            r_score_val = r_dict.get("risk_score")
+        r_score = float(r_score_val if r_score_val is not None else 10.0)
         r_level = str(r_dict.get("risk_level", "LOW"))
-        conf = float(r_dict.get("confidence", 0.95))
+        conf_val = r_dict.get("confidence")
+        conf = float(conf_val if conf_val is not None else 0.95)
         ev_state = str(r_dict.get("event_state", "NORMAL"))
         stat = str(r_dict.get("status", "ONLINE"))
-        qual = float(r_dict.get("quality", 0.95))
+        qual_val = r_dict.get("quality")
+        qual = float(qual_val if qual_val is not None else 0.95)
         loc = r_dict.get("location")
         lat = loc[0] if isinstance(loc, (list, tuple)) and len(loc) >= 2 else (loc.get("latitude") if isinstance(loc, dict) else None)
         lng = loc[1] if isinstance(loc, (list, tuple)) and len(loc) >= 2 else (loc.get("longitude") if isinstance(loc, dict) else None)
@@ -2221,11 +2262,7 @@ def log_landslide_reading(
                 raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_landslide_readings_batch(
@@ -2370,11 +2407,7 @@ def log_camera_reading(
                 lat, lng, raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_camera_readings_batch(
@@ -2514,11 +2547,7 @@ def log_thermal_reading(
                 stat, h_score, lat, lng, raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_thermal_readings_batch(
@@ -2650,16 +2679,23 @@ def log_rainfall_reading(
     rid = d.get("reading_id") or f"RNF-{uuid.uuid4().hex[:8]}"
     sid = d.get("sensor_id", "ENV-RAIN-01")
     dev_id = d.get("device_id", "DEV-RAIN-01")
-    rate = float(d.get("rainfall_rate_mm_h", d.get("rainfall_mm_hr", 0.0)))
-    cumul = float(d.get("cumulative_rainfall_mm", 0.0))
+    rate_val = d.get("rainfall_rate_mm_h")
+    if rate_val is None:
+        rate_val = d.get("rainfall_mm_hr")
+    rate = float(rate_val if rate_val is not None else 0.0)
+    cumul_val = d.get("cumulative_rainfall_mm")
+    cumul = float(cumul_val if cumul_val is not None else 0.0)
     unit = d.get("unit", "mm/h")
-    roc = float(d.get("rate_of_change", 0.0))
+    roc_val = d.get("rate_of_change")
+    roc = float(roc_val if roc_val is not None else 0.0)
     trend = d.get("trend", "STABLE")
     cls_name = d.get("classification", "NO_RAIN")
     sev = d.get("severity", "LOW")
     stat = d.get("status", "ONLINE")
-    conf = float(d.get("confidence", 0.98))
-    qual = float(d.get("quality", 0.98))
+    conf_val = d.get("confidence")
+    conf = float(conf_val if conf_val is not None else 0.98)
+    qual_val = d.get("quality")
+    qual = float(qual_val if qual_val is not None else 0.98)
 
     loc = d.get("location")
     lat, lng, alt = None, None, None
@@ -2690,11 +2726,7 @@ def log_rainfall_reading(
                 lat, lng, alt, raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def log_rainfall_readings_batch(
@@ -2810,14 +2842,16 @@ def log_temperature_reading(
         rid = r_dict.get("reading_id", f"TMP-{uuid.uuid4().hex[:8]}")
         sid = r_dict.get("sensor_id", "ENV-TEMP-01")
         did = r_dict.get("device_id", "DEV-TEMP-01")
-<<<<<<< HEAD
-        temp_c = float(r_dict.get("temperature_c", r_dict.get("ambient_temp_c", 150.0)))
-=======
-        temp_c = float(r_dict.get("temperature_c", r_dict.get("ambient_temp_c", 15.0)))
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
-        ambient_c = float(r_dict.get("ambient_temp_c", temp_c))
+        temp_raw = r_dict.get("temperature_c")
+        if temp_raw is None:
+            temp_raw = r_dict.get("ambient_temp_c", 150.0)
+        temp_c = float(temp_raw if temp_raw is not None else 150.0)
+
+        ambient_raw = r_dict.get("ambient_temp_c")
+        ambient_c = float(ambient_raw if ambient_raw is not None else temp_c)
         unit = r_dict.get("unit", "°C")
-        roc = float(r_dict.get("rate_of_change", 0.0))
+        roc_raw = r_dict.get("rate_of_change", 0.0)
+        roc = float(roc_raw if roc_raw is not None else 0.0)
         trend = r_dict.get("trend", "STABLE")
         if hasattr(trend, "value"):
             trend = trend.value
@@ -2830,8 +2864,10 @@ def log_temperature_reading(
         status = r_dict.get("status", "ONLINE")
         if hasattr(status, "value"):
             status = status.value
-        conf = float(r_dict.get("confidence", 0.98))
-        qual = float(r_dict.get("quality", 0.98))
+        conf_raw = r_dict.get("confidence", 0.98)
+        conf = float(conf_raw if conf_raw is not None else 0.98)
+        qual_raw = r_dict.get("quality", 0.98)
+        qual = float(qual_raw if qual_raw is not None else 0.98)
         ts = r_dict.get("timestamp", _now())
         raw_json = json.dumps(r_dict.get("raw_data", {}))
         meta_json = json.dumps(r_dict.get("metadata", {}))
@@ -2852,11 +2888,7 @@ def log_temperature_reading(
                 raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_temperature_reading(
@@ -2995,11 +3027,7 @@ def log_humidity_reading(
                 raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_humidity_reading(
@@ -3147,11 +3175,7 @@ def log_water_level_reading(
                 raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_water_level_reading(
@@ -3300,11 +3324,7 @@ def log_gps_reading(
                 scenario_id, entity_type, entity_id, raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_gps_reading(
@@ -3372,42 +3392,6 @@ def get_gps_trail(
         return [dict(r) for r in reversed(rows)]
 
 
-<<<<<<< HEAD
-=======
-def get_gps_analytics(
-    session_id: Optional[str] = None,
-    db_path: Optional[str] = None,
-) -> dict:
-    """Compute aggregate analytics for GPS positioning, satellites, accuracy, and kinematics."""
-    with _connect(db_path) as conn:
-        query = "SELECT * FROM gps_readings WHERE 1=1"
-        params = []
-        if session_id:
-            query += " AND session_id = ?"
-            params.append(session_id)
-
-        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
-        total_readings = len(rows)
-        accuracies = [r.get("accuracy_m", 2.5) for r in rows if r.get("accuracy_m") is not None]
-        speeds = [r.get("speed_mps", 0.0) for r in rows if r.get("speed_mps") is not None]
-        sats = [r.get("satellites", 12) for r in rows if r.get("satellites") is not None]
-
-        avg_acc = (sum(accuracies) / len(accuracies)) if accuracies else 2.5
-        trail = []
-        for r in rows:
-            trail.append({
-                "latitude": r["latitude"],
-                "longitude": r["longitude"],
-                "lat": r["latitude"],
-                "lon": r["longitude"],
-                "altitude_m": r["altitude_m"],
-                "speed_mps": r["speed_mps"],
-                "timestamp": r["timestamp"],
-            })
-        return list(reversed(trail))
-
-
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 def get_gps_analytics(session_id: Optional[str] = None, db_path: Optional[str] = None) -> dict:
     """Compute summary kinematic and accuracy statistics for GPS readings."""
     with _connect(db_path) as conn:
@@ -3581,11 +3565,7 @@ def log_camera_reading(
                 lat, lon, raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_camera_reading(
@@ -3741,11 +3721,7 @@ def log_thermal_reading(
                 str(status), hscore, lat, lon, raw_json, meta_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_latest_thermal_reading(
@@ -3872,11 +3848,7 @@ def log_rejected_reading(
                 reason, raw_json, ts
             )
         )
-<<<<<<< HEAD
         return cur.lastrowid if cur.lastrowid is not None else 0
-=======
-        return cur.lastrowid
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
 
 
 def get_rejected_readings(
@@ -4136,54 +4108,29 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         ("command_type", "TEXT DEFAULT 'GO_TO_LOCATION'"), ("command_text", "TEXT"),
         ("target_device_id", "TEXT"), ("location_source", "TEXT DEFAULT 'PHONE_GPS'"),
         ("status", "TEXT DEFAULT 'ASSIGNED'"), ("delivery_error", "TEXT"),
-<<<<<<< HEAD
         ("watch_delivery_status", "TEXT DEFAULT 'PENDING'"),
         ("bridge_sent_at", "TEXT"), ("phone_notification_posted_at", "TEXT"),
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         ("created_at", "TEXT"), ("delivered_at", "TEXT"), ("acknowledged_at", "TEXT"), ("completed_at", "TEXT"),
     ]:
         if col not in existing_cmd_cols:
             conn.execute(f"ALTER TABLE rescue_commands ADD COLUMN {col} {ctype}")
 
-<<<<<<< HEAD
     # Clean up obsolete T800 Ultra devices from database if present
     conn.execute("DELETE FROM wearable_devices WHERE device_id = 'DEV-WEARABLE-T800' OR device_name LIKE '%T800%' OR model LIKE '%T800%'")
 
     # Seed default physical Wave Call Plus device if absent
-=======
-    # Seed default physical devices if absent
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     count = conn.execute("SELECT COUNT(*) AS c FROM wearable_devices").fetchone()["c"]
     if count == 0:
         now = _now()
         conn.execute("""
             INSERT OR IGNORE INTO wearable_devices (
                 device_id, device_name, model, bluetooth_name, mac_address,
-<<<<<<< HEAD
-=======
-                hardware_id, firmware_version, software_version, assigned_team,
-                location_source, connection_status, battery_pct, last_seen
-            ) VALUES (
-                'DEV-WEARABLE-T800', 'T800ultra', 'T800Ultra', 'T800Ultra', '70:20:33:14:11:66',
-                'LY737(G)', 'V18170', 'V18170', 'RESCUE-1',
-                'PHONE_GPS', 'DISCONNECTED', 100.0, ?
-            )
-        """, (now,))
-        conn.execute("""
-            INSERT OR IGNORE INTO wearable_devices (
-                device_id, device_name, model, bluetooth_name, mac_address,
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
                 serial_number, software_version, firmware_version, hardware_id,
                 assigned_team, location_source, connection_status, battery_pct, last_seen
             ) VALUES (
                 'DEV-WEARABLE-CALLPLUS', 'Wave Call Plus', 'Wave Call Plus', 'CALLPLUS_7F1B', 'CB:4E:FD:EE:7F:1B',
                 '230105502503539', '6.4.3582.28', '6.4.3582.28', 'Wave Call Plus (230105502503539)',
-<<<<<<< HEAD
                 'RESCUE-1', 'PHONE_GPS', 'DISCONNECTED', 100.0, ?
-=======
-                'RESCUE-2', 'PHONE_GPS', 'DISCONNECTED', 100.0, ?
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
             )
         """, (now,))
 
@@ -4262,8 +4209,8 @@ def assign_wearable_device_to_team(device_id: str, team_id: str, db_path: Option
 def create_rescue_command(
     command_id: str,
     team_id: str,
-    destination_latitude: float,
-    destination_longitude: float,
+    destination_latitude: float = 0.0,
+    destination_longitude: float = 0.0,
     scenario_id: Optional[str] = None,
     member_id: Optional[str] = None,
     victim_id: Optional[str] = None,
@@ -4274,10 +4221,7 @@ def create_rescue_command(
     command_text: Optional[str] = None,
     target_device_id: Optional[str] = None,
     location_source: str = "PHONE_GPS",
-<<<<<<< HEAD
     watch_delivery_status: str = "PENDING",
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     mission_id: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> dict:
@@ -4309,23 +4253,14 @@ def create_rescue_command(
                 destination_latitude, destination_longitude, destination_altitude_m,
                 destination_label, latitude, longitude, altitude_m, location_label,
                 priority, command_type, command_text, target_device_id,
-<<<<<<< HEAD
                 location_source, status, watch_delivery_status, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?, ?)
-=======
-                location_source, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?)
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         """, (
             command_id, effective_mission_id, scenario_id, team_id, member_id, victim_id,
             destination_latitude, destination_longitude, destination_altitude_m,
             destination_label, destination_latitude, destination_longitude, destination_altitude_m, destination_label,
             priority, command_type, command_text, target_device_id,
-<<<<<<< HEAD
             location_source, watch_delivery_status, now
-=======
-            location_source, now
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         ))
         row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
         return dict(row) if row else {}
@@ -4333,10 +4268,7 @@ def create_rescue_command(
 
 def list_rescue_commands(
     team_id: Optional[str] = None,
-<<<<<<< HEAD
     member_id: Optional[str] = None,
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     target_device_id: Optional[str] = None,
     status: Optional[str] = None,
     limit: int = 20,
@@ -4349,12 +4281,9 @@ def list_rescue_commands(
         if team_id:
             query += " AND team_id = ?"
             params.append(team_id)
-<<<<<<< HEAD
         if member_id:
             query += " AND member_id = ?"
             params.append(member_id)
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if target_device_id:
             query += " AND target_device_id = ?"
             params.append(target_device_id)
@@ -4377,10 +4306,7 @@ def update_rescue_command_status(
     command_id: str,
     status: str,
     delivery_error: Optional[str] = None,
-<<<<<<< HEAD
     watch_delivery_status: Optional[str] = None,
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
     db_path: Optional[str] = None,
 ) -> Optional[dict]:
     with _connect(db_path) as conn:
@@ -4388,7 +4314,6 @@ def update_rescue_command_status(
         now = _now()
         updates = ["status = ?"]
         params = [status]
-<<<<<<< HEAD
         if status == "SENT_TO_BRIDGE":
             updates.append("bridge_sent_at = ?")
             params.append(now)
@@ -4400,24 +4325,24 @@ def update_rescue_command_status(
             params.append(now)
             updates.append("watch_delivery_status = ?")
             params.append(watch_delivery_status or "WATCH_DELIVERY_UNCONFIRMED")
-        elif status in ["DELIVERED", "ACCEPTED"]:
-=======
-        if status in ["DELIVERED", "ACCEPTED"]:
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
+        elif status in ["DELIVERED", "ACCEPTED", "COMMAND_SENT"]:
             updates.append("delivered_at = ?")
             params.append(now)
-        elif status == "ACKNOWLEDGED":
+            if not watch_delivery_status:
+                updates.append("watch_delivery_status = ?")
+                params.append("WATCH_DELIVERY_CONFIRMED")
+        elif status in ["ACKNOWLEDGED", "WATCH_ACKNOWLEDGED"]:
             updates.append("acknowledged_at = ?")
             params.append(now)
+            if not watch_delivery_status:
+                updates.append("watch_delivery_status = ?")
+                params.append("WATCH_ACKNOWLEDGED")
         elif status in ["COMPLETED", "RESCUED", "ARRIVED"]:
             updates.append("completed_at = ?")
             params.append(now)
-<<<<<<< HEAD
-        if watch_delivery_status and status not in ["SENT_TO_BRIDGE", "PHONE_NOTIFICATION_POSTED"]:
+        if watch_delivery_status and status not in ["SENT_TO_BRIDGE", "PHONE_NOTIFICATION_POSTED", "COMMAND_SENT", "WATCH_ACKNOWLEDGED"]:
             updates.append("watch_delivery_status = ?")
             params.append(watch_delivery_status)
-=======
->>>>>>> 401318b8fe5b371fb79dca2cfb45b883cdddc1fd
         if delivery_error:
             updates.append("delivery_error = ?")
             params.append(delivery_error)

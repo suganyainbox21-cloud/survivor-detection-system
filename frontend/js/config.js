@@ -9,8 +9,15 @@
   const STORAGE_KEY = "ridgewatch.apiBase";
 
   function getDefaultApiBase() {
-    const host = (typeof window !== "undefined" && window.location && window.location.hostname) || "localhost";
-    return `http://${host}:8000`;
+    if (typeof window !== "undefined" && window.location) {
+      const host = window.location.hostname || "127.0.0.1";
+      const port = window.location.port;
+      if (port === "8000") {
+        return window.location.origin.replace(/\/+$/, "");
+      }
+      return `http://${host}:8000`;
+    }
+    return "http://127.0.0.1:8000";
   }
 
   function getApiBase() {
