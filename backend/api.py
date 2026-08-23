@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Union
 from collections import defaultdict, deque
 
+from pathlib import Path
+
 import logging
 
 logger = logging.getLogger("ridgewatch.api")
@@ -31,6 +33,7 @@ logger = logging.getLogger("ridgewatch.api")
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from models import (
@@ -414,6 +417,11 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["*"],
 )
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = BASE_DIR / "frontend"
+
+app.mount("/frontend", StaticFiles(directory=FRONTEND_DIR), name="frontend")
 
 db.init_db()  # idempotent - creates the SQLite schema on first import
 db.seed_builtin_scenarios()  # ensure default disaster templates are in scenarios ledger
