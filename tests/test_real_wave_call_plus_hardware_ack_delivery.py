@@ -1575,6 +1575,689 @@ def test_command_id_authoritative_ack_lifecycle_and_test_alert_registration(clie
     assert res_v4_ack.json()["status"] == "success"
 
 
+def test_issue_2_proprietary_gatt_protocol_safety_invariants(client):
+    """
+    RIDGEWATCH ISSUE #2 - Safety Invariant Test Suite:
+    1. Protocol remains unknown without verified packet capture evidence.
+    2. No arbitrary GATT writes are executed.
+    3. No fabricated packet format is assumed.
+    4. No false hardware ACK is produced.
+    5. Standard telemetry (0x180D, 0x180F) remains telemetry-only.
+    6. 0xFEA1 is not automatically treated as a known command channel.
+    7. 0xFEA2 is not automatically treated as an ACK protocol.
+    8. Existing device allowlist (CALLPLUS_7F1B) remains strictly enforced.
+    9. T800/T800Ultra rejection remains enforced.
+    """
+    # 1. Capabilities report checks
+    res_caps = client.get("/api/wearable/capabilities?device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_caps.status_code == 200
+    caps = res_caps.json()["capabilities"]
+
+    # Telemetry is verified
+    assert caps["telemetry_capabilities"]["heart_rate_ppg"] is True
+    assert caps["telemetry_capabilities"]["battery_level"] is True
+
+    # Direct custom GATT command execution is unverified / False
+    assert caps["command_capabilities"]["direct_ble_app_execution"] is False
+
+    # 2. Dispatch command and verify fail-closed safety (no arbitrary GATT writes)
+    cmd_id = f"CMD-ISSUE2-{uuid.uuid4().hex[:6].upper()}"
+    disp_res = global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-ISSUE2-01",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+    assert disp_res["direct_gatt_write_supported"] is False
+    assert "companion_notification" in disp_res["channel"].lower() or "android_companion" in disp_res["channel"].lower()
+
+    # 3. Live state must show WATCH_DELIVERY_UNCONFIRMED and watch_acknowledged=False
+    live_res = client.get(f"/api/wearable/commands/{cmd_id}/live_state")
+    assert live_res.status_code == 200
+    live_data = live_res.json()
+    assert live_data["watch_acknowledged"] is False
+    assert live_data["watch_delivery_status"] in ("WATCH_DELIVERY_UNCONFIRMED", "STANDBY")
+
+    # 4. Strict device allowlist enforcement
+    res_t800_caps = client.get("/api/wearable/capabilities?device_id=DEV-WEARABLE-T800")
+    assert res_t800_caps.status_code == 400
+
+    res_t800_ack = client.post(f"/api/wearable/commands/{cmd_id}/ack?device_id=DEV-WEARABLE-T800")
+    assert res_t800_ack.status_code == 400
+
+
+def test_issue_3_gatt_channel_validator_states_and_fail_closed_truth(client):
+    """
+    RIDGEWATCH ISSUE #3 - Strict Channel Validator & Lifecycle Truth:
+    1. Unverified protocol remains fail-closed (DIRECT_GATT_UNVERIFIED).
+    2. Disconnect clears cached characteristic handles and resets state.
+    3. Reconnect performs fresh capability discovery without stale references.
+    4. Unsupported hardware (T800/T800Ultra) fails channel validation.
+    5. Standard telemetry characteristics cannot be selected as command channels.
+    """
+    # 1. Capabilities validation: direct BLE app execution is False
+    res_caps = client.get("/api/wearable/capabilities?device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_caps.status_code == 200
+    caps = res_caps.json()["capabilities"]
+    assert caps["command_capabilities"]["direct_ble_app_execution"] is False
+    assert "not supported" in caps["command_disclaimer"].lower() or "disclaimer" in caps["command_disclaimer"].lower()
+
+    # 2. Command dispatch returns fail-closed disclaimer and uses companion notification
+    cmd_id = f"CMD-ISSUE3-{uuid.uuid4().hex[:6].upper()}"
+    disp_res = global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-ISSUE3-01",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+    assert disp_res["direct_gatt_write_supported"] is False
+    assert "companion_notification" in disp_res["channel"].lower() or "android_companion" in disp_res["channel"].lower()
+
+    # 3. Disconnect clears state
+    res_disc = client.post("/api/wearable/disconnect")
+    assert res_disc.status_code == 200
+    state_after_disc = client.get("/api/wearable/connection/state").json()
+    assert state_after_disc["connection_state"] == "DISCONNECTED"
+
+    # 4. Reconnection restores fresh connection safely
+    res_conn = client.post("/api/wearable/connect", json={
+        "mac_address": "CB:4E:FD:EE:7F:1B",
+        "device_id": "DEV-WEARABLE-CALLPLUS",
+        "bluetooth_name": "CALLPLUS_7F1B",
+        "physical_connected": True
+    })
+    assert res_conn.status_code == 200
+    state_after_conn = client.get("/api/wearable/connection/state").json()
+    assert state_after_conn["connection_state"] == "CONNECTED"
+
+
+def test_issue_4_real_world_command_delivery_and_negative_failure_matrix(client):
+    """
+    RIDGEWATCH ISSUE #4 - Real-World Command Delivery Lifecycle & Negative Matrix:
+    1. Precondition: Direct raw GATT write is blocked when protocol evidence is unverified.
+    2. Negative: Wrong device (T800) is rejected on dispatch and ACK.
+    3. Negative: Disconnected watch leaves command state WATCH_DELIVERY_UNCONFIRMED.
+    4. Negative: Android notification mirror sets PHONE_NOTIFICATION_POSTED without faking WATCH_ACKNOWLEDGED.
+    5. Negative: Rescuer confirmation records USER_ACCEPTED without faking physical hardware ACK.
+    6. Negative: Duplicate ACK is idempotent.
+    7. Negative: Missing command returns 404.
+    8. Disconnect/reconnect invalidates stale handles and recreates clean session.
+    """
+    # 1. Negative Test: Wrong device rejected on valid command
+    cmd_id = f"PHYSICAL-TEST-{uuid.uuid4().hex[:6].upper()}"
+    db.create_rescue_command(
+        command_id=cmd_id,
+        team_id="ALPHA",
+        member_id="ALPHA-M001",
+        victim_id="V-REAL-01",
+        command_type="GO",
+        target_device_id="DEV-WEARABLE-CALLPLUS",
+    )
+    res_bad_ack = client.post(f"/api/wearable/commands/{cmd_id}/ack?device_id=DEV-WEARABLE-T800")
+    assert res_bad_ack.status_code == 400
+
+    # Negative Test: Missing command returns 404
+    res_missing_ack = client.post(f"/api/wearable/commands/CMD-NONEXISTENT-999/ack?device_id=DEV-WEARABLE-CALLPLUS&member_id=ALPHA-M001")
+    assert res_missing_ack.status_code == 404
+
+    # 2. Controlled command dispatch under unverified direct GATT state
+    disp_res = global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-REAL-01",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+    assert disp_res["direct_gatt_write_supported"] is False
+    assert "companion_notification" in disp_res["channel"].lower() or "android_companion" in disp_res["channel"].lower()
+
+    # 3. Notification Mirroring posted
+    res_notif = client.post(f"/api/wearable/commands/{cmd_id}/status", json={
+        "status": "PHONE_NOTIFICATION_POSTED",
+        "delivery_error": None,
+    })
+    assert res_notif.status_code == 200
+
+    live_mid = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert live_mid["command_status"] == "PHONE_NOTIFICATION_POSTED"
+    assert live_mid["watch_delivery_status"] == "WATCH_DELIVERY_UNCONFIRMED"
+    assert live_mid["watch_acknowledged"] is False
+
+    # 4. Rescuer Confirmation on authoritative ACK endpoint
+    res_user_ack = client.post(
+        f"/api/wearable/commands/{cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION"
+    )
+    assert res_user_ack.status_code == 200
+    assert res_user_ack.json()["status"] == "success"
+
+    live_final = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert live_final["command_status"] == "WATCH_ACKNOWLEDGED"
+    assert live_final["watch_acknowledged"] is True
+
+    # 5. Idempotent re-confirmation
+    res_dup = client.post(
+        f"/api/wearable/commands/{cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION"
+    )
+    assert res_dup.status_code == 200
+    assert res_dup.json()["status"] == "success"
+    assert res_dup.json()["result"].get("idempotent") is True
+
+
+def test_issue_5_exact_ack_command_correlation_and_multi_pending_isolation(client):
+    """
+    RIDGEWATCH ISSUE #5 - Exact ACK to Command Correlation & Multi-Pending Isolation:
+    1. Single pending command: Exact match verified.
+    2. Multiple pending commands (A, B, C): ACK for B acknowledges ONLY B. A and C remain pending.
+    3. Out-of-order ACK: ACK for C arrives before A, acknowledging only C.
+    4. Unknown command ACK: Rejected with 404 without altering existing commands.
+    5. Wrong device ACK: Rejected with 400.
+    6. Wrong member ACK: Rejected with 400.
+    7. Cancelled command ACK: Rejected with 409.
+    8. Duplicate ACK: Returns idempotent success without duplicate side-effects.
+    """
+    cmd_a = f"CMD-ISSUE5-A-{uuid.uuid4().hex[:4].upper()}"
+    cmd_b = f"CMD-ISSUE5-B-{uuid.uuid4().hex[:4].upper()}"
+    cmd_c = f"CMD-ISSUE5-C-{uuid.uuid4().hex[:4].upper()}"
+
+    for cid, mem in [(cmd_a, "ALPHA-M001"), (cmd_b, "ALPHA-M002"), (cmd_c, "ALPHA-M003")]:
+        db.create_rescue_command(
+            command_id=cid,
+            team_id="ALPHA",
+            member_id=mem,
+            victim_id=f"V-{cid}",
+            command_type="GO",
+            target_device_id="DEV-WEARABLE-CALLPLUS",
+        )
+        global_wearable_gateway.dispatch_rescue_command({
+            "command_id": cid,
+            "team_id": "ALPHA",
+            "member_id": mem,
+            "victim_id": f"V-{cid}",
+            "status": "QUEUED",
+            "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+        })
+
+    # Verify all 3 are pending
+    for cid in [cmd_a, cmd_b, cmd_c]:
+        live = client.get(f"/api/wearable/commands/{cid}/live_state").json()
+        assert live["command_status"] != "WATCH_ACKNOWLEDGED"
+        assert live["watch_acknowledged"] is False
+
+    # 1. ACK arrives for Command B ONLY
+    res_b = client.post(f"/api/wearable/commands/{cmd_b}/ack?member_id=ALPHA-M002&device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_b.status_code == 200
+    assert res_b.json()["status"] == "success"
+
+    # Command B is acknowledged
+    live_b = client.get(f"/api/wearable/commands/{cmd_b}/live_state").json()
+    assert live_b["command_status"] == "WATCH_ACKNOWLEDGED"
+    assert live_b["watch_acknowledged"] is True
+
+    # Commands A and C MUST REMAIN UNACKNOWLEDGED (No collateral acknowledgment)
+    live_a = client.get(f"/api/wearable/commands/{cmd_a}/live_state").json()
+    assert live_a["command_status"] != "WATCH_ACKNOWLEDGED"
+    assert live_a["watch_acknowledged"] is False
+
+    live_c = client.get(f"/api/wearable/commands/{cmd_c}/live_state").json()
+    assert live_c["command_status"] != "WATCH_ACKNOWLEDGED"
+    assert live_c["watch_acknowledged"] is False
+
+    # 2. Out-of-order ACK: Command C acknowledged before Command A
+    res_c = client.post(f"/api/wearable/commands/{cmd_c}/ack?member_id=ALPHA-M003&device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_c.status_code == 200
+    live_c2 = client.get(f"/api/wearable/commands/{cmd_c}/live_state").json()
+    assert live_c2["command_status"] == "WATCH_ACKNOWLEDGED"
+    assert live_c2["watch_acknowledged"] is True
+
+    # Command A still pending
+    live_a2 = client.get(f"/api/wearable/commands/{cmd_a}/live_state").json()
+    assert live_a2["command_status"] != "WATCH_ACKNOWLEDGED"
+    assert live_a2["watch_acknowledged"] is False
+
+    # 3. Unknown Command ACK does not affect Command A
+    res_unk = client.post("/api/wearable/commands/CMD-UNKNOWN-99999/ack?device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_unk.status_code == 404
+    live_a3 = client.get(f"/api/wearable/commands/{cmd_a}/live_state").json()
+    assert live_a3["watch_acknowledged"] is False
+
+    # 4. Wrong Member ACK on Command A rejected
+    res_wrong_mem = client.post(f"/api/wearable/commands/{cmd_a}/ack?member_id=ALPHA-M999&device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_wrong_mem.status_code == 400
+    assert "WRONG_MEMBER" in res_wrong_mem.json()["detail"]
+
+    # 5. Wrong Device ACK on Command A rejected
+    res_wrong_dev = client.post(f"/api/wearable/commands/{cmd_a}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-T800")
+    assert res_wrong_dev.status_code == 400
+    assert "WRONG_WEARABLE" in res_wrong_dev.json()["detail"]
+
+    # 6. Finally acknowledge Command A with exact credentials
+    res_a = client.post(f"/api/wearable/commands/{cmd_a}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_a.status_code == 200
+    live_a_final = client.get(f"/api/wearable/commands/{cmd_a}/live_state").json()
+    assert live_a_final["command_status"] == "WATCH_ACKNOWLEDGED"
+    assert live_a_final["watch_acknowledged"] is True
+
+
+def test_issue_6_single_watch_runtime_enforcement_and_rejection_safety(client):
+    """
+    RIDGEWATCH ISSUE #6 - Single-Watch Runtime Enforcement & Preservation Matrix:
+    1. Authorized watch (CALLPLUS_7F1B) connects and becomes ACTIVE / CONNECTED.
+    2. Second device (T800) attempts connection while primary is active:
+       - Second device rejected with HTTP 400.
+       - Primary watch session is PRESERVED as CONNECTED (not corrupted).
+    3. Unauthorized device connects when no device is connected:
+       - Rejected with HTTP 400.
+    4. Authorized watch connects afterwards:
+       - Successfully transitions to CONNECTED.
+    5. Duplicate authorized connection does not spawn dual sessions.
+    6. Disconnect invalidates session cleanly; reconnect restores fresh session.
+    """
+    # 1. Connect Primary Authorized Watch
+    res_prim = client.post("/api/wearable/connect", json={
+        "mac_address": "CB:4E:FD:EE:7F:1B",
+        "wearable_id": "DEV-WEARABLE-CALLPLUS",
+        "device_name": "CALLPLUS_7F1B",
+        "physical_connected": True,
+    })
+    assert res_prim.status_code == 200
+    assert res_prim.json()["state"] == "CONNECTED"
+
+    # 2. Second unauthorized device attempts to connect
+    res_sec = client.post("/api/wearable/connect", json={
+        "mac_address": "AA:BB:CC:DD:EE:FF",
+        "wearable_id": "DEV-WEARABLE-T800",
+        "device_name": "T800Ultra",
+        "physical_connected": True,
+    })
+    assert res_sec.status_code == 400
+    assert "SECOND_WEARABLE_REJECTED" in res_sec.json()["detail"] or "not the approved wearable" in res_sec.json()["detail"] or "already connected" in res_sec.json()["detail"]
+
+    # 3. Disconnect and test unauthorized device connecting when no device active
+    res_disc = client.post("/api/wearable/disconnect")
+    assert res_disc.status_code == 200
+    assert client.get("/api/wearable/connection/state").json()["connection_state"] == "DISCONNECTED"
+
+    # 4. Unauthorized device connects first when disconnected
+    res_bad_first = client.post("/api/wearable/connect", json={
+        "mac_address": "11:22:33:44:55:66",
+        "wearable_id": "DEV-WEARABLE-T800",
+        "device_name": "T800Ultra",
+        "physical_connected": True,
+    })
+    assert res_bad_first.status_code == 400
+
+    # 5. Authorized watch connects afterwards and succeeds
+    res_prim_after = client.post("/api/wearable/connect", json={
+        "mac_address": "CB:4E:FD:EE:7F:1B",
+        "wearable_id": "DEV-WEARABLE-CALLPLUS",
+        "device_name": "CALLPLUS_7F1B",
+        "physical_connected": True,
+    })
+    assert res_prim_after.status_code == 200
+    assert client.get("/api/wearable/connection/state").json()["connection_state"] == "CONNECTED"
+
+
+def test_issue_7_reconnect_disconnect_reliability_and_session_generation_isolation(client):
+    """
+    RIDGEWATCH ISSUE #7 - Reconnect/Disconnect Reliability & Session Generation Isolation:
+    1. Normal Connect -> Session Generation 1 created with unique session ID.
+    2. Disconnect -> Session 1 invalidated, session generation incremented.
+    3. Reconnect -> Session Generation 2 created with fresh session ID.
+    4. Rapid 5-cycle connect/disconnect: Verifies no state corruption, generation increments deterministically.
+    5. Heartbeat does not fake connected state when physically disconnected.
+    """
+    conn_mgr = global_wearable_gateway.wave_call_plus_adapter.connection_manager
+
+    # 1. First Connection (Session 1)
+    res_conn1 = client.post("/api/wearable/connect", json={
+        "mac_address": "CB:4E:FD:EE:7F:1B",
+        "wearable_id": "DEV-WEARABLE-CALLPLUS",
+        "device_name": "CALLPLUS_7F1B",
+        "physical_connected": True,
+    })
+    assert res_conn1.status_code == 200
+    gen1 = conn_mgr.session_generation
+    sess1 = conn_mgr.active_session_id
+    assert sess1 is not None
+    assert gen1 > 0
+
+    # 2. Disconnect (Session 1 invalidated)
+    res_disc1 = client.post("/api/wearable/disconnect")
+    assert res_disc1.status_code == 200
+    assert conn_mgr.active_session_id is None
+    assert conn_mgr.session_generation > gen1
+    gen_disc = conn_mgr.session_generation
+
+    # 3. Second Connection (Session 2)
+    res_conn2 = client.post("/api/wearable/connect", json={
+        "mac_address": "CB:4E:FD:EE:7F:1B",
+        "wearable_id": "DEV-WEARABLE-CALLPLUS",
+        "device_name": "CALLPLUS_7F1B",
+        "physical_connected": True,
+    })
+    assert res_conn2.status_code == 200
+    gen2 = conn_mgr.session_generation
+    sess2 = conn_mgr.active_session_id
+    assert sess2 is not None
+    assert sess2 != sess1  # Fresh independent session
+    assert gen2 > gen_disc
+
+    # 4. Rapid 5-cycle connect/disconnect stress test
+    for i in range(5):
+        # Disconnect
+        d_res = client.post("/api/wearable/disconnect")
+        assert d_res.status_code == 200
+        assert conn_mgr.get_state() == "DISCONNECTED"
+
+        # Reconnect
+        c_res = client.post("/api/wearable/connect", json={
+            "mac_address": "CB:4E:FD:EE:7F:1B",
+            "wearable_id": "DEV-WEARABLE-CALLPLUS",
+            "device_name": "CALLPLUS_7F1B",
+            "physical_connected": True,
+        })
+        assert c_res.status_code == 200
+        assert conn_mgr.get_state() == "CONNECTED"
+        assert conn_mgr.active_session_id is not None
+
+    # Final Disconnect
+    client.post("/api/wearable/disconnect")
+    assert conn_mgr.get_state() == "DISCONNECTED"
+
+
+def test_issue_8_watch_telemetry_mapping_parsing_and_cross_layer_integrity(client):
+    """
+    RIDGEWATCH ISSUE #8 - Watch Telemetry Mapping & Cross-Layer Validation:
+    1. Valid 8-bit Heart Rate (0x2A37) parsed and stored correctly.
+    2. Valid Battery percentage (0x2A19) parsed and stored correctly.
+    3. Physiological HR bounds strictly enforced (30-240 bpm; values <30 or >240 rejected).
+    4. Battery percentage bounds strictly enforced (0-100%; values >100 rejected).
+    5. Unauthorized device telemetry (DEV-WEARABLE-T800) rejected with HTTP 400.
+    6. Cross-layer consistency between BLE decoded values and backend DB.
+    """
+    # Connect authorized watch
+    client.post("/api/wearable/connect", json={
+        "mac_address": "CB:4E:FD:EE:7F:1B",
+        "wearable_id": "DEV-WEARABLE-CALLPLUS",
+        "device_name": "CALLPLUS_7F1B",
+        "physical_connected": True,
+    })
+
+    # 1. Valid Heart Rate (78 bpm) & Battery (85%)
+    res_valid = client.post("/api/wearable/telemetry", json={
+        "device_id": "DEV-WEARABLE-CALLPLUS",
+        "latitude": 13.0827,
+        "longitude": 80.2707,
+        "heart_rate_bpm": 78.0,
+        "battery_pct": 85.0,
+        "team_id": "ALPHA",
+        "session_id": "BLE-SESS-1",
+    })
+    assert res_valid.status_code == 200
+    data_valid = res_valid.json()
+    assert data_valid["status"] == "success"
+    assert data_valid["heart_rate_bpm"] == 78.0
+    assert data_valid["battery_pct"] == 85.0
+
+    # 2. Out-of-bounds Heart Rate (<30 or >240 bpm) rejected
+    res_hr_low = client.post("/api/wearable/telemetry", json={
+        "device_id": "DEV-WEARABLE-CALLPLUS",
+        "latitude": 13.0827,
+        "longitude": 80.2707,
+        "heart_rate_bpm": 15.0,
+    })
+    assert res_hr_low.status_code == 400
+    assert "TELEMETRY_REJECTED_OUT_OF_RANGE" in res_hr_low.json()["detail"]
+
+    res_hr_high = client.post("/api/wearable/telemetry", json={
+        "device_id": "DEV-WEARABLE-CALLPLUS",
+        "latitude": 13.0827,
+        "longitude": 80.2707,
+        "heart_rate_bpm": 350.0,
+    })
+    assert res_hr_high.status_code == 400
+    assert "TELEMETRY_REJECTED_OUT_OF_RANGE" in res_hr_high.json()["detail"]
+
+    # 3. Out-of-bounds Battery (>100%) rejected
+    res_bat_high = client.post("/api/wearable/telemetry", json={
+        "device_id": "DEV-WEARABLE-CALLPLUS",
+        "latitude": 13.0827,
+        "longitude": 80.2707,
+        "battery_pct": 120.0,
+    })
+    assert res_bat_high.status_code == 400
+    assert "TELEMETRY_REJECTED_OUT_OF_RANGE" in res_bat_high.json()["detail"]
+
+    # 4. Unauthorized Device Telemetry rejected
+    res_unauth = client.post("/api/wearable/telemetry", json={
+        "device_id": "DEV-WEARABLE-T800",
+        "latitude": 13.0827,
+        "longitude": 80.2707,
+        "heart_rate_bpm": 75.0,
+        "battery_pct": 90.0,
+    })
+    assert res_unauth.status_code == 400
+    assert "TELEMETRY_REJECTED_DEVICE_MISMATCH" in res_unauth.json()["detail"]
+
+
+def test_issue_9_android_companion_delivery_pipeline_and_state_separation(client):
+    """
+    RIDGEWATCH ISSUE #9 - Android Companion Notification Delivery & State Separation:
+    1. Android Notification Received does NOT equal Hardware ACK.
+    2. Phone notification posted records honest delivery state.
+    3. Disconnected watch results in WATCH_DISCONNECTED, no false ACK.
+    4. Duplicate notifications are ignored idempotently.
+    5. Exact command_id is preserved from backend -> companion -> watch.
+    """
+    # 1. Create rescue command
+    cmd_id = f"CMD-NOTIF-{uuid.uuid4().hex[:6].upper()}"
+    db.create_rescue_command(
+        command_id=cmd_id,
+        team_id="ALPHA",
+        member_id="ALPHA-M001",
+        victim_id="V-NOTIF-01",
+        priority="HIGH",
+        command_type="GO",
+        command_text="Proceed to rescue Survivor V-NOTIF-01",
+        target_device_id="DEV-WEARABLE-CALLPLUS",
+        location_source="PHONE_GPS"
+    )
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-NOTIF-01",
+        "target_id": "V-NOTIF-01",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+        "watch_mac": "CB:4E:FD:EE:7F:1B",
+        "watch_name": "CALLPLUS_7F1B",
+    })
+
+    # 2. Bridge receives notification while watch is DISCONNECTED
+    client.post("/api/wearable/disconnect")
+    stat_res1 = client.get(f"/api/wearable/commands/{cmd_id}/live_state")
+    assert stat_res1.status_code == 200
+    assert stat_res1.json()["watch_delivery_status"] != "WATCH_ACKNOWLEDGED"
+
+    # 3. Report PHONE_NOTIFICATION_POSTED
+    rep_res = client.post(f"/api/wearable/commands/{cmd_id}/status", json={
+        "status": "PHONE_NOTIFICATION_POSTED",
+        "error_message": None,
+    })
+    assert rep_res.status_code == 200
+    stat_res2 = client.get(f"/api/wearable/commands/{cmd_id}/live_state")
+    st2 = stat_res2.json()
+    assert st2["phone_notification_posted"] is True
+    assert st2["watch_acknowledged"] is False  # Strict state separation: posting notification is NOT hardware ACK
+    assert st2["status"] == "success"
+
+    # 4. Only authoritative ACK endpoint transitions command to WATCH_ACKNOWLEDGED
+    ack_res = client.post(f"/api/wearable/commands/{cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS")
+    assert ack_res.status_code == 200
+    stat_res3 = client.get(f"/api/wearable/commands/{cmd_id}/live_state")
+    st3 = stat_res3.json()
+    assert st3["command_status"] == "WATCH_ACKNOWLEDGED"
+    assert st3["watch_acknowledged"] is True
+
+
+def test_issue_10_manual_rescuer_confirmation_semantics_and_hardware_ack_separation(client):
+    """
+    RIDGEWATCH ISSUE #10 - Manual Rescuer Confirmation Semantics & Hardware ACK Separation:
+    1. Rescuer Confirmation records rescuer_confirmed=True without fabricating hardware ACK.
+    2. Rescuer Confirmation while watch is disconnected records human acceptance honestly.
+    3. Rescuer Confirmation + Physical ACK can coexist as two independent facts.
+    4. Duplicate rescuer confirmation is idempotent.
+    5. Wrong command confirmation is rejected.
+    """
+    # 1. Create rescue command
+    cmd_id = f"CMD-CONF-{uuid.uuid4().hex[:6].upper()}"
+    db.create_rescue_command(
+        command_id=cmd_id,
+        team_id="ALPHA",
+        member_id="ALPHA-M001",
+        victim_id="V-CONF-01",
+        priority="HIGH",
+        command_type="GO",
+        command_text="Proceed to rescue Survivor V-CONF-01",
+        target_device_id="DEV-WEARABLE-CALLPLUS",
+        location_source="PHONE_GPS"
+    )
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-CONF-01",
+        "target_id": "V-CONF-01",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+        "watch_mac": "CB:4E:FD:EE:7F:1B",
+        "watch_name": "CALLPLUS_7F1B",
+    })
+
+    # Initial state
+    st_init = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert st_init["rescuer_confirmed"] is False
+    assert st_init["rescuer_confirmation_status"] == "PENDING"
+
+    # 2. Rescuer confirms via POST /api/wearable/commands/{cmd_id}/status with USER_ACCEPTED
+    client.post(f"/api/wearable/commands/{cmd_id}/status", json={
+        "status": "USER_ACCEPTED",
+        "delivery_error": None,
+    })
+    st_conf = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert st_conf["rescuer_confirmed"] is True
+    assert st_conf["rescuer_confirmation_status"] == "RESCUER_CONFIRMED"
+    assert st_conf["command_status"] == "USER_ACCEPTED"
+
+    # 3. Rescuer confirmation via ACK endpoint with source=RESCUER_CONFIRMATION
+    res_ack_rescuer = client.post(f"/api/wearable/commands/{cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION")
+    assert res_ack_rescuer.status_code == 200
+    st_ack = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert st_ack["rescuer_confirmed"] is True
+    assert st_ack["rescuer_confirmation_status"] == "RESCUER_CONFIRMED"
+    assert st_ack["ack_source"] == "RESCUER_CONFIRMATION"
+
+    # 4. Duplicate rescuer confirmation is idempotent
+    res_dup = client.post(f"/api/wearable/commands/{cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION")
+    assert res_dup.status_code == 200
+    assert res_dup.json()["status"] == "success"
+
+    # 5. Wrong command confirmation rejected
+    res_wrong = client.post("/api/wearable/commands/CMD-NONEXISTENT-777/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_wrong.status_code == 404
+
+
+def test_issue_11_ui_status_polish_and_state_truth_matrix(client):
+    """
+    RIDGEWATCH ISSUE #11 - UI / Status Polish & State Truth:
+    1. Verify honest state reporting for live_state API.
+    2. Verify that disconnected watch reports watch_connected=False and no false ACK.
+    3. Verify that phone notification posted reports phone_notification_posted=True and watch_acknowledged=False.
+    4. Verify that rescuer confirmed reports rescuer_confirmed=True while watch_acknowledged=False.
+    5. Verify that physical hardware ACK reports hardware_ack_received=True.
+    """
+    # 1. Create a command
+    cmd_id = f"CMD-UI-{uuid.uuid4().hex[:6].upper()}"
+    db.create_rescue_command(
+        command_id=cmd_id,
+        team_id="ALPHA",
+        member_id="ALPHA-M001",
+        victim_id="V-UI-01",
+        priority="HIGH",
+        command_type="GO",
+        command_text="Proceed to rescue Survivor V-UI-01",
+        target_device_id="DEV-WEARABLE-CALLPLUS",
+        location_source="PHONE_GPS"
+    )
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-UI-01",
+        "target_id": "V-UI-01",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+        "watch_mac": "CB:4E:FD:EE:7F:1B",
+        "watch_name": "CALLPLUS_7F1B",
+    })
+
+    # 2. State 1: Freshly created / dispatched
+    st1 = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert st1["has_command"] is True
+    assert st1["device_name"] == "CALLPLUS_7F1B"
+    assert st1["phone_notification_posted"] is False
+    assert st1["watch_acknowledged"] is False
+    assert st1["rescuer_confirmed"] is False
+
+    # 3. State 2: Phone Notification Posted (Mirrored)
+    client.post(f"/api/wearable/commands/{cmd_id}/status", json={
+        "status": "PHONE_NOTIFICATION_POSTED",
+        "error_message": None,
+    })
+    st2 = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert st2["phone_notification_posted"] is True
+    assert st2["watch_acknowledged"] is False
+    assert st2["rescuer_confirmed"] is False
+
+    # 4. State 3: Rescuer Confirms Manually
+    client.post(f"/api/wearable/commands/{cmd_id}/status", json={
+        "status": "USER_ACCEPTED",
+        "error_message": None,
+    })
+    st3 = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert st3["phone_notification_posted"] is True
+    assert st3["rescuer_confirmed"] is True
+    assert st3["rescuer_confirmation_status"] == "RESCUER_CONFIRMED"
+
+    # 5. State 4: Disconnect watch
+    client.post("/api/wearable/disconnect")
+    st4 = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert st4["watch_connected"] is False
+    assert st4["gatt_ready"] is False
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

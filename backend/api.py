@@ -5988,7 +5988,12 @@ def get_wearable_command_live_state_endpoint(
 ):
     """Returns real-time backend state for active rescue command and hardware connection."""
     if command_id:
-        cmd = db.get_rescue_command(command_id) or global_wearable_gateway.active_commands.get(command_id)
+        gw_cmd = global_wearable_gateway.active_commands.get(command_id)
+        db_cmd = db.get_rescue_command(command_id)
+        if gw_cmd and db_cmd:
+            cmd = {**db_cmd, **gw_cmd}
+        else:
+            cmd = gw_cmd or db_cmd
     else:
         cmd = global_wearable_gateway.get_active_command_for_team_or_device(team_id=team_id, member_id=member_id)
         if not cmd and team_id:
@@ -6026,6 +6031,8 @@ def get_wearable_command_live_state_endpoint(
     is_phone_notif = status == "PHONE_NOTIFICATION_POSTED" or cmd.get("phone_notification_posted_at") is not None
     is_sent = status in ("COMMAND_SENT", "WAITING_FOR_WATCH_ACK", "WATCH_ACKNOWLEDGED", "ACKNOWLEDGED", "DELIVERED", "COMPLETED", "RESCUED", "ARRIVED") or watch_del_st == "COMMAND_SENT"
     is_acked = status in ("WATCH_ACKNOWLEDGED", "ACKNOWLEDGED") or watch_del_st == "WATCH_ACKNOWLEDGED"
+    is_rescuer_confirmed = bool(cmd.get("rescuer_confirmed") or status in ("USER_ACCEPTED", "ACCEPTED") or cmd.get("ack_source") == "RESCUER_CONFIRMATION")
+    is_hardware_acked = bool(cmd.get("hardware_ack_received") or cmd.get("ack_source") in ("PHYSICAL_WATCH", "HARDWARE_ACK") or (is_acked and cmd.get("ack_source") != "RESCUER_CONFIRMATION"))
 
     return {
         "status": "success",
@@ -6043,6 +6050,11 @@ def get_wearable_command_live_state_endpoint(
         "command_sent": is_sent,
         "phone_notification_posted": is_phone_notif,
         "watch_acknowledged": is_acked,
+        "rescuer_confirmed": is_rescuer_confirmed,
+        "rescuer_confirmation_status": "RESCUER_CONFIRMED" if is_rescuer_confirmed else "PENDING",
+        "rescuer_confirmed_at": cmd.get("rescuer_confirmed_at") or (cmd.get("acknowledged_at") if cmd.get("ack_source") == "RESCUER_CONFIRMATION" else None),
+        "hardware_ack_received": is_hardware_acked,
+        "ack_source": cmd.get("ack_source"),
         "bridge_sent_at": cmd.get("bridge_sent_at"),
         "phone_notification_posted_at": cmd.get("phone_notification_posted_at"),
         "delivered_at": cmd.get("delivered_at"),
@@ -6223,6 +6235,17 @@ def get_bridge_status_endpoint(team_id: Optional[str] = None):
 
 @app.post("/api/wearable/telemetry")
 def log_wearable_telemetry_endpoint(req: WearableTelemetryRequest):
+    # Phase 5 & 6: Strict Device & Range Validation
+    dev_upper = req.device_id.upper()
+    if "T800" in dev_upper or (dev_upper not in ("DEV-WEARABLE-CALLPLUS", "CALLPLUS_7F1B", "CB:4E:FD:EE:7F:1B")):
+        raise HTTPException(status_code=400, detail=f"TELEMETRY_REJECTED_DEVICE_MISMATCH: Unauthorized wearable device '{req.device_id}'.")
+
+    if req.battery_pct is not None and (req.battery_pct < 0 or req.battery_pct > 100):
+        raise HTTPException(status_code=400, detail=f"TELEMETRY_REJECTED_OUT_OF_RANGE: Battery percentage {req.battery_pct}% is out of valid range (0-100%).")
+
+    if req.heart_rate_bpm is not None and (req.heart_rate_bpm < 30 or req.heart_rate_bpm > 240):
+        raise HTTPException(status_code=400, detail=f"TELEMETRY_REJECTED_OUT_OF_RANGE: Heart rate {req.heart_rate_bpm} bpm is out of valid range (30-240 bpm).")
+
     telemetry_id = db.log_wearable_telemetry(
         device_id=req.device_id,
         latitude=req.latitude,
@@ -6236,7 +6259,13 @@ def log_wearable_telemetry_endpoint(req: WearableTelemetryRequest):
         team_id=req.team_id,
         session_id=req.session_id,
     )
-    return {"status": "success", "telemetry_id": telemetry_id}
+    return {
+        "status": "success",
+        "telemetry_id": telemetry_id,
+        "device_id": req.device_id,
+        "battery_pct": req.battery_pct,
+        "heart_rate_bpm": req.heart_rate_bpm,
+    }
 
 
 @app.get("/api/wearable/telemetry/latest/{team_id}")

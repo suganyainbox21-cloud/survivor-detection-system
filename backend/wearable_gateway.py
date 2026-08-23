@@ -155,6 +155,8 @@ class WaveCallPlusConnectionManager:
         self.max_reconnect_attempts: int = 5
         self.discovered_capabilities: Dict[str, Any] = {}
         self.status_subscribers: List[Callable[[Dict[str, Any]], None]] = []
+        self.session_generation: int = 0
+        self.active_session_id: Optional[str] = None
 
     def get_state(self) -> str:
         return self.state.value
@@ -188,28 +190,42 @@ class WaveCallPlusConnectionManager:
         # 1. Reject if device_id is not allowlisted
         if dev_id_clean not in ("DEV-WEARABLE-CALLPLUS", "CALLPLUS_7F1B"):
             self.state = WearableConnectionState.UNSUPPORTED
-            if self.active_device_id:
-                self.last_error = f"Device '{device_id}' is not the approved wearable DEV-WEARABLE-CALLPLUS (already connected as '{self.active_device_id}')."
+            if self.active_device_id and self.active_device_id != dev_id_clean:
+                self.last_error = f"SECOND_WEARABLE_REJECTED: Device '{device_id}' is not the approved wearable DEV-WEARABLE-CALLPLUS (already connected as '{self.active_device_id}')."
+                wearable_logger.warning(f"[WEARABLE] {self.last_error}")
             else:
                 self.last_error = f"Device '{device_id}' is not the approved wearable DEV-WEARABLE-CALLPLUS."
+                wearable_logger.warning(f"[WEARABLE] Connection rejected: {self.last_error}")
             return False, self.last_error
 
         # 2. Reject if bluetooth_name is provided but is not exactly "CALLPLUS_7F1B"
         if bluetooth_name is not None and bluetooth_name.strip() != self.ALLOWED_BLUETOOTH_NAME:
             self.state = WearableConnectionState.UNSUPPORTED
-            self.last_error = f"Bluetooth name '{bluetooth_name}' does not match approved '{self.ALLOWED_BLUETOOTH_NAME}'."
+            if self.active_device_id and self.active_device_id != dev_id_clean:
+                self.last_error = f"SECOND_WEARABLE_REJECTED: Bluetooth name '{bluetooth_name}' does not match approved '{self.ALLOWED_BLUETOOTH_NAME}' (already connected as '{self.active_device_id}')."
+                wearable_logger.warning(f"[WEARABLE] {self.last_error}")
+            else:
+                self.last_error = f"Bluetooth name '{bluetooth_name}' does not match approved '{self.ALLOWED_BLUETOOTH_NAME}'."
+                wearable_logger.warning(f"[WEARABLE] Connection rejected: {self.last_error}")
             return False, self.last_error
 
         # 3. Reject if MAC is provided but does not match
         target_mac = mac_address or self.ALLOWED_MAC
         if mac_address is not None and target_mac.upper() != self.ALLOWED_MAC.upper():
             self.state = WearableConnectionState.UNSUPPORTED
-            self.last_error = f"Device MAC '{target_mac}' does not match configured Wave Call Plus ({self.ALLOWED_MAC})."
+            if self.active_device_id and self.active_device_id != dev_id_clean:
+                self.last_error = f"SECOND_WEARABLE_REJECTED: Device MAC '{target_mac}' does not match configured Wave Call Plus ({self.ALLOWED_MAC}) (already connected as '{self.active_device_id}')."
+                wearable_logger.warning(f"[WEARABLE] {self.last_error}")
+            else:
+                self.last_error = f"Device MAC '{target_mac}' does not match configured Wave Call Plus ({self.ALLOWED_MAC})."
+                wearable_logger.warning(f"[WEARABLE] Connection rejected: {self.last_error}")
             return False, self.last_error
 
         # 4. Prevent duplicate watch connections if already connected
         if self.state == WearableConnectionState.CONNECTED and self.active_device_id and self.active_device_id != dev_id_clean:
-            return False, f"Cannot connect '{device_id}': Wave Call Plus is already connected as '{self.active_device_id}'."
+            self.last_error = f"SECOND_WEARABLE_REJECTED: Cannot connect '{device_id}': Wave Call Plus is already connected as '{self.active_device_id}'."
+            wearable_logger.warning(f"[WEARABLE] {self.last_error}")
+            return False, self.last_error
 
         self.active_device_id = dev_id_clean
         self.active_mac = target_mac
@@ -223,7 +239,9 @@ class WaveCallPlusConnectionManager:
         self.state = WearableConnectionState.CONNECTED
         self.reconnect_attempts = 0
         self.last_error = None
-        self._notify_subscribers({"event": "CONNECTED", "device_id": dev_id_clean, "mac": target_mac})
+        self.session_generation += 1
+        self.active_session_id = f"BLE-SESS-{self.session_generation}-{int(datetime.now(timezone.utc).timestamp())}"
+        self._notify_subscribers({"event": "CONNECTED", "device_id": dev_id_clean, "mac": target_mac, "session_id": self.active_session_id, "generation": self.session_generation})
         return True, f"Connected to Wave Call Plus ({self.ALLOWED_BLUETOOTH_NAME} / {target_mac})."
 
     def reconnect(self, physical_confirmed: bool = False) -> Tuple[bool, str]:
@@ -251,14 +269,18 @@ class WaveCallPlusConnectionManager:
         self.last_seen = datetime.now(timezone.utc).isoformat()
         self.reconnect_attempts = 0
         self.last_error = None
-        self._notify_subscribers({"event": "RECONNECTED", "device_id": self.active_device_id, "attempt": self.reconnect_attempts})
+        self.session_generation += 1
+        self.active_session_id = f"BLE-SESS-{self.session_generation}-{int(datetime.now(timezone.utc).timestamp())}"
+        self._notify_subscribers({"event": "RECONNECTED", "device_id": self.active_device_id, "attempt": self.reconnect_attempts, "session_id": self.active_session_id, "generation": self.session_generation})
         return True, f"Reconnected to Wave Call Plus [{self.active_mac}]."
 
     def disconnect(self, device_id: Optional[str] = None) -> Tuple[bool, str]:
-        """Disconnects the active smartwatch safely."""
+        """Disconnects the active smartwatch safely and invalidates the session."""
         self.state = WearableConnectionState.DISCONNECTED
         self.last_seen = datetime.now(timezone.utc).isoformat()
-        self._notify_subscribers({"event": "DISCONNECTED", "device_id": device_id or self.active_device_id})
+        self.session_generation += 1
+        self.active_session_id = None
+        self._notify_subscribers({"event": "DISCONNECTED", "device_id": device_id or self.active_device_id, "session_generation": self.session_generation})
         return True, f"Wave Call Plus [{self.active_mac}] disconnected."
 
     def discover_real_capabilities(self, device_id: str) -> Dict[str, Any]:
