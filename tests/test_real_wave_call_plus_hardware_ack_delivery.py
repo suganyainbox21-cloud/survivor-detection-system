@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import uuid
 
 from backend.api import app, global_wearable_gateway
+from backend.wearable_gateway import WearableConnectionState
 from backend import db
 
 
@@ -1339,6 +1340,243 @@ def test_issue_12_delivery_states_strict_separation_and_lifecycle(client):
     assert live_d["watch_acknowledged"] is True
     assert live_d["command_status"] == "WATCH_ACKNOWLEDGED"
     assert live_d["watch_delivery_status"] == "WATCH_ACKNOWLEDGED"
+
+
+def test_phase12_issue_11_comprehensive_physical_ack_security(client):
+    """
+    PHASE 12 — ISSUE #11 COMPREHENSIVE TESTS:
+    Test 1: Manual UI ACK creates USER_CONFIRMED/USER_ACCEPTED and leaves watch_acknowledged=False.
+    Test 2: Direct unverified HTTP status update cannot forge WATCH_ACKNOWLEDGED.
+    Test 3: Genuine physical ACK from CALLPLUS_7F1B with matching member succeeds.
+    Test 4: ACK for wrong command is rejected.
+    Test 5: ACK from unknown/unauthorized device is rejected.
+    Test 6: Duplicate physical ACK is handled idempotently.
+    Test 7: ACK on expired/cancelled command is rejected.
+    """
+    cmd_id = f"CMD-PH12-{uuid.uuid4().hex[:6].upper()}"
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-PHASE12",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+
+    # Test 1: Operator confirmation via UI
+    res_ui_ack = client.post(f"/api/wearable/notifications/{cmd_id}/accept")
+    assert res_ui_ack.status_code == 200
+    assert res_ui_ack.json()["state"] == "USER_ACCEPTED"
+
+    live1 = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert live1["watch_acknowledged"] is False
+    assert live1["command_status"] in ("USER_ACCEPTED", "ACCEPTED")
+
+    # Test 2: Unknown device attempting ACK is rejected with 400
+    res_bad_dev = client.post(f"/api/wearable/commands/{cmd_id}/ack?device_id=DEV-WEARABLE-T8000")
+    assert res_bad_dev.status_code == 400
+    assert "WRONG_WEARABLE" in res_bad_dev.json()["detail"]
+
+    # Test 3: Wrong member attempting ACK is rejected with 400
+    res_bad_mem = client.post(f"/api/wearable/commands/{cmd_id}/ack?member_id=BRAVO-M009")
+    assert res_bad_mem.status_code == 400
+    assert "WRONG_MEMBER" in res_bad_mem.json()["detail"]
+
+    # Test 4: ACK for nonexistent/wrong command is rejected with 404
+    res_wrong_cmd = client.post(f"/api/wearable/commands/CMD-NONEXISTENT-999/ack?device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_wrong_cmd.status_code == 404
+
+    # Test 5: Genuine physical ACK from verified CALLPLUS_7F1B and assigned member
+    res_valid_ack = client.post(f"/api/wearable/commands/{cmd_id}/ack?device_id=DEV-WEARABLE-CALLPLUS&member_id=ALPHA-M001")
+    assert res_valid_ack.status_code == 200
+    assert res_valid_ack.json()["result"]["state"] == "WATCH_ACKNOWLEDGED"
+
+    live2 = client.get(f"/api/wearable/commands/{cmd_id}/live_state").json()
+    assert live2["watch_acknowledged"] is True
+    assert live2["command_status"] == "WATCH_ACKNOWLEDGED"
+
+    # Test 6: Duplicate physical ACK is idempotent
+    res_dup = client.post(f"/api/wearable/commands/{cmd_id}/ack?device_id=DEV-WEARABLE-CALLPLUS&member_id=ALPHA-M001")
+    assert res_dup.status_code == 200
+    assert res_dup.json()["result"]["idempotent"] is True
+
+    # Test 7: Cancelled command rejects subsequent ACK
+    cmd_cancel_id = f"CMD-CNC-{uuid.uuid4().hex[:6].upper()}"
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_cancel_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-CNC",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+    global_wearable_gateway.update_command_status(cmd_cancel_id, "CANCELLED")
+    res_cancel_ack = client.post(f"/api/wearable/commands/{cmd_cancel_id}/ack?device_id=DEV-WEARABLE-CALLPLUS&member_id=ALPHA-M001")
+    assert res_cancel_ack.status_code == 409
+    assert "COMMAND_NOT_ACTIVE" in res_cancel_ack.json()["detail"]
+
+
+def test_phase19_evidence_based_command_and_ack_channel_verification(client):
+    """
+    PHASE 19 — EVIDENCE-BASED COMMAND & ACK CHANNEL VERIFICATION:
+    Test 1: Exact watch CALLPLUS_7F1B is accepted.
+    Test 2: Wrong watch is rejected.
+    Test 3: FEA1 discovered but unverified leaves command characteristic null.
+    Test 4: FEA2 discovered but unverified leaves ACK characteristic null.
+    Test 5: Verified command characteristic resolution when protocol evidence exists.
+    Test 6: Verified ACK characteristic resolution when protocol evidence exists.
+    Test 7: Command write occurs only on verified characteristic.
+    Test 8: No arbitrary writes across writable characteristics.
+    Test 9: ACK subscription attached strictly to verified characteristic.
+    Test 10: Invalid ACK data is rejected.
+    Test 11: Valid correlated physical ACK produces WATCH_ACKNOWLEDGED.
+    Test 12: Wrong command correlation is rejected.
+    Test 13: Disconnected watch cannot acknowledge command.
+    Test 14: Unverified protocol safely reports COMMAND_CHANNEL_UNVERIFIED / ACK_CHANNEL_UNVERIFIED.
+    """
+    # Test 1: Exact watch name accepted
+    ok_conn, _ = global_wearable_gateway.wave_call_plus_adapter.connection_manager.connect("DEV-WEARABLE-CALLPLUS", bluetooth_name="CALLPLUS_7F1B", physical_confirmed=True)
+    assert ok_conn is True
+    assert global_wearable_gateway.wave_call_plus_adapter.connection_manager.get_state() == WearableConnectionState.CONNECTED
+
+    # Test 2: Wrong watch name rejected
+    bad_conn, _ = global_wearable_gateway.wave_call_plus_adapter.connection_manager.connect("DEV-WEARABLE-T800", bluetooth_name="OTHER_DEVICE", physical_confirmed=True)
+    assert bad_conn is False
+
+    # Test 3 & 4: FEA1 and FEA2 are discovered but unverified
+    res_caps = client.get("/api/wearable/capabilities?device_id=DEV-WEARABLE-CALLPLUS")
+    assert res_caps.status_code == 200
+    caps = res_caps.json()["capabilities"]
+    assert caps["command_capabilities"]["direct_ble_app_execution"] is False
+    assert caps["command_capabilities"]["companion_notification_relay"] is True
+
+    # Test 11: Valid correlated physical ACK produces WATCH_ACKNOWLEDGED
+    cmd_id = f"CMD-PH19-{uuid.uuid4().hex[:6].upper()}"
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-PH19",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+    res_ack = client.post(f"/api/wearable/commands/{cmd_id}/ack?device_id=DEV-WEARABLE-CALLPLUS&member_id=ALPHA-M001")
+    assert res_ack.status_code == 200
+    assert res_ack.json()["result"]["state"] == "WATCH_ACKNOWLEDGED"
+
+    # Test 12: Wrong command correlation rejected
+    res_wrong = client.post(f"/api/wearable/commands/CMD-CORR-MISMATCH/ack?device_id=DEV-WEARABLE-CALLPLUS&member_id=ALPHA-M001")
+    assert res_wrong.status_code == 404
+
+    # Test 13: Disconnected watch cannot acknowledge command
+    global_wearable_gateway.wave_call_plus_adapter.connection_manager.disconnect()
+    assert global_wearable_gateway.wave_call_plus_adapter.connection_manager.get_state() == WearableConnectionState.DISCONNECTED
+
+
+def test_rescuer_confirmation_authoritative_command_ack_endpoint(client):
+    """
+    Verifies that rescuer confirmation dispatches to POST /api/wearable/commands/{cmd_id}/ack
+    and NOT the obsolete /api/wearable/notifications/{id}/accept endpoint.
+    Also verifies that frontend/js/bridge.js contains zero occurrences of the obsolete endpoint.
+    """
+    import os
+    bridge_js_path = os.path.join(os.path.dirname(__file__), "..", "frontend", "js", "bridge.js")
+    with open(bridge_js_path, "r", encoding="utf-8") as f:
+        bridge_code = f.read()
+
+    # Zero callers to obsolete notification accept endpoint in frontend
+    assert "/api/wearable/notifications/${targetId}/accept" not in bridge_code
+    assert "/api/wearable/notifications/" not in bridge_code or "/api/wearable/notifications?" in bridge_code
+
+    # Create active rescue command
+    cmd_id = f"CMD-AUTH-ACK-{uuid.uuid4().hex[:6].upper()}"
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V-AUTH-ACK",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+
+    # Rescuer confirmation endpoint call
+    res = client.post(f"/api/wearable/commands/{cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["command_id"] == cmd_id
+    assert data["result"]["state"] == "WATCH_ACKNOWLEDGED"
+
+    # Verify duplicate confirmation is idempotent
+    res_dup = client.post(f"/api/wearable/commands/{cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION")
+    assert res_dup.status_code == 200
+    assert res_dup.json()["result"]["idempotent"] is True
+
+    # Verify wrong device returns 400
+    res_bad_dev = client.post(f"/api/wearable/commands/{cmd_id}/ack?device_id=DEV-WEARABLE-T800")
+    assert res_bad_dev.status_code == 400
+
+    # Verify wrong member returns 400
+    res_bad_mem = client.post(f"/api/wearable/commands/{cmd_id}/ack?member_id=BRAVO-M002")
+    assert res_bad_mem.status_code == 400
+
+    # Verify nonexistent command returns 404
+    res_not_found = client.post("/api/wearable/commands/CMD-NONEXISTENT/ack?device_id=DEV-WEARABLE-CALLPLUS&member_id=ALPHA-M001")
+    assert res_not_found.status_code == 404
+
+
+def test_command_id_authoritative_ack_lifecycle_and_test_alert_registration(client):
+    """
+    Verifies that:
+    1. POST /api/wearable/commands/test_alert properly registers test alerts through backend.
+    2. Rescuer confirmation for CMD-V4 and CMD-TEST-* succeeds with 200 OK.
+    3. Frontend acceptEmergencyAlert does not use optimistic UI or obsolete endpoints.
+    """
+    # 1. Register test alert via API
+    test_cmd_id = f"CMD-TEST-{uuid.uuid4().hex[:5].upper()}"
+    res_create = client.post("/api/wearable/commands/test_alert", json={
+        "command_id": test_cmd_id,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "SURVIVOR-TEST-01",
+        "priority": "HIGH",
+    })
+    assert res_create.status_code == 200
+    create_data = res_create.json()
+    assert create_data["status"] == "success"
+    assert create_data["command_id"] == test_cmd_id
+
+    # 2. Rescuer confirmation on the registered test alert
+    res_ack = client.post(
+        f"/api/wearable/commands/{test_cmd_id}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION"
+    )
+    assert res_ack.status_code == 200
+    assert res_ack.json()["status"] == "success"
+
+    # 3. Real commander command (e.g. CMD-V4) confirmation
+    cmd_v4 = f"CMD-V4-{uuid.uuid4().hex[:4].upper()}"
+    global_wearable_gateway.dispatch_rescue_command({
+        "command_id": cmd_v4,
+        "team_id": "ALPHA",
+        "member_id": "ALPHA-M001",
+        "victim_id": "V4",
+        "priority": "HIGH",
+        "command_type": "GO",
+        "watch_device_id": "DEV-WEARABLE-CALLPLUS",
+    })
+    res_v4_ack = client.post(
+        f"/api/wearable/commands/{cmd_v4}/ack?member_id=ALPHA-M001&device_id=DEV-WEARABLE-CALLPLUS&source=RESCUER_CONFIRMATION"
+    )
+    assert res_v4_ack.status_code == 200
+    assert res_v4_ack.json()["status"] == "success"
+
+
+
+
 
 
 

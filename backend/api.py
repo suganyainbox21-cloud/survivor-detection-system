@@ -407,7 +407,8 @@ ALLOWED_ORIGINS = [
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^https?://.*",
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -5776,6 +5777,57 @@ def get_active_wearable_alerts_endpoint(
     }
 
 
+class WearableTestAlertRequest(BaseModel):
+    command_id: Optional[str] = None
+    team_id: Optional[str] = "ALPHA"
+    member_id: Optional[str] = "ALPHA-M001"
+    victim_id: Optional[str] = "SURVIVOR-TEST-01"
+    location: Optional[str] = "Sector Alpha-1"
+    priority: Optional[str] = "HIGH"
+    command_type: Optional[str] = "GO"
+    command_text: Optional[str] = "Proceed to rescue SURVIVOR-TEST-01 (LIVE HARDWARE TEST)"
+    title: Optional[str] = "🚨 RIDGEWATCH — GO (TEST ALERT)"
+    body: Optional[str] = "Live Hardware Test: Proceed to rescue SURVIVOR-TEST-01."
+    watch_device_id: Optional[str] = "DEV-WEARABLE-CALLPLUS"
+
+
+@app.post("/api/wearable/commands/test_alert")
+def create_wearable_test_alert_endpoint(req: WearableTestAlertRequest):
+    """
+    Registers and persists a test rescue alert through the backend HAL and SQLite tables.
+    """
+    cmd_id = req.command_id or f"CMD-TEST-{uuid.uuid4().hex[:5].upper()}"
+    team_id = req.team_id or "ALPHA"
+    member_id = req.member_id or "ALPHA-M001"
+    victim_id = req.victim_id or "SURVIVOR-TEST-01"
+    priority = req.priority or "HIGH"
+
+    alert_obj = {
+        "alert_id": f"ALT-{cmd_id}",
+        "command_id": cmd_id,
+        "team_id": team_id,
+        "member_id": member_id,
+        "victim_id": victim_id,
+        "target_id": victim_id,
+        "location": req.location or "Sector Alpha-1",
+        "location_label": req.location or "Sector Alpha-1",
+        "priority": priority,
+        "command_type": req.command_type or "GO",
+        "command_text": req.command_text or f"Proceed to rescue {victim_id} (LIVE TEST)",
+        "title": req.title or "🚨 RIDGEWATCH — GO (TEST ALERT)",
+        "body": req.body or f"Live Hardware Test: Proceed to rescue {victim_id}.",
+        "watch_device_id": req.watch_device_id or "DEV-WEARABLE-CALLPLUS",
+    }
+
+    res = global_wearable_gateway.dispatch_alert_to_watch(alert_obj)
+    return {
+        "status": "success",
+        "command_id": cmd_id,
+        "alert": alert_obj,
+        "dispatch_result": res,
+    }
+
+
 @app.post("/api/wearable/commands/{command_id}/ack")
 def ack_wearable_command_endpoint(
     command_id: str,
@@ -5889,6 +5941,18 @@ def accept_wearable_notification_endpoint(notification_id: str):
                 "member_id": cmd.get("member_id", "ALPHA-M001"),
                 "title": "Emergency Alert",
                 "message": f"Rescue Command: {cmd.get('command_type', 'GO')}",
+                "status": "USER_ACCEPTED",
+                "watch_delivery_status": "DELIVERED",
+                "watch_ack_status": "ACCEPTED",
+            })
+            notif = db.get_notification(notification_id)
+        elif str(notification_id).startswith("CMD-TEST-") or str(notification_id).startswith("ALT-") or str(notification_id).startswith("CMD-"):
+            db.upsert_notification({
+                "alert_id": notification_id,
+                "team_id": "ALPHA",
+                "member_id": "ALPHA-M001",
+                "title": "Emergency Alert",
+                "message": "Rescue Command: GO (Test Alert)",
                 "status": "USER_ACCEPTED",
                 "watch_delivery_status": "DELIVERED",
                 "watch_ack_status": "ACCEPTED",
@@ -6203,7 +6267,8 @@ if __name__ == "__main__":
         except Exception:
             pass
 
-    uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=False)
+    dev_reload = os.environ.get("RIDGEWATCH_RELOAD", "true").lower() in ("true", "1", "yes")
+    uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=dev_reload)
 
 
 

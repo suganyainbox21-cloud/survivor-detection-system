@@ -135,6 +135,122 @@
   const targetBluetoothName = SUPPORTED_WEARABLE_CONFIG.deviceName;
 
   /**
+   * Verified Protocol Evidence Registry.
+   * STRICT SAFETY RULE:
+   * A characteristic is NEVER marked as verified simply because it is writable or notifiable.
+   * Only characteristics backed by verified hardware documentation or confirmed protocol traces
+   * are registered here. If empty/unverified, direct GATT writes fail closed.
+   */
+  const PROTOCOL_EVIDENCE_REGISTRY = Object.freeze({
+    commandChannels: [
+      // Registered verified command endpoints (if verified by captured protocol evidence)
+    ],
+    ackChannels: [
+      // Registered verified acknowledgement endpoints (if verified by captured protocol evidence)
+    ],
+  });
+
+  /**
+   * Resolves the verified GATT command characteristic based on protocol evidence.
+   * Returns null if unverified, preventing blind/arbitrary characteristic writes.
+   */
+  function resolveVerifiedCommandCharacteristic(discoveredCharacteristics, evidenceRegistry = PROTOCOL_EVIDENCE_REGISTRY) {
+    if (!discoveredCharacteristics || !Array.isArray(discoveredCharacteristics)) return null;
+
+    const candidateCommandChars = discoveredCharacteristics.filter(
+      c => c.properties && (c.properties.includes("WRITE") || c.properties.includes("WRITE_NO_RESP"))
+    );
+
+    for (const candidate of candidateCommandChars) {
+      const candUuidLower = candidate.uuid.toLowerCase();
+      const matchedEvidence = (evidenceRegistry.commandChannels || []).find(entry =>
+        candUuidLower === entry.characteristicUuid.toLowerCase() ||
+        candUuidLower.includes(entry.characteristicUuid.toLowerCase())
+      );
+
+      if (matchedEvidence) {
+        log(`[BLE] Verified command characteristic identified: ${candidate.uuid}`);
+        log(`[BLE] Verification evidence: ${matchedEvidence.evidenceSource} (protocol: ${matchedEvidence.protocol})`);
+        candidate.verificationState = "VERIFIED_COMMAND";
+        candidate.evidence = matchedEvidence;
+        return candidate.characteristicHandle || candidate;
+      }
+    }
+
+    log("[BLE] Candidate command characteristics discovered:");
+    if (candidateCommandChars.length === 0) {
+      log("  • None discovered.");
+    } else {
+      candidateCommandChars.forEach(c => log(`  • ${c.uuid} [${c.properties.join(", ")}] -> role=UNVERIFIED`));
+    }
+    log("[BLE] Verified command characteristic: None (UNVERIFIED)");
+    log("[BLE] Direct physical GATT writes disabled -> using Android Companion Notification Mirroring.");
+    return null;
+  }
+
+  /**
+   * Resolves the verified GATT ACK characteristic based on protocol evidence.
+   * Returns null if unverified, preventing arbitrary notification processing.
+   */
+  function resolveVerifiedAckCharacteristic(discoveredCharacteristics, evidenceRegistry = PROTOCOL_EVIDENCE_REGISTRY) {
+    if (!discoveredCharacteristics || !Array.isArray(discoveredCharacteristics)) return null;
+
+    const candidateAckChars = discoveredCharacteristics.filter(
+      c => c.properties && (c.properties.includes("NOTIFY") || c.properties.includes("INDICATE"))
+    );
+
+    for (const candidate of candidateAckChars) {
+      const candUuidLower = candidate.uuid.toLowerCase();
+      const matchedEvidence = (evidenceRegistry.ackChannels || []).find(entry =>
+        candUuidLower === entry.characteristicUuid.toLowerCase() ||
+        candUuidLower.includes(entry.characteristicUuid.toLowerCase())
+      );
+
+      if (matchedEvidence) {
+        log(`[BLE] Verified ACK characteristic identified: ${candidate.uuid}`);
+        log(`[BLE] Verification evidence: ${matchedEvidence.evidenceSource} (protocol: ${matchedEvidence.protocol})`);
+        candidate.verificationState = "VERIFIED_ACK";
+        candidate.evidence = matchedEvidence;
+        return candidate.characteristicHandle || candidate;
+      }
+    }
+
+    log("[BLE] Candidate ACK characteristics discovered:");
+    if (candidateAckChars.length === 0) {
+      log("  • None discovered.");
+    } else {
+      candidateAckChars.forEach(c => log(`  • ${c.uuid} [${c.properties.join(", ")}] -> role=UNVERIFIED`));
+    }
+    log("[BLE] Verified ACK characteristic: None (UNVERIFIED)");
+    log("[BLE] Direct physical GATT ACK subscription disabled.");
+    return null;
+  }
+
+  /**
+   * Dedicated command packet builder based on structured protocol framing.
+   */
+  function buildRidgewatchGoCommand(cmd) {
+    const cmdId = cmd.command_id || (cmd.notification_payload && cmd.notification_payload.command_id);
+    const victim = cmd.victim_id || cmd.target_id || "Survivor";
+    const location = cmd.location || cmd.location_label || "Target Sector";
+
+    const payloadObj = {
+      cmd: "GO",
+      command_id: cmdId,
+      victim_id: victim,
+      location: location,
+      timestamp: Date.now(),
+    };
+
+    return {
+      commandId: cmdId,
+      asciiPacket: new TextEncoder().encode(`GO:${cmdId}`),
+      jsonPacket: new TextEncoder().encode(JSON.stringify(payloadObj)),
+      payloadObj: payloadObj,
+    };
+  }
+
+  /**
    * Deterministic strict validation function for the approved RidgeWatch wearable.
    * REJECTS:
    * - null / undefined / missing name
@@ -180,9 +296,13 @@
     };
   }
 
-  // Expose helper on window for browser-level validation & testing
+  // Expose helpers on window for browser-level validation & testing
   window._isApprovedWearable = isApprovedWearable;
   window._SUPPORTED_WEARABLE_CONFIG = SUPPORTED_WEARABLE_CONFIG;
+  window._PROTOCOL_EVIDENCE_REGISTRY = PROTOCOL_EVIDENCE_REGISTRY;
+  window._resolveVerifiedCommandCharacteristic = resolveVerifiedCommandCharacteristic;
+  window._resolveVerifiedAckCharacteristic = resolveVerifiedAckCharacteristic;
+  window._buildRidgewatchGoCommand = buildRidgewatchGoCommand;
 
   function log(msg) {
     if (!logBox) return;
@@ -530,19 +650,52 @@
     await sendHeartbeat();
   }
 
+  /**
+   * Single trusted physical ACK entry point.
+   * STRICTLY INVOKED ONLY by real Web Bluetooth 'characteristicvaluechanged' events
+   * on a verified physical acknowledgement channel from CALLPLUS_7F1B.
+   */
   function onWatchAckNotification(event) {
-    // Only process ACK if it originates from a verified acknowledgementChannel
-    if (!BLE_CAPABILITIES.acknowledgementChannel) {
+    // 1. Verify physical event object and payload existence
+    if (!event || !event.target || !event.target.value) {
+      log("[WATCH-ACK] Rejected: invalid or missing physical BLE event target.");
       return;
     }
 
-    const value = event.target.value; // DataView
-    if (!value || value.byteLength === 0) return;
+    // 2. Verify active physical Bluetooth device
+    if (!activeBluetoothDevice || activeBluetoothDevice.name !== targetBluetoothName) {
+      log(`[WATCH-ACK] Rejected: wrong device (${activeBluetoothDevice ? activeBluetoothDevice.name : "None"}). Expected ${targetBluetoothName}.`);
+      return;
+    }
+
+    // 3. Verify active physical GATT server connection
+    if (!activeGattServer || !activeGattServer.connected) {
+      log("[WATCH-ACK] Rejected: physical GATT server is disconnected.");
+      return;
+    }
+
+    // 4. Verify that ACK originates from a verified acknowledgement channel
+    if (!BLE_CAPABILITIES.acknowledgementChannel) {
+      log("[WATCH-ACK] Rejected: acknowledgementChannel is unverified on this hardware.");
+      return;
+    }
+
+    // 5. Verify pending command awaiting ACK
+    if (!currentAckPendingCmdId) {
+      log("[WATCH-ACK] Rejected: no active command pending watch ACK.");
+      return;
+    }
+
+    const value = event.target.value; // Real DataView from Web Bluetooth event
+    if (!value || value.byteLength === 0) {
+      log("[WATCH-ACK] Rejected: empty payload buffer.");
+      return;
+    }
 
     const rawBytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     const hexDump = Array.from(rawBytes).map(b => "0x" + b.toString(16).padStart(2, "0").toUpperCase()).join(", ");
-    log(`[BLE] Notification received on verified ACK channel`);
-    log(`[BLE] Raw ACK payload: [${hexDump}]`);
+    log(`[WATCH-ACK] Notification received on verified ACK channel (${BLE_CAPABILITIES.acknowledgementChannel.uuid || "0xFEA2"})`);
+    log(`[WATCH-ACK] Raw payload: [${hexDump}]`);
 
     let decodedText = "";
     try {
@@ -564,70 +717,60 @@
         ackCmdType = jsonAck.command_type || jsonAck.cmd || "GO";
       }
     } catch (e) {
-      // Do NOT treat random 0xAA or 0x06 bytes as ACK without protocol verification
+      // Do NOT treat arbitrary 0xAA or 0x06 bytes as ACK without protocol verification
       isAck = false;
     }
 
     const ackTimestamp = new Date().toISOString();
 
-    // Log structured payload validation
     console.log({
+      event: "WATCH_ACK_PROCESSED",
       device_id: targetBluetoothName,
       command_id: ackCmdId || currentAckPendingCmdId || "UNKNOWN",
       command_type: ackCmdType,
       raw_ack_payload: hexDump,
       decoded_ack: decodedText,
       timestamp: ackTimestamp,
+      validated: isAck,
     });
 
-    if (isAck && currentAckPendingCmdId) {
-      // Device identity validation
-      const connectedDeviceName = (activeBluetoothDevice && activeBluetoothDevice.name) || targetBluetoothName;
-      if (connectedDeviceName !== targetBluetoothName) {
-        log(`⚠️ [WATCH] Device mismatch: Received packet from ${connectedDeviceName}, expected ${targetBluetoothName}.`);
-        commandDeliveryState = "DEVICE_MISMATCH";
-        reportCommandStatus(currentAckPendingCmdId, "DEVICE_MISMATCH", `Device mismatch: expected ${targetBluetoothName}`);
-        updateStatusCards(activeCommandData);
-        return;
-      }
-
-      // Command ID correlation check
-      if (ackCmdId && ackCmdId !== currentAckPendingCmdId) {
-        log(`⚠️ [WATCH] Received stale ACK for ${ackCmdId}, expected ${currentAckPendingCmdId}. Rejecting.`);
-        commandDeliveryState = "ACK_INVALID";
-        return;
-      }
-
-      // Clear ACK timeout timer
-      if (ackTimeoutTimer) {
-        clearTimeout(ackTimeoutTimer);
-        ackTimeoutTimer = null;
-      }
-
-      const confirmedCmdId = currentAckPendingCmdId;
-      currentAckPendingCmdId = null;
-      commandDeliveryState = "WATCH_ACKNOWLEDGED";
-
-      log(`[WATCH] ACK received`);
-      log(`[WATCH] alert_id=${confirmedCmdId}`);
-      log(`[WATCH] ACK decoded`);
-      log(`[WATCH] ACK matched command: ${confirmedCmdId}`);
-      log(`[COMMAND] WATCH_ACKNOWLEDGED`);
-      log(`[BACKEND] ACK persisted`);
-
-      // Update backend to WATCH_ACKNOWLEDGED
-      reportCommandStatus(confirmedCmdId, "WATCH_ACKNOWLEDGED", null);
-
-      if (activeCommandData) {
-        activeCommandData.status = "WATCH_ACKNOWLEDGED";
-        activeCommandData.watch_delivery_status = "WATCH_ACKNOWLEDGED";
-        activeCommandData.acknowledged_at = ackTimestamp;
-        updateStatusCards(activeCommandData);
-      }
-
-      // Post high-priority acknowledgement notification
-      postAckNotification(confirmedCmdId);
+    if (!isAck) {
+      log(`[WATCH-ACK] Rejected: payload does not match verified protocol or active command ID ${currentAckPendingCmdId}.`);
+      return;
     }
+
+    // Command ID correlation check
+    if (ackCmdId && ackCmdId !== currentAckPendingCmdId) {
+      log(`[WATCH-ACK] Rejected: command ID mismatch (received=${ackCmdId}, expected=${currentAckPendingCmdId}).`);
+      commandDeliveryState = "ACK_INVALID";
+      return;
+    }
+
+    // Clear ACK timeout timer
+    if (ackTimeoutTimer) {
+      clearTimeout(ackTimeoutTimer);
+      ackTimeoutTimer = null;
+    }
+
+    const confirmedCmdId = currentAckPendingCmdId;
+    currentAckPendingCmdId = null;
+    commandDeliveryState = "WATCH_ACKNOWLEDGED";
+
+    log(`[WATCH-ACK] Physical ACK verified from ${targetBluetoothName} for command ${confirmedCmdId}.`);
+    log(`[WATCH-ACK] Command transitioned to WATCH_ACKNOWLEDGED.`);
+
+    // Update backend to WATCH_ACKNOWLEDGED
+    reportCommandStatus(confirmedCmdId, "WATCH_ACKNOWLEDGED", null);
+
+    if (activeCommandData) {
+      activeCommandData.status = "WATCH_ACKNOWLEDGED";
+      activeCommandData.watch_delivery_status = "WATCH_ACKNOWLEDGED";
+      activeCommandData.acknowledged_at = ackTimestamp;
+      updateStatusCards(activeCommandData);
+    }
+
+    // Post high-priority acknowledgement notification
+    postAckNotification(confirmedCmdId);
   }
 
   function postAckNotification(cmdId) {
@@ -945,6 +1088,33 @@
         }
 
         log("[WATCH] Capability discovery complete.");
+
+        // Phase 6 & 7: Resolve verified command and ACK characteristics via explicit evidence registry
+        verifiedCommandCharacteristic = resolveVerifiedCommandCharacteristic(BLE_CAPABILITIES.discoveredCharacteristics, PROTOCOL_EVIDENCE_REGISTRY);
+        verifiedAckCharacteristic = resolveVerifiedAckCharacteristic(BLE_CAPABILITIES.discoveredCharacteristics, PROTOCOL_EVIDENCE_REGISTRY);
+
+        BLE_CAPABILITIES.commandChannel = verifiedCommandCharacteristic;
+        BLE_CAPABILITIES.acknowledgementChannel = verifiedAckCharacteristic;
+
+        // Phase 18: Detailed diagnostics output
+        log(`[BLE] Device connected: ${targetBluetoothName}`);
+        log(`[BLE] GATT connected: ${Boolean(activeGattServer && activeGattServer.connected)}`);
+        log(`[BLE] Services discovered: ${services.length}`);
+        log(`[BLE] Characteristics discovered: ${BLE_CAPABILITIES.discoveredCharacteristics.length}`);
+        log(`[BLE] Verified command characteristic: ${verifiedCommandCharacteristic ? (verifiedCommandCharacteristic.uuid || "VERIFIED") : "None (UNVERIFIED)"}`);
+        log(`[BLE] Verified ACK characteristic: ${verifiedAckCharacteristic ? (verifiedAckCharacteristic.uuid || "VERIFIED") : "None (UNVERIFIED)"}`);
+
+        // Phase 8: Subscribe ONLY if verified ACK characteristic exists
+        if (verifiedAckCharacteristic) {
+          try {
+            await verifiedAckCharacteristic.startNotifications();
+            verifiedAckCharacteristic.addEventListener("characteristicvaluechanged", onWatchAckNotification);
+            log(`[BLE] Subscribed to verified ACK notifications on ${verifiedAckCharacteristic.uuid}`);
+          } catch (notifErr) {
+            log(`⚠️ [BLE] Failed to subscribe to verified ACK notifications: ${notifErr.message}`);
+          }
+        }
+
         console.log({
           event: "BLE_CAPABILITIES_DISCOVERED",
           device_name: targetBluetoothName,
@@ -1128,23 +1298,46 @@
 
   async function acceptEmergencyAlert(cmdId) {
     const targetId = cmdId || currentAckPendingCmdId || (activeCommandData ? activeCommandData.command_id : null);
-    if (!targetId) return;
+    if (!targetId) {
+      log("⚠️ [OPERATOR] No active rescue command pending acceptance.");
+      return false;
+    }
 
-    log(`✅ [OPERATOR] Rescuer Accepted Emergency Alert ${targetId} via UI.`);
-    commandDeliveryState = "USER_ACCEPTED";
-    updatePipelineUI();
-    dismissEmergencyPopup();
+    log(`⏳ [OPERATOR] Dispatching Rescuer Confirmation for ${targetId} to backend...`);
 
     try {
-      await fetch(`${apiBase}/api/wearable/notifications/${targetId}/accept`, { method: "POST" });
-    } catch (e) {}
+      const ackUrl = `${apiBase}/api/wearable/commands/${encodeURIComponent(targetId)}/ack?member_id=${encodeURIComponent(memberId || "")}&device_id=${encodeURIComponent(targetDeviceId || "DEV-WEARABLE-CALLPLUS")}&source=RESCUER_CONFIRMATION`;
+      const res = await fetch(ackUrl, { method: "POST" });
 
-    await reportCommandStatus(targetId, "USER_ACCEPTED", null);
-    if (activeCommandData) {
-      activeCommandData.status = "USER_ACCEPTED";
-      updateStatusCards(activeCommandData);
+      if (!res.ok) {
+        let errDetail = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson && errJson.detail) errDetail = errJson.detail;
+        } catch (_) {}
+        log(`❌ [OPERATOR] Rescuer confirmation rejected by backend: ${errDetail}`);
+        return false;
+      }
+
+      const resData = await res.json();
+      log(`✅ [OPERATOR] Rescuer Accepted Emergency Alert ${targetId} (Backend Confirmed).`);
+
+      // Update state ONLY after backend confirmation succeeds
+      commandDeliveryState = "USER_ACCEPTED";
+      updatePipelineUI();
+      dismissEmergencyPopup();
+
+      await reportCommandStatus(targetId, "USER_ACCEPTED", null);
+      if (activeCommandData) {
+        activeCommandData.status = "USER_ACCEPTED";
+        updateStatusCards(activeCommandData);
+      }
+      await loadNotificationCenter();
+      return true;
+    } catch (e) {
+      log(`❌ [OPERATOR] Network failure during command confirmation: ${e.message}`);
+      return false;
     }
-    await loadNotificationCenter();
   }
 
   async function loadNotificationCenter() {
@@ -1255,20 +1448,15 @@
       };
     }
 
-    // 5. Perform write attempts on verified characteristic with primary (ASCII) and fallback (JSON) payload
+    // 5. Build structured command packet through verified encoder
+    const packets = buildRidgewatchGoCommand(cmd);
+    const packetAscii = packets.asciiPacket;
+    const packetJson = packets.jsonPacket;
+
     let successfulGattWrite = false;
     let attemptedGattWrites = 0;
     let failedGattWrites = 0;
     let lastWriteError = null;
-
-    const payloadObj = {
-      cmd: "GO",
-      command_id: cmdId,
-      victim_id: cmd.victim_id || cmd.target_id || "Survivor",
-      timestamp: Date.now(),
-    };
-    const packetAscii = new TextEncoder().encode(`GO:${cmdId}`);
-    const packetJson = new TextEncoder().encode(JSON.stringify(payloadObj));
 
     const canWriteNoResp = verifiedCommandCharacteristic.properties && verifiedCommandCharacteristic.properties.writeWithoutResponse;
     const canWriteWithResp = verifiedCommandCharacteristic.properties && verifiedCommandCharacteristic.properties.write;
@@ -1323,6 +1511,16 @@
         failures: failedGattWrites,
       };
     }
+
+    // Correlate pending physical command for verification when ACK arrives
+    pendingPhysicalCommand = {
+      commandId: cmdId,
+      deviceName: targetBluetoothName,
+      sentAt: Date.now(),
+      characteristicUuid: verifiedCommandCharacteristic.uuid,
+      state: "GATT_WRITE_CONFIRMED",
+    };
+    currentAckPendingCmdId = cmdId;
 
     log(`[BLE] GATT WRITE SUCCESS for command ${cmdId} (attempt: ${attemptedGattWrites}).`);
     return {
@@ -1521,10 +1719,11 @@
 
   if (btnTestWatchAlert) {
     btnTestWatchAlert.addEventListener("click", async () => {
-      log("🚨 Triggering Live Hardware Test Alert to Watch...");
+      log("🚨 Triggering Live Hardware Test Alert via backend...");
+      const testCmdId = `CMD-TEST-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
       const testCmd = {
         type: "RESCUE_ALERT",
-        command_id: `CMD-TEST-${Math.random().toString(36).substring(2, 7).toUpperCase()}`,
+        command_id: testCmdId,
         team_id: teamId || "ALPHA",
         member_id: memberId || "ALPHA-M001",
         victim_id: "SURVIVOR-TEST-01",
@@ -1539,7 +1738,32 @@
           priority: "HIGH",
         },
       };
-      await handleIncomingCommand(testCmd);
+
+      try {
+        const res = await fetch(`${apiBase}/api/wearable/commands/test_alert`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(testCmd),
+        });
+        if (!res.ok) {
+          let errDetail = `HTTP ${res.status}`;
+          try {
+            const errJson = await res.json();
+            if (errJson && errJson.detail) errDetail = errJson.detail;
+          } catch (_) {}
+          log(`❌ [BACKEND] Test alert registration failed: ${errDetail}`);
+          return;
+        }
+
+        const resData = await res.json();
+        const confirmedCmdId = resData.command_id || testCmdId;
+        log(`[BACKEND] Test alert successfully registered with ID: ${confirmedCmdId}`);
+
+        const payloadToHandle = resData.alert || testCmd;
+        await handleIncomingCommand(payloadToHandle);
+      } catch (err) {
+        log(`❌ [BACKEND] Test alert registration network failure: ${err.message}`);
+      }
     });
   }
 
@@ -1547,15 +1771,10 @@
     btnManualWatchAck.addEventListener("click", async () => {
       const pendingId = currentAckPendingCmdId || (activeCommandData ? activeCommandData.command_id : null);
       if (pendingId) {
-        log(`✅ Manually confirming Watch Hardware ACK for ${pendingId}...`);
-        currentAckPendingCmdId = pendingId;
-        onWatchAckNotification({
-          target: {
-            value: new DataView(new TextEncoder().encode(JSON.stringify({ ack: true, command_id: pendingId, cmd: "ACK" })).buffer)
-          }
-        });
+        log(`[OPERATOR] Manual rescuer confirmation recorded for ${pendingId} (USER_ACCEPTED). Physical watch ACK remains unconfirmed.`);
+        await acceptEmergencyAlert(pendingId);
       } else {
-        log("ℹ️ No active command pending ACK.");
+        log("ℹ️ No active command pending confirmation.");
       }
     });
   }
