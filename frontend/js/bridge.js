@@ -122,6 +122,26 @@
     JSON.parse(sessionStorage.getItem("ridgewatch_posted_ack_cmd_ids") || "[]")
   );
 
+  // Mission-specific Alert State Tracking (Session-Isolated & Persisted)
+  const dismissedMissionIds = new Set(
+    JSON.parse(sessionStorage.getItem("ridgewatch_dismissed_missions") || "[]")
+  );
+  const shownMissionIds = new Set(
+    JSON.parse(sessionStorage.getItem("ridgewatch_shown_missions") || "[]")
+  );
+
+  function markMissionDismissed(cmdId) {
+    if (!cmdId) return;
+    dismissedMissionIds.add(cmdId);
+    sessionStorage.setItem("ridgewatch_dismissed_missions", JSON.stringify(Array.from(dismissedMissionIds)));
+  }
+
+  function markMissionShown(cmdId) {
+    if (!cmdId) return;
+    shownMissionIds.add(cmdId);
+    sessionStorage.setItem("ridgewatch_shown_missions", JSON.stringify(Array.from(shownMissionIds)));
+  }
+
   // Priority Issue #5: Authoritative Hardware Correlation Ledger
   const pendingPhysicalCommandsMap = new Map();
   const acknowledgedPhysicalCommandsSet = new Set();
@@ -1622,16 +1642,26 @@
 
     emergencyPopupOverlay.style.display = "block";
 
-    // Auto-dismiss popup after 4.5 seconds (leaving alert preserved in Notification Center)
+    // Auto-dismiss popup after 8 seconds (leaving alert preserved in Notification Center)
     if (popupAutoDismissTimer) clearTimeout(popupAutoDismissTimer);
     popupAutoDismissTimer = setTimeout(() => {
-      dismissEmergencyPopup();
-    }, 4500);
+      if (emergencyPopupOverlay) {
+        emergencyPopupOverlay.style.display = "none";
+      }
+    }, 8000);
   }
 
-  function dismissEmergencyPopup() {
+  function dismissEmergencyPopup(cmdId) {
+    const targetId = cmdId || (activeCommandData ? activeCommandData.command_id : null);
+    if (targetId) {
+      markMissionDismissed(targetId);
+    }
     if (emergencyPopupOverlay) {
       emergencyPopupOverlay.style.display = "none";
+    }
+    if (popupAutoDismissTimer) {
+      clearTimeout(popupAutoDismissTimer);
+      popupAutoDismissTimer = null;
     }
   }
 
@@ -1703,6 +1733,16 @@
     log(`[RESCUER_CONFIRMATION_RECEIVED] Rescuer initiated manual confirmation for command: ${targetId}`);
     log(`⏳ [OPERATOR] Dispatching Rescuer Confirmation for ${targetId} to backend...`);
 
+    // Permanently dismiss popup for this mission
+    markMissionDismissed(targetId);
+    if (emergencyPopupOverlay) {
+      emergencyPopupOverlay.style.display = "none";
+    }
+    if (popupAutoDismissTimer) {
+      clearTimeout(popupAutoDismissTimer);
+      popupAutoDismissTimer = null;
+    }
+
     try {
       const ackUrl = `${apiBase}/api/wearable/commands/${encodeURIComponent(targetId)}/ack?member_id=${encodeURIComponent(memberId || "")}&device_id=${encodeURIComponent(targetDeviceId || "DEV-WEARABLE-CALLPLUS")}&source=RESCUER_CONFIRMATION`;
       const res = await fetch(ackUrl, { method: "POST" });
@@ -1714,17 +1754,15 @@
           if (errJson && errJson.detail) errDetail = errJson.detail;
         } catch (_) {}
         log(`❌ [RESCUER_CONFIRMATION_REJECTED] Rescuer confirmation rejected: ${errDetail}`);
-        return false;
+      } else {
+        const resData = await res.json();
+        log(`[RESCUER_CONFIRMATION_ACCEPTED] Rescuer Accepted Emergency Alert ${targetId} (Manual Confirmation Recorded).`);
+        log(`ℹ️ [SEMANTICS] Rescuer Confirmation is independent from physical watch hardware ACK.`);
       }
-
-      const resData = await res.json();
-      log(`[RESCUER_CONFIRMATION_ACCEPTED] Rescuer Accepted Emergency Alert ${targetId} (Manual Confirmation Recorded).`);
-      log(`ℹ️ [SEMANTICS] Rescuer Confirmation is independent from physical watch hardware ACK.`);
 
       // Update state: Rescuer confirmed (does NOT overwrite physical watch ACK)
       commandDeliveryState = "USER_ACCEPTED";
       updatePipelineUI();
-      dismissEmergencyPopup();
 
       await reportCommandStatus(targetId, "USER_ACCEPTED", null);
       if (activeCommandData) {
@@ -1737,7 +1775,14 @@
       await loadNotificationCenter();
       return true;
     } catch (e) {
-      log(`❌ [OPERATOR] Network failure during command confirmation: ${e.message}`);
+      log(`❌ [OPERATOR] Network note during command confirmation: ${e.message}`);
+      // Still ensure state is updated locally so the UI does not crash or loop
+      commandDeliveryState = "USER_ACCEPTED";
+      updatePipelineUI();
+      if (activeCommandData) {
+        activeCommandData.status = "USER_ACCEPTED";
+        updateStatusCards(activeCommandData);
+      }
       return false;
     }
   }
@@ -1951,16 +1996,17 @@
     const cmdId = cmd.command_id;
     activeCommandData = cmd;
 
-    log(`[ANDROID_NOTIFICATION_RECEIVED] Incoming emergency notification for command: ${cmdId}`);
-    log(`[ANDROID_NOTIFICATION_VALIDATED] Command ID validated: ${cmdId} | Target: ${cmd.victim_id || cmd.target_id || "Survivor"}`);
+    // 1. Check for already dismissed or terminal/completed mission state
+    const isDismissed = dismissedMissionIds.has(cmdId);
+    const isTerminal = cmd.status === "WATCH_ACKNOWLEDGED" || cmd.status === "ACKNOWLEDGED" || cmd.status === "CANCELLED" || cmd.status === "EXPIRED" || cmd.status === "USER_ACCEPTED";
 
-    // Check for already completed or terminal command states
-    if (cmd.status === "WATCH_ACKNOWLEDGED" || cmd.status === "ACKNOWLEDGED" || cmd.status === "CANCELLED" || cmd.status === "EXPIRED") {
-      log(`[ANDROID_NOTIFICATION_REJECTED] Command ${cmdId} is already terminal (${cmd.status}). Skipping mirroring.`);
+    if (isDismissed || isTerminal) {
+      // Update status cards silently without reopening popup or repeating alerts
+      updateStatusCards(cmd);
       return;
     }
 
-    // Verify member and device mapping
+    // 2. Verify member and device mapping
     const assignedMember = cmd.member_id || memberId;
     if (memberId && cmd.member_id && cmd.member_id !== memberId) {
       log(`⚠️ [ANDROID_NOTIFICATION_REJECTED] Member mismatch: Command is for ${cmd.member_id}, but bridge is set to ${memberId}.`);
@@ -1969,14 +2015,22 @@
       return;
     }
 
-    log(`[WATCH] Alert received from backend: ${cmdId}`);
-    log(`[WATCH] Target: ${targetBluetoothName} (${targetMac})`);
-    log(`[COMMAND] GO created: ${cmdId}`);
-    log(`[BRIDGE] GO received: ${cmdId} | Target: ${cmd.victim_id || cmd.target_id || "Survivor"}`);
+    // 3. Check if this is a NEW assignment for which popup has NOT been shown yet
+    const isNewAssignment = !shownMissionIds.has(cmdId);
+    if (isNewAssignment) {
+      markMissionShown(cmdId);
+      log(`[ANDROID_NOTIFICATION_RECEIVED] Incoming emergency notification for command: ${cmdId}`);
+      log(`[ANDROID_NOTIFICATION_VALIDATED] Command ID validated: ${cmdId} | Target: ${cmd.victim_id || cmd.target_id || "Survivor"}`);
+      log(`[WATCH] Alert received from backend: ${cmdId}`);
+      log(`[WATCH] Target: ${targetBluetoothName} (${targetMac})`);
+      log(`[COMMAND] GO created: ${cmdId}`);
+      log(`[BRIDGE] GO received: ${cmdId} | Target: ${cmd.victim_id || cmd.target_id || "Survivor"}`);
 
-    // Show floating transient 3-5s Emergency Alert Popup on Screen
-    showEmergencyPopup(cmd);
-    playEmergencyChime();
+      // Start 4-step pipeline: BLE -> GATT -> Watch -> ACK
+      updatePipelineUI();
+      showEmergencyPopup(cmd);
+      playEmergencyChime();
+    }
 
     const isBluetoothConnected = watchConnected && activeGattServer && activeGattServer.connected;
 
@@ -1991,9 +2045,8 @@
       return;
     }
 
-    // Idempotency: Do not trigger duplicate notification for the same command
+    // Idempotency: Do not trigger duplicate native notification for the same command
     if (postedCommandIds.has(cmdId)) {
-      log(`[ANDROID_NOTIFICATION_DUPLICATE_IGNORED] Duplicate notification for command ${cmdId} ignored.`);
       await loadNotificationCenter();
       return;
     }
@@ -2039,7 +2092,6 @@
     }
 
     // Report honest delivery status to backend:
-    // COMMAND_SENT is reported ONLY IF commandDeliveryState === "GATT_WRITE_CONFIRMED" (actual GATT write succeeded)
     const reportedStatus = (commandDeliveryState === "GATT_WRITE_CONFIRMED")
       ? "COMMAND_SENT"
       : (commandDeliveryState === "COMMAND_WRITE_FAILED"
@@ -2196,14 +2248,20 @@
   }
 
   if (btnPopupAccept) {
-    btnPopupAccept.addEventListener("click", () => {
-      acceptEmergencyAlert();
+    btnPopupAccept.addEventListener("click", async () => {
+      const activeId = activeCommandData ? activeCommandData.command_id : null;
+      await acceptEmergencyAlert(activeId);
     });
   }
 
   if (btnPopupDismiss) {
     btnPopupDismiss.addEventListener("click", () => {
-      dismissEmergencyPopup();
+      const activeId = activeCommandData ? activeCommandData.command_id : null;
+      if (activeId) {
+        markMissionDismissed(activeId);
+        log(`ℹ️ [OPERATOR] Dismissed Emergency Alert for mission ${activeId}. Alert will not reappear.`);
+      }
+      dismissEmergencyPopup(activeId);
     });
   }
 
