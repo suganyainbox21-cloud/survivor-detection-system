@@ -1,0 +1,117 @@
+package org.ridgewatch.rescuer.model
+
+import org.json.JSONObject
+import java.io.Serializable
+
+/**
+ * High-priority rescue command received from RIDGEWATCH backend.
+ */
+data class RescueCommand(
+    val commandId: String,
+    val teamId: String,
+    val memberId: String,
+    val commandType: String = "GO",
+    val targetId: String = "Survivor",
+    val victimId: String? = null,
+    val locationLabel: String = "Target Location",
+    val distanceM: Double? = null,
+    val title: String = "🚨 RIDGEWATCH — GO",
+    val body: String = "Survivor detected. Proceed to assigned rescue sector.",
+    val createdAt: String? = null,
+    val status: String = "SENT_TO_BRIDGE"
+) : Serializable {
+    companion object {
+        fun fromJson(json: JSONObject): RescueCommand {
+            val cmdId = json.optString("command_id", "CMD-UNKNOWN")
+            val notifObj = json.optJSONObject("notification_payload")
+            val title = notifObj?.optString("title") ?: json.optString("title", "🚨 RIDGEWATCH — GO")
+            val body = notifObj?.optString("body") ?: json.optString("message", "Survivor detected. Proceed to assigned sector.")
+
+            val dist = if (json.has("distance_m") && !json.isNull("distance_m")) {
+                json.optDouble("distance_m")
+            } else null
+
+            return RescueCommand(
+                commandId = cmdId,
+                teamId = json.optString("team_id", "ALPHA"),
+                memberId = json.optString("member_id", "ALPHA-M001"),
+                commandType = json.optString("command_type", "GO"),
+                targetId = json.optString("target_id", json.optString("victim_id", "Survivor")),
+                victimId = json.optString("victim_id").takeIf { it.isNotBlank() },
+                locationLabel = json.optString("location_label", json.optString("location", "Target Sector")),
+                distanceM = dist,
+                title = title,
+                body = body,
+                createdAt = json.optString("created_at"),
+                status = json.optString("status", "SENT_TO_BRIDGE")
+            )
+        }
+    }
+}
+
+/**
+ * Rescuer Bridge Heartbeat Sync Request.
+ */
+data class BridgeSyncRequest(
+    val sessionId: String,
+    val teamId: String,
+    val memberId: String,
+    val deviceName: String = "RidgeWatch Native Android Companion",
+    val watchDeviceId: String = "DEV-WEARABLE-CALLPLUS",
+    val watchMac: String = "CB:4E:FD:EE:7F:1B",
+    val watchModel: String = "Wave Call Plus",
+    val watchConnected: Boolean = false,
+    val bluetoothState: String = "ENABLED",
+    val gpsAvailable: Boolean = true,
+    val latitude: Double = 32.3739,
+    val longitude: Double = 77.2491,
+    val locationSource: String = "PHONE_GPS",
+    val status: String = "ONLINE",
+    val notes: String = "Native Android Companion Active"
+) {
+    fun toJsonString(): String {
+        val json = JSONObject()
+        json.put("session_id", sessionId)
+        json.put("team_id", teamId)
+        json.put("member_id", memberId)
+        json.put("device_name", deviceName)
+        json.put("watch_device_id", watchDeviceId)
+        json.put("watch_mac", watchMac)
+        json.put("watch_model", watchModel)
+        json.put("watch_connected", watchConnected)
+        json.put("bluetooth_state", bluetoothState)
+        json.put("gps_available", gpsAvailable)
+        json.put("latitude", latitude)
+        json.put("longitude", longitude)
+        json.put("location_source", locationSource)
+        json.put("status", status)
+        json.put("notes", notes)
+        return json.toString()
+    }
+}
+
+/**
+ * Rescuer Bridge Heartbeat Sync Response.
+ */
+data class BridgeSyncResponse(
+    val status: String,
+    val sessionId: String,
+    val activeCommand: RescueCommand?,
+    val serverTime: String? = null
+)
+
+/**
+ * Command Status Update payload.
+ */
+data class CommandStatusReport(
+    val commandId: String,
+    val status: String, // PHONE_NOTIFICATION_POSTED | WATCH_DELIVERY_UNCONFIRMED | COMMAND_RECEIVED_BY_ANDROID
+    val deliveryError: String? = null
+) {
+    fun toJsonString(): String {
+        val json = JSONObject()
+        json.put("status", status)
+        json.put("delivery_error", deliveryError)
+        return json.toString()
+    }
+}
