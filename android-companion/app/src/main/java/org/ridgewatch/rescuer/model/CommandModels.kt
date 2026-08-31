@@ -15,6 +15,8 @@ data class RescueCommand(
     val victimId: String? = null,
     val locationLabel: String = "Target Location",
     val distanceM: Double? = null,
+    val distanceLabel: String? = null,
+    val priority: String = "HIGH",
     val title: String = "🚨 RIDGEWATCH — GO",
     val body: String = "Survivor detected. Proceed to assigned rescue sector.",
     val createdAt: String? = null,
@@ -26,6 +28,8 @@ data class RescueCommand(
             val notifObj = json.optJSONObject("notification_payload")
             val title = notifObj?.optString("title") ?: json.optString("title", "🚨 RIDGEWATCH — GO")
             val body = notifObj?.optString("body") ?: json.optString("message", "Survivor detected. Proceed to assigned sector.")
+            val priority = if (notifObj != null && notifObj.has("priority")) notifObj.optString("priority", "HIGH") else json.optString("priority", "HIGH")
+            val distLabel = if (notifObj != null && notifObj.has("distance_label")) notifObj.optString("distance_label") else json.optString("distance_label")
 
             val dist = if (json.has("distance_m") && !json.isNull("distance_m")) {
                 json.optDouble("distance_m")
@@ -40,6 +44,8 @@ data class RescueCommand(
                 victimId = json.optString("victim_id").takeIf { it.isNotBlank() },
                 locationLabel = json.optString("location_label", json.optString("location", "Target Sector")),
                 distanceM = dist,
+                distanceLabel = distLabel,
+                priority = priority,
                 title = title,
                 body = body,
                 createdAt = json.optString("created_at"),

@@ -20,17 +20,21 @@ import androidx.core.content.ContextCompat
 import org.ridgewatch.rescuer.model.RescueCommand
 import org.ridgewatch.rescuer.notification.EmergencyNotificationManager
 import org.ridgewatch.rescuer.service.RescuerPollingService
+import org.ridgewatch.rescuer.sms.EmergencySmsManager
+import org.ridgewatch.rescuer.sms.SmsResult
 import org.ridgewatch.rescuer.ui.theme.RidgeWatchCompanionTheme
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
 
     companion object {
-        private const val DIAGNOSTIC_TAG = "RIDGEWATCH_TEST"
+        private const val DIAGNOSTIC_TAG = "RIDGEWATCH_COMPANION"
     }
 
     private var hasNotificationPermissionState = mutableStateOf(false)
+    private var hasSmsPermissionState = mutableStateOf(false)
     private var testNotificationStatusState = mutableStateOf<String?>(null)
+    private var testSmsStatusState = mutableStateOf<String?>(null)
 
     private val requestNotificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -47,20 +51,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val requestSmsPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted: Boolean ->
+        hasSmsPermissionState.value = isGranted
+        Log.d(DIAGNOSTIC_TAG, "SEND_SMS permission result: isGranted=$isGranted")
+        if (isGranted) {
+            testSmsStatusState.value = "SMS_PERMISSION_GRANTED"
+            Toast.makeText(this, "✅ SMS permission granted!", Toast.LENGTH_SHORT).show()
+            updateSmsStateInService()
+        } else {
+            testSmsStatusState.value = "SMS_PERMISSION_DENIED"
+            Toast.makeText(this, "⚠️ SMS permission denied. Emergency SMS alerts cannot be sent.", Toast.LENGTH_LONG).show()
+            updateSmsStateInService()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         checkNotificationPermission()
+        checkSmsPermission()
 
-        // Automatically start polling service if permission granted
+        // Automatically start polling service if notification permission granted
         if (hasNotificationPermissionState.value) {
             RescuerPollingService.startService(this)
         }
 
         setContent {
             val status by RescuerPollingService.serviceState.collectAsState()
-            val hasPermission by hasNotificationPermissionState
-            val testStatus by testNotificationStatusState
+            val hasNotifPerm by hasNotificationPermissionState
+            val hasSmsPerm by hasSmsPermissionState
+            val testNotifStatus by testNotificationStatusState
+            val testSmsStatus by testSmsStatusState
 
             RidgeWatchCompanionTheme {
                 Surface(
@@ -69,13 +92,19 @@ class MainActivity : ComponentActivity() {
                 ) {
                     RidgeWatchDashboard(
                         status = status,
-                        hasNotificationPermission = hasPermission,
-                        testStatus = testStatus,
-                        onRequestPermission = { requestNotificationPermission() },
+                        hasNotificationPermission = hasNotifPerm,
+                        hasSmsPermission = hasSmsPerm,
+                        testStatus = testNotifStatus,
+                        testSmsStatus = testSmsStatus,
+                        onRequestNotificationPermission = { requestNotificationPermission() },
+                        onRequestSmsPermission = { requestSmsPermission() },
                         onStartService = { RescuerPollingService.startService(this) },
                         onStopService = { RescuerPollingService.stopService(this) },
                         onTestNotification = { triggerTestNotification() },
-                        onSaveSettings = { url, team, member -> saveSettings(url, team, member) }
+                        onTestSms = { recipient -> triggerTestSms(recipient) },
+                        onSaveSettings = { url, team, member, smsEnabled, emergencyContact ->
+                            saveSettings(url, team, member, smsEnabled, emergencyContact)
+                        }
                     )
                 }
             }
@@ -85,6 +114,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         checkNotificationPermission()
+        checkSmsPermission()
     }
 
     private fun checkNotificationPermission() {
@@ -97,7 +127,14 @@ class MainActivity : ComponentActivity() {
             NotificationManagerCompat.from(this).areNotificationsEnabled()
         }
         hasNotificationPermissionState.value = granted
-        Log.d(DIAGNOSTIC_TAG, "checkNotificationPermission: granted=$granted (SDK=${Build.VERSION.SDK_INT})")
+    }
+
+    private fun checkSmsPermission() {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.SEND_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+        hasSmsPermissionState.value = granted
     }
 
     private fun requestNotificationPermission() {
@@ -109,11 +146,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestSmsPermission() {
+        Log.d(DIAGNOSTIC_TAG, "Requesting SEND_SMS runtime permission...")
+        requestSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+    }
+
+    private fun updateSmsStateInService() {
+        val prefs = getSharedPreferences(RescuerPollingService.PREFS_NAME, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(RescuerPollingService.KEY_SMS_ENABLED, RescuerPollingService.DEFAULT_SMS_ENABLED)
+        val contact = prefs.getString(RescuerPollingService.KEY_EMERGENCY_CONTACT, RescuerPollingService.DEFAULT_EMERGENCY_CONTACT) ?: ""
+        RescuerPollingService.updateServiceStateSms(enabled, contact)
+    }
+
     private fun triggerTestNotification() {
-        Log.d(DIAGNOSTIC_TAG, "TEST BUTTON CLICKED")
+        Log.d(DIAGNOSTIC_TAG, "TEST NOTIFICATION BUTTON CLICKED")
         testNotificationStatusState.value = "TEST_NOTIFICATION_REQUESTED"
 
-        // 1. Verify runtime notification permission
         checkNotificationPermission()
         if (!hasNotificationPermissionState.value) {
             Log.w(DIAGNOSTIC_TAG, "POST_ABORTED: Notification permission not granted")
@@ -127,7 +175,6 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // 2. Build local test emergency command (100% independent of backend/service)
         val prefs = getSharedPreferences(RescuerPollingService.PREFS_NAME, Context.MODE_PRIVATE)
         val notifManager = EmergencyNotificationManager(this)
         val testCmdId = "TEST-ALERT-" + UUID.randomUUID().toString().substring(0, 6).uppercase()
@@ -144,7 +191,6 @@ class MainActivity : ComponentActivity() {
             body = "Survivor detected [Test Alert]\nSector: Test Sector Alpha\nTesting boAt Wave Call Plus Mirroring"
         )
 
-        // 3. Post emergency notification and handle result truthfully
         val result = notifManager.postEmergencyNotification(testCmd)
 
         when (result) {
@@ -180,16 +226,114 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveSettings(url: String, team: String, member: String) {
+    private fun triggerTestSms(recipientOverride: String? = null) {
+        Log.d(DIAGNOSTIC_TAG, "TEST SMS BUTTON CLICKED")
+        testSmsStatusState.value = "TEST_SMS_REQUESTED"
+
+        checkSmsPermission()
+        if (!hasSmsPermissionState.value) {
+            Log.w(DIAGNOSTIC_TAG, "SMS_ABORTED: SEND_SMS permission not granted")
+            testSmsStatusState.value = "SMS_PERMISSION_DENIED"
+            Toast.makeText(
+                this,
+                "⚠️ SMS Permission required to send emergency SMS alerts.\nRequesting permission now...",
+                Toast.LENGTH_LONG
+            ).show()
+            requestSmsPermission()
+            return
+        }
+
+        val prefs = getSharedPreferences(RescuerPollingService.PREFS_NAME, Context.MODE_PRIVATE)
+        val targetContact = if (!recipientOverride.isNullOrBlank()) {
+            recipientOverride
+        } else {
+            prefs.getString(RescuerPollingService.KEY_EMERGENCY_CONTACT, "") ?: ""
+        }
+
+        if (targetContact.isBlank()) {
+            testSmsStatusState.value = "SMS_FAILED (No contact configured)"
+            Toast.makeText(
+                this,
+                "⚠️ Please set an Emergency Contact phone number in Settings (⚙️)",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val smsManager = EmergencySmsManager(this)
+        val result = smsManager.sendTestSms(targetContact)
+
+        when (result) {
+            is SmsResult.Success -> {
+                Log.d(DIAGNOSTIC_TAG, "SMS_SUCCESS to=${result.recipient}")
+                testSmsStatusState.value = "SMS_SENT to ${result.recipient}"
+                Toast.makeText(
+                    this,
+                    "📱 Test Emergency SMS sent to ${result.recipient}!",
+                    Toast.LENGTH_SHORT
+                ).show()
+                updateSmsStateInService()
+            }
+            is SmsResult.PermissionDenied -> {
+                Log.w(DIAGNOSTIC_TAG, "SMS_PERMISSION_DENIED: ${result.reason}")
+                testSmsStatusState.value = "SMS_PERMISSION_DENIED"
+                hasSmsPermissionState.value = false
+                Toast.makeText(
+                    this,
+                    "⚠️ SMS Permission Denied: ${result.reason}",
+                    Toast.LENGTH_LONG
+                ).show()
+                requestSmsPermission()
+            }
+            is SmsResult.InvalidRecipient -> {
+                Log.w(DIAGNOSTIC_TAG, "SMS_INVALID_RECIPIENT: ${result.reason}")
+                testSmsStatusState.value = "SMS_INVALID_RECIPIENT: ${result.reason}"
+                Toast.makeText(
+                    this,
+                    "❌ Invalid phone number: ${result.reason}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            is SmsResult.Disabled -> {
+                testSmsStatusState.value = "SMS_DISABLED: ${result.reason}"
+                Toast.makeText(this, "ℹ️ ${result.reason}", Toast.LENGTH_SHORT).show()
+            }
+            is SmsResult.Failed -> {
+                Log.e(DIAGNOSTIC_TAG, "SMS_FAILED: ${result.error}")
+                testSmsStatusState.value = "SMS_FAILED: ${result.error}"
+                Toast.makeText(
+                    this,
+                    "❌ SMS Dispatch Failed: ${result.error}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun saveSettings(
+        url: String,
+        team: String,
+        member: String,
+        smsEnabled: Boolean,
+        emergencyContact: String
+    ) {
         val prefs = getSharedPreferences(RescuerPollingService.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putString(RescuerPollingService.KEY_BACKEND_URL, url)
             .putString(RescuerPollingService.KEY_TEAM_ID, team)
             .putString(RescuerPollingService.KEY_MEMBER_ID, member)
+            .putBoolean(RescuerPollingService.KEY_SMS_ENABLED, smsEnabled)
+            .putString(RescuerPollingService.KEY_EMERGENCY_CONTACT, emergencyContact.trim())
             .apply()
+
+        // Check if SMS permission is needed when enabling SMS
+        if (smsEnabled && !hasSmsPermissionState.value) {
+            requestSmsPermission()
+        }
 
         // Restart service with new settings
         RescuerPollingService.stopService(this)
         RescuerPollingService.startService(this)
+        Toast.makeText(this, "⚙️ Settings saved successfully!", Toast.LENGTH_SHORT).show()
     }
 }

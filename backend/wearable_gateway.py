@@ -1110,11 +1110,20 @@ class WearableGatewayManager:
             if error:
                 target_cmd["delivery_error"] = error
             wearable_logger.info(f"[BLE_SEND] command={target_id} next_status={next_status}")
-            if next_status == "PHONE_NOTIFICATION_POSTED":
+            if next_status in ("PHONE_NOTIFICATION_POSTED", "PHONE_NOTIFICATION_POSTED_AND_SMS_SENT"):
                 target_cmd["phone_notification_posted_at"] = datetime.now(timezone.utc).isoformat()
+                if "SMS_SENT" in next_status:
+                    target_cmd["sms_sent_at"] = datetime.now(timezone.utc).isoformat()
                 target_cmd["watch_delivery_status"] = "WATCH_DELIVERY_UNCONFIRMED"
                 wearable_logger.info(f"[WATCH_ACK] command={target_id} watch=CALLPLUS_7F1B status=UNCONFIRMED")
-                wearable_logger.info(f"[COMMAND_DELIVERED] command={target_id} status=PHONE_NOTIFICATION_POSTED")
+                wearable_logger.info(f"[COMMAND_DELIVERED] command={target_id} status={next_status}")
+            elif next_status == "SMS_SENT":
+                target_cmd["sms_sent_at"] = datetime.now(timezone.utc).isoformat()
+                target_cmd["watch_delivery_status"] = "WATCH_DELIVERY_UNCONFIRMED"
+                wearable_logger.info(f"[SMS_SENT] command={target_id} status=SMS_SENT")
+            elif next_status == "SMS_FAILED":
+                target_cmd["sms_delivery_error"] = error or "SMS delivery failed"
+                wearable_logger.warning(f"[SMS_FAILED] command={target_id} error={error}")
             elif next_status in ("SENT_TO_BRIDGE", "BRIDGE_RECEIVED"):
                 target_cmd["bridge_sent_at"] = datetime.now(timezone.utc).isoformat()
                 wearable_logger.info(f"[BRIDGE_RECEIVED] command={target_id}")
@@ -1155,6 +1164,7 @@ class WearableGatewayManager:
             "QUEUED", "ASSIGNED", "PENDING", "SENT_TO_BRIDGE", "BRIDGE_RECEIVED",
             "WATCH_CONNECTING", "WATCH_CONNECTED", "GATT_READY", "ACK_LISTENER_READY",
             "COMMAND_SENT", "WAITING_FOR_WATCH_ACK", "PHONE_NOTIFICATION_POSTED",
+            "PHONE_NOTIFICATION_POSTED_AND_SMS_SENT", "SMS_SENT",
             "WATCH_ACKNOWLEDGED", "ACKNOWLEDGED", "DELIVERED", "GO", "ACCEPTED", "EN_ROUTE", "ARRIVED",
             "ACK_TIMEOUT"
         ]
