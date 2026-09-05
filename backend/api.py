@@ -25,6 +25,16 @@ from typing import Optional, Dict, Any, List, Union
 from collections import defaultdict, deque
 
 from pathlib import Path
+from dotenv import load_dotenv
+
+for _env_candidate in [
+    Path(__file__).resolve().parent / ".env",
+    Path("backend/.env"),
+    Path(".env"),
+]:
+    if _env_candidate.exists():
+        load_dotenv(_env_candidate)
+        break
 
 import logging
 
@@ -3079,6 +3089,30 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
             "watch_mac": hw_meta.get("mac_address", "CB:4E:FD:EE:7F:1B"),
             "watch_name": hw_meta.get("bluetooth_name", "CALLPLUS_7F1B"),
         })
+
+        # Parallel Multi-Channel Notification Dispatch (SMS + WhatsApp) from the SAME Rescue Command
+        try:
+            try:
+                from notification_dispatch import dispatch_rescue_command_notifications
+            except ImportError:
+                from backend.notification_dispatch import dispatch_rescue_command_notifications
+            sps_val = getattr(target_victim, "sps", 88.5) if target_victim else 88.5
+            dispatch_rescue_command_notifications(
+                command_id=cmd_id,
+                team_id=member.team_id,
+                member_id=member.member_id,
+                victim_id=req.victim_id,
+                destination_label=dest_label,
+                destination_latitude=dest_lat,
+                destination_longitude=dest_lon,
+                priority="HIGH",
+                sps=float(sps_val or 88.5),
+                distance_m=62.0,
+                command_text=f"Proceed to rescue {dest_label}",
+                mission_id=f"MSN-{cmd_id}",
+            )
+        except Exception as notif_ex:
+            logger.warning(f"Multi-channel notification dispatch non-blocking exception: {notif_ex}")
     except Exception as ex:
         logger.warning(f"Wearable dispatch notification non-blocking exception: {ex}")
 
@@ -5918,19 +5952,36 @@ def update_wearable_command_status_endpoint(
     return {"status": "success", "command_id": command_id, "command": updated or cmd}
 
 
+@app.get("/notifications")
+@app.get("/api/notifications")
 @app.get("/api/wearable/notifications")
-def get_wearable_notifications_endpoint(
+def get_notifications_endpoint(
     team_id: Optional[str] = None,
     limit: int = 50,
 ):
     """
-    Returns stored notifications for the Notification Center drawer and UI.
+    Returns stored multi-channel notification records for the dedicated Notification module.
     """
     notifs = db.list_notifications(team_id=team_id, limit=limit)
     return {
         "status": "success",
         "total": len(notifs),
         "notifications": notifs,
+    }
+
+
+@app.get("/notifications/{notification_id}")
+@app.get("/api/notifications/{notification_id}")
+def get_single_notification_endpoint(notification_id: str):
+    """
+    Returns complete details for a single notification record.
+    """
+    notif = db.get_notification(notification_id)
+    if not notif:
+        raise HTTPException(status_code=404, detail=f"Notification '{notification_id}' not found.")
+    return {
+        "status": "success",
+        "notification": notif,
     }
 
 

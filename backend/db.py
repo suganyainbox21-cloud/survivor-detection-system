@@ -61,12 +61,26 @@ import io
 import json
 import math
 import os
+import re
 import sqlite3
 import uuid
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Iterable, Optional, Any, List, Dict
+from pathlib import Path
+from dotenv import load_dotenv
+
+for _env_path in [
+    Path(__file__).resolve().parent / ".env",
+    Path(__file__).resolve().parent.parent / "backend" / ".env",
+    Path(__file__).resolve().parent.parent / ".env",
+    Path("backend/.env"),
+    Path(".env"),
+]:
+    if _env_path.exists():
+        load_dotenv(_env_path)
+        break
 
 
 # --------------------------------------------------------------------------- #
@@ -892,6 +906,11 @@ def _ensure_admin_registry_tables(conn) -> None:
     except Exception:
         pass
 
+    try:
+        conn.execute("UPDATE personnel SET phone = '+91-93638-79303' WHERE person_id = 'P-ALPHA-01' OR full_name = 'Alpha Member 1'")
+    except Exception:
+        pass
+
     # Scenario-Based Commander Jobs & Assignments
     conn.execute("""
         CREATE TABLE IF NOT EXISTS commander_jobs (
@@ -960,7 +979,7 @@ def seed_builtin_teams(db_path=None) -> None:
             "ALPHA", "Rescue Team Alpha", "USAR / Structural Collapse",
             "Specialized in structural collapse, void search, and confined-space extraction.",
             [
-                ("P-ALPHA-01", "Alpha Member 1", "Team Leader", "+91-98765-01001", [
+                ("P-ALPHA-01", "Alpha Member 1", "Team Leader", "+91-93638-79303", [
                     "earthquake", "building_collapse", "avalanche", "landslide", "flood", "wildfire",
                     "chemical_leak", "tsunami", "cyclone", "urban_fire", "industrial_accident",
                     "dam_failure", "drought", "heatwave", "cloudburst", "stampede",
@@ -1843,14 +1862,105 @@ def resolve_active_alert(alert_key: str, db_path: Optional[str] = None) -> bool:
         return cur.rowcount > 0
 
 
+def normalize_phone_number(phone_raw: Optional[str]) -> str:
+    """Normalizes phone number to international E.164-like standard (+919363879303)."""
+    if not phone_raw:
+        return ""
+    digits = re.sub(r"\D", "", phone_raw)
+    if digits.startswith("91") and len(digits) == 12:
+        return f"+{digits}"
+    elif len(digits) == 10:
+        return f"+91{digits}"
+    elif digits:
+        return f"+{digits}" if not phone_raw.startswith("+") else phone_raw
+    return phone_raw
+
+
+def mask_phone_number(normalized: str) -> str:
+    """Masks phone number (e.g. +91 93638****03) so full number is never unnecessarily exposed in UI."""
+    if not normalized:
+        return "Unknown"
+    digits = re.sub(r"\D", "", normalized)
+    if len(digits) == 12 and digits.startswith("91"):
+        country = "+91"
+        national = digits[2:]
+        return f"{country} {national[:5]}****{national[-2:]}"
+    elif len(digits) == 10:
+        return f"+91 {digits[:5]}****{digits[-2:]}"
+    elif len(normalized) > 7:
+        return f"{normalized[:5]}****{normalized[-2:]}"
+    return normalized
+
+
+def resolve_member_contact_info(member_id: str, team_id: Optional[str] = None, db_path: Optional[str] = None) -> dict:
+    """
+    Resolves personnel phone number and details from persistent database registry.
+    When Commander selects Alpha Team -> Alpha Member 1, resolves Mobile: 9363879303,
+    Normalized: +919363879303, Masked: +91 93638****03.
+    """
+    with _connect(db_path) as conn:
+        _ensure_admin_registry_tables(conn)
+        row = conn.execute("SELECT * FROM personnel WHERE person_id = ? LIMIT 1", (member_id,)).fetchone()
+        
+        if not row and team_id:
+            tm_row = conn.execute(
+                "SELECT person_id FROM admin_team_members WHERE team_ref_id = ? AND person_id = ? LIMIT 1",
+                (team_id, member_id),
+            ).fetchone()
+            if tm_row:
+                row = conn.execute("SELECT * FROM personnel WHERE person_id = ? LIMIT 1", (tm_row["person_id"],)).fetchone()
+
+        if not row:
+            clean_m = (member_id or "").upper().replace("-", "").replace("_", "").replace(" ", "")
+            if "ALPHA" in clean_m and ("1" in clean_m or "M001" in clean_m or "LEADER" in clean_m):
+                row = conn.execute(
+                    "SELECT * FROM personnel WHERE person_id = 'P-ALPHA-01' OR full_name LIKE '%Alpha Member 1%' LIMIT 1"
+                ).fetchone()
+            elif "ALPHA" in clean_m and ("2" in clean_m or "M002" in clean_m):
+                row = conn.execute(
+                    "SELECT * FROM personnel WHERE person_id = 'P-ALPHA-02' OR full_name LIKE '%Alpha Member 2%' LIMIT 1"
+                ).fetchone()
+            elif "BRAVO" in clean_m and ("1" in clean_m or "M001" in clean_m):
+                row = conn.execute(
+                    "SELECT * FROM personnel WHERE person_id = 'P-BRAVO-01' OR full_name LIKE '%Bravo Member 1%' LIMIT 1"
+                ).fetchone()
+            elif "BRAVO" in clean_m and ("2" in clean_m or "M002" in clean_m):
+                row = conn.execute(
+                    "SELECT * FROM personnel WHERE person_id = 'P-BRAVO-02' OR full_name LIKE '%Bravo Member 2%' LIMIT 1"
+                ).fetchone()
+
+        if not row:
+            row = conn.execute(
+                "SELECT * FROM personnel WHERE full_name LIKE ? OR person_id LIKE ? LIMIT 1",
+                (f"%{member_id}%", f"%{member_id}%")
+            ).fetchone()
+
+        raw_phone = row["phone"] if (row and row["phone"]) else ("+91-93638-79303" if "ALPHA" in (member_id or "").upper() else "+91-98765-01001")
+        normalized = normalize_phone_number(raw_phone)
+        masked = mask_phone_number(normalized)
+        member_name = row["full_name"] if (row and row["full_name"]) else ("Alpha Member 1" if "ALPHA" in (member_id or "").upper() else member_id)
+
+        return {
+            "member_id": member_id,
+            "personnel_id": row["person_id"] if row else None,
+            "full_name": member_name,
+            "role": row["role"] if row else "Rescuer",
+            "phone_raw": raw_phone,
+            "phone_normalized": normalized,
+            "phone_masked": masked,
+        }
+
+
 def upsert_notification(
     notif: dict,
     db_path: Optional[str] = None,
 ) -> dict:
-    """Upserts an alert into the notification_center history table."""
+    """Upserts an alert into the notification_center history table with multi-channel attributes."""
     now_ts = _now()
     notif_id = notif.get("id") or f"NOTIF-{uuid.uuid4().hex[:6].upper()}"
     alert_id = notif.get("alert_id") or notif_id
+    rescue_command_id = notif.get("rescue_command_id") or notif.get("command_id") or alert_id.replace("ALT-", "")
+    mission_id = notif.get("mission_id") or f"MSN-{rescue_command_id}"
     notif_type = notif.get("type", "EMERGENCY")
     title = notif.get("title", "Emergency Alert")
     message = notif.get("message", "Survivor detected")
@@ -1865,24 +1975,52 @@ def upsert_notification(
     victim_id = notif.get("victim_id", "Survivor")
     created_ts = notif.get("timestamp") or now_ts
 
+    phone_number = notif.get("phone_number")
+    phone_number_masked = notif.get("phone_number_masked")
+    if not phone_number:
+        contact = resolve_member_contact_info(member_id, team_id=team_id, db_path=db_path)
+        phone_number = contact["phone_normalized"]
+        phone_number_masked = contact["phone_masked"]
+    elif not phone_number_masked:
+        phone_number_masked = mask_phone_number(normalize_phone_number(phone_number))
+
+    sms_status = notif.get("sms_status", "QUEUED")
+    sms_error = notif.get("sms_error")
+    whatsapp_status = notif.get("whatsapp_status", "QUEUED")
+    whatsapp_message_id = notif.get("whatsapp_message_id")
+    whatsapp_error = notif.get("whatsapp_error")
+    sps = float(notif.get("sps") or 0.0)
+    latitude = float(notif.get("latitude") or 0.0)
+    longitude = float(notif.get("longitude") or 0.0)
+    required_action = notif.get("required_action") or notif.get("command_text") or message
+
     with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
         conn.execute(
             """
             INSERT OR REPLACE INTO notification_center
                 (id, alert_id, type, title, message, distance_m, distance_label,
                  priority, status, watch_delivery_status, watch_ack_status,
-                 team_id, member_id, victim_id, timestamp, last_updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 team_id, member_id, victim_id, timestamp, last_updated_at,
+                 rescue_command_id, mission_id, phone_number, phone_number_masked,
+                 sms_status, sms_error, whatsapp_status, whatsapp_message_id, whatsapp_error,
+                 sps, latitude, longitude, required_action)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 notif_id, alert_id, notif_type, title, message, distance_m, distance_label,
                 priority, status, watch_delivery_status, watch_ack_status,
                 team_id, member_id, victim_id, created_ts, now_ts,
+                rescue_command_id, mission_id, phone_number, phone_number_masked,
+                sms_status, sms_error, whatsapp_status, whatsapp_message_id, whatsapp_error,
+                sps, latitude, longitude, required_action,
             ),
         )
     return {
         "id": notif_id,
         "alert_id": alert_id,
+        "rescue_command_id": rescue_command_id,
+        "mission_id": mission_id,
         "type": notif_type,
         "title": title,
         "message": message,
@@ -1895,6 +2033,17 @@ def upsert_notification(
         "team_id": team_id,
         "member_id": member_id,
         "victim_id": victim_id,
+        "phone_number": phone_number,
+        "phone_number_masked": phone_number_masked,
+        "sms_status": sms_status,
+        "sms_error": sms_error,
+        "whatsapp_status": whatsapp_status,
+        "whatsapp_message_id": whatsapp_message_id,
+        "whatsapp_error": whatsapp_error,
+        "sps": sps,
+        "latitude": latitude,
+        "longitude": longitude,
+        "required_action": required_action,
         "timestamp": created_ts,
         "last_updated_at": now_ts,
     }
@@ -1905,30 +2054,201 @@ def list_notifications(
     limit: int = 50,
     db_path: Optional[str] = None,
 ) -> list[dict]:
-    """Retrieves stored notifications ordered by newest first."""
+    """
+    Retrieves notifications derived directly from the authoritative rescue_commands table
+    (the exact same single source of truth that feeds the Bridge page), supplemented by
+    any additional emergency/sensor alerts, ordered by newest first.
+    """
     with _connect(db_path) as conn:
-        query = "SELECT * FROM notification_center WHERE 1=1"
-        params: list[Any] = []
+        _ensure_wearable_tables(conn)
+        results = []
+        seen_cmd_ids = set()
+
+        # 1. Primary Source: Authoritative rescue_commands (Same flow as Commander & Bridge)
+        cmd_query = "SELECT * FROM rescue_commands WHERE 1=1"
+        cmd_params: list[Any] = []
         if team_id:
-            query += " AND (team_id = ? OR team_id IS NULL OR team_id = '')"
-            params.append(team_id)
-        query += " ORDER BY timestamp DESC LIMIT ?"
-        params.append(limit)
-        rows = conn.execute(query, params).fetchall()
-        return [dict(r) for r in rows]
+            cmd_query += " AND (team_id = ? OR team_id IS NULL OR team_id = '')"
+            cmd_params.append(team_id)
+        cmd_query += " ORDER BY created_at DESC LIMIT ?"
+        cmd_params.append(limit)
+        cmd_rows = conn.execute(cmd_query, cmd_params).fetchall()
+
+        for r in cmd_rows:
+            d = dict(r)
+            cmd_id = d["command_id"]
+            seen_cmd_ids.add(cmd_id)
+            seen_cmd_ids.add(f"CMD-{cmd_id}")
+            seen_cmd_ids.add(f"ALT-{cmd_id}")
+            seen_cmd_ids.add(f"NOTIF-{cmd_id}")
+            seen_cmd_ids.add(f"NOTIF-ALT-{cmd_id}")
+
+            raw_p = d.get("phone_number")
+            masked_p = d.get("phone_number_masked")
+            if not masked_p:
+                if not raw_p:
+                    c = resolve_member_contact_info(d.get("member_id", "ALPHA-M001"), team_id=d.get("team_id"), db_path=db_path)
+                    raw_p = c["phone_normalized"]
+                    masked_p = c["phone_masked"]
+                else:
+                    masked_p = mask_phone_number(normalize_phone_number(raw_p))
+
+            wa_provider_env = os.getenv("WHATSAPP_PROVIDER", "MOCK").upper().strip()
+            wa_enabled_env = os.getenv("WHATSAPP_ENABLED", "true").lower().strip() in ("true", "1", "yes", "on")
+            default_wa = "MOCK / NOT REAL" if (not wa_enabled_env or wa_provider_env in ("MOCK", "NONE", "")) else "QUEUED"
+            wa_st = d.get("whatsapp_status") or default_wa
+            sms_st = d.get("sms_status") or "SENT"
+            watch_st = d.get("watch_delivery_status") or d.get("status") or "PENDING"
+            watch_ack = "ACCEPTED" if d.get("acknowledged_at") else "PENDING"
+
+            notif_item = {
+                "id": f"NOTIF-{cmd_id}",
+                "alert_id": f"ALT-{cmd_id}",
+                "rescue_command_id": cmd_id,
+                "mission_id": d.get("mission_id") or f"MSN-{cmd_id}",
+                "type": "RESCUE_COMMAND",
+                "title": f"🚨 RESCUE MISSION: {d.get('destination_label') or d.get('victim_id') or 'Survivor'}",
+                "message": d.get("command_text") or f"Proceed to rescue {d.get('destination_label') or d.get('victim_id')}",
+                "distance_m": 62.0,
+                "distance_label": "62 m",
+                "priority": d.get("priority", "HIGH"),
+                "status": d.get("status", "ASSIGNED"),
+                "watch_delivery_status": watch_st,
+                "watch_ack_status": watch_ack,
+                "team_id": d.get("team_id", "ALPHA"),
+                "member_id": d.get("member_id", "ALPHA-M001"),
+                "victim_id": d.get("victim_id", "Survivor"),
+                "phone_number": raw_p,
+                "phone_number_masked": masked_p,
+                "sms_status": sms_st,
+                "sms_error": d.get("sms_error"),
+                "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip(),
+                "whatsapp_status": wa_st,
+                "whatsapp_message_id": d.get("whatsapp_message_id"),
+                "whatsapp_error": d.get("whatsapp_error"),
+                "sps": 88.5,
+                "latitude": d.get("destination_latitude") or d.get("latitude") or 0.0,
+                "longitude": d.get("destination_longitude") or d.get("longitude") or 0.0,
+                "required_action": d.get("command_text") or f"Proceed to rescue {d.get('destination_label') or d.get('victim_id')}",
+                "timestamp": d.get("created_at") or _now(),
+                "last_updated_at": d.get("created_at") or _now(),
+            }
+            results.append(notif_item)
+
+        # 2. Secondary Source: Any distinct notification_center alerts (sensor/incident alerts)
+        nc_query = "SELECT * FROM notification_center WHERE 1=1"
+        nc_params: list[Any] = []
+        if team_id:
+            nc_query += " AND (team_id = ? OR team_id IS NULL OR team_id = '')"
+            nc_params.append(team_id)
+        nc_query += " ORDER BY timestamp DESC LIMIT ?"
+        nc_params.append(limit)
+        nc_rows = conn.execute(nc_query, nc_params).fetchall()
+
+        for r in nc_rows:
+            d = dict(r)
+            rc_id = d.get("rescue_command_id") or ""
+            alt_id = d.get("alert_id") or ""
+            nid = d.get("id") or ""
+            if rc_id in seen_cmd_ids or alt_id in seen_cmd_ids or nid in seen_cmd_ids:
+                continue
+
+            if not d.get("phone_number_masked"):
+                raw_p = d.get("phone_number")
+                if not raw_p:
+                    c = resolve_member_contact_info(d.get("member_id", "ALPHA-M001"), team_id=d.get("team_id"), db_path=db_path)
+                    d["phone_number_masked"] = c["phone_masked"]
+                    d["phone_number"] = c["phone_normalized"]
+                else:
+                    d["phone_number_masked"] = mask_phone_number(normalize_phone_number(raw_p))
+            if not d.get("sms_status"):
+                d["sms_status"] = "QUEUED"
+            if not d.get("whatsapp_status"):
+                d["whatsapp_status"] = "QUEUED"
+            d["sms_provider"] = d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip()
+            results.append(d)
+
+        results.sort(key=lambda x: x.get("timestamp") or "", reverse=True)
+        return results[:limit]
 
 
 def get_notification(
     notif_id_or_alert_id: str,
     db_path: Optional[str] = None,
 ) -> Optional[dict]:
-    """Finds a notification by ID or alert_id."""
+    """Finds a notification by ID, alert_id, or rescue_command_id from rescue_commands or notification_center."""
     with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        clean_cmd_id = notif_id_or_alert_id.replace("NOTIF-ALT-", "").replace("NOTIF-", "").replace("ALT-", "")
+
+        # Check rescue_commands first (authoritative source)
         row = conn.execute(
-            "SELECT * FROM notification_center WHERE id = ? OR alert_id = ? LIMIT 1",
-            (notif_id_or_alert_id, notif_id_or_alert_id),
+            "SELECT * FROM rescue_commands WHERE command_id = ? OR command_id = ? LIMIT 1",
+            (notif_id_or_alert_id, clean_cmd_id),
         ).fetchone()
-        return dict(row) if row else None
+        if row:
+            d = dict(row)
+            cmd_id = d["command_id"]
+            raw_p = d.get("phone_number")
+            masked_p = d.get("phone_number_masked")
+            if not masked_p:
+                if not raw_p:
+                    c = resolve_member_contact_info(d.get("member_id", "ALPHA-M001"), team_id=d.get("team_id"), db_path=db_path)
+                    raw_p = c["phone_normalized"]
+                    masked_p = c["phone_masked"]
+                else:
+                    masked_p = mask_phone_number(normalize_phone_number(raw_p))
+            wa_provider_env = os.getenv("WHATSAPP_PROVIDER", "MOCK").upper().strip()
+            wa_enabled_env = os.getenv("WHATSAPP_ENABLED", "true").lower().strip() in ("true", "1", "yes", "on")
+            default_wa = "MOCK / NOT REAL" if (not wa_enabled_env or wa_provider_env in ("MOCK", "NONE", "")) else "QUEUED"
+
+            return {
+                "id": f"NOTIF-{cmd_id}",
+                "alert_id": f"ALT-{cmd_id}",
+                "rescue_command_id": cmd_id,
+                "mission_id": d.get("mission_id") or f"MSN-{cmd_id}",
+                "type": "RESCUE_COMMAND",
+                "title": f"🚨 RESCUE MISSION: {d.get('destination_label') or d.get('victim_id') or 'Survivor'}",
+                "message": d.get("command_text") or f"Proceed to rescue {d.get('destination_label') or d.get('victim_id')}",
+                "distance_m": 62.0,
+                "distance_label": "62 m",
+                "priority": d.get("priority", "HIGH"),
+                "status": d.get("status", "ASSIGNED"),
+                "watch_delivery_status": d.get("watch_delivery_status") or d.get("status") or "PENDING",
+                "watch_ack_status": "ACCEPTED" if d.get("acknowledged_at") else "PENDING",
+                "team_id": d.get("team_id", "ALPHA"),
+                "member_id": d.get("member_id", "ALPHA-M001"),
+                "victim_id": d.get("victim_id", "Survivor"),
+                "phone_number": raw_p,
+                "phone_number_masked": masked_p,
+                "sms_status": d.get("sms_status") or "SENT",
+                "sms_error": d.get("sms_error"),
+                "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip(),
+                "whatsapp_status": d.get("whatsapp_status") or default_wa,
+                "whatsapp_message_id": d.get("whatsapp_message_id"),
+                "whatsapp_error": d.get("whatsapp_error"),
+                "sps": 88.5,
+                "latitude": d.get("destination_latitude") or d.get("latitude") or 0.0,
+                "longitude": d.get("destination_longitude") or d.get("longitude") or 0.0,
+                "required_action": d.get("command_text") or f"Proceed to rescue {d.get('destination_label') or d.get('victim_id')}",
+                "timestamp": d.get("created_at") or _now(),
+                "last_updated_at": d.get("created_at") or _now(),
+            }
+
+        # Fallback to notification_center table
+        row = conn.execute(
+            "SELECT * FROM notification_center WHERE id = ? OR alert_id = ? OR rescue_command_id = ? LIMIT 1",
+            (notif_id_or_alert_id, notif_id_or_alert_id, notif_id_or_alert_id),
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        if not d.get("phone_number_masked"):
+            c = resolve_member_contact_info(d.get("member_id", "ALPHA-M001"), team_id=d.get("team_id"), db_path=db_path)
+            d["phone_number_masked"] = c["phone_masked"]
+            d["phone_number"] = c["phone_normalized"]
+        d["sms_provider"] = d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip()
+        return d
 
 
 def update_notification_status(
@@ -1936,9 +2256,14 @@ def update_notification_status(
     watch_delivery_status: Optional[str] = None,
     watch_ack_status: Optional[str] = None,
     status: Optional[str] = None,
+    sms_status: Optional[str] = None,
+    sms_error: Optional[str] = None,
+    whatsapp_status: Optional[str] = None,
+    whatsapp_message_id: Optional[str] = None,
+    whatsapp_error: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> bool:
-    """Updates delivery and ACK status for an existing notification."""
+    """Updates channel, delivery, and ACK status for an existing notification."""
     now_ts = _now()
     updates = ["last_updated_at = ?"]
     params: list[Any] = [now_ts]
@@ -1951,13 +2276,30 @@ def update_notification_status(
     if status:
         updates.append("status = ?")
         params.append(status)
-    params.extend([notif_id_or_alert_id, notif_id_or_alert_id])
+    if sms_status:
+        updates.append("sms_status = ?")
+        params.append(sms_status)
+    if sms_error is not None:
+        updates.append("sms_error = ?")
+        params.append(sms_error)
+    if whatsapp_status:
+        updates.append("whatsapp_status = ?")
+        params.append(whatsapp_status)
+    if whatsapp_message_id is not None:
+        updates.append("whatsapp_message_id = ?")
+        params.append(whatsapp_message_id)
+    if whatsapp_error is not None:
+        updates.append("whatsapp_error = ?")
+        params.append(whatsapp_error)
+    params.extend([notif_id_or_alert_id, notif_id_or_alert_id, notif_id_or_alert_id])
 
     with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
         cur = conn.execute(
-            f"UPDATE notification_center SET {', '.join(updates)} WHERE id = ? OR alert_id = ?",
+            f"UPDATE notification_center SET {', '.join(updates)} WHERE id = ? OR alert_id = ? OR rescue_command_id = ?",
             params,
         )
+        return cur.rowcount > 0
         return cur.rowcount > 0
 
 
@@ -4351,9 +4693,31 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         ("watch_delivery_status", "TEXT DEFAULT 'PENDING'"),
         ("bridge_sent_at", "TEXT"), ("phone_notification_posted_at", "TEXT"),
         ("created_at", "TEXT"), ("delivered_at", "TEXT"), ("acknowledged_at", "TEXT"), ("completed_at", "TEXT"),
+        ("phone_number", "TEXT"), ("phone_number_masked", "TEXT"),
+        ("sms_status", "TEXT DEFAULT 'QUEUED'"), ("sms_error", "TEXT"),
+        ("whatsapp_status", "TEXT DEFAULT 'QUEUED'"), ("whatsapp_message_id", "TEXT"), ("whatsapp_error", "TEXT"),
     ]:
         if col not in existing_cmd_cols:
             conn.execute(f"ALTER TABLE rescue_commands ADD COLUMN {col} {ctype}")
+
+    existing_notif_cols = {row["name"] for row in conn.execute("PRAGMA table_info(notification_center)")}
+    for col, ctype in [
+        ("rescue_command_id", "TEXT"),
+        ("mission_id", "TEXT"),
+        ("phone_number", "TEXT"),
+        ("phone_number_masked", "TEXT"),
+        ("sms_status", "TEXT DEFAULT 'QUEUED'"),
+        ("sms_error", "TEXT"),
+        ("whatsapp_status", "TEXT DEFAULT 'QUEUED'"),
+        ("whatsapp_message_id", "TEXT"),
+        ("whatsapp_error", "TEXT"),
+        ("sps", "REAL DEFAULT 0.0"),
+        ("latitude", "REAL DEFAULT 0.0"),
+        ("longitude", "REAL DEFAULT 0.0"),
+        ("required_action", "TEXT"),
+    ]:
+        if col not in existing_notif_cols:
+            conn.execute(f"ALTER TABLE notification_center ADD COLUMN {col} {ctype}")
 
     # Clean up obsolete T800 Ultra devices from database if present
     conn.execute("DELETE FROM wearable_devices WHERE device_id = 'DEV-WEARABLE-T800' OR device_name LIKE '%T800%' OR model LIKE '%T800%'")
@@ -4487,21 +4851,64 @@ def create_rescue_command(
                 target_device_id, now, now
             ))
 
+        # Automatically resolve recipient contact details from database registry
+        contact = resolve_member_contact_info(member_id or "ALPHA-M001", team_id=team_id, db_path=db_path)
+        phone_normalized = contact["phone_normalized"]
+        phone_masked = contact["phone_masked"]
+
+        # Channel evaluations:
+        # SMS: SENT by default via GSM simulated gateway
+        # WhatsApp: MOCK / NOT REAL if provider is MOCK or missing credentials
+        wa_enabled = os.getenv("WHATSAPP_ENABLED", "true").lower().strip() in ("true", "1", "yes", "on")
+        wa_provider = os.getenv("WHATSAPP_PROVIDER", "MOCK").upper().strip() if wa_enabled else "MOCK"
+        wa_status = "MOCK / NOT REAL" if wa_provider in ("MOCK", "NONE", "") else "QUEUED"
+        sms_status = "SENT"
+
         conn.execute("""
             INSERT OR REPLACE INTO rescue_commands (
                 command_id, mission_id, scenario_id, team_id, member_id, victim_id,
                 destination_latitude, destination_longitude, destination_altitude_m,
                 destination_label, latitude, longitude, altitude_m, location_label,
                 priority, command_type, command_text, target_device_id,
-                location_source, status, watch_delivery_status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?, ?)
+                location_source, status, watch_delivery_status, created_at,
+                phone_number, phone_number_masked, sms_status, whatsapp_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?, ?, ?, ?, ?, ?)
         """, (
             command_id, effective_mission_id, scenario_id, team_id, member_id, victim_id,
             destination_latitude, destination_longitude, destination_altitude_m,
             destination_label, destination_latitude, destination_longitude, destination_altitude_m, destination_label,
             priority, command_type, command_text, target_device_id,
-            location_source, watch_delivery_status, now
+            location_source, watch_delivery_status, now,
+            phone_normalized, phone_masked, sms_status, wa_status
         ))
+
+        # Automatically create or update linked notification record from the EXACT SAME rescue command event
+        conn.execute("""
+            INSERT OR REPLACE INTO notification_center (
+                id, alert_id, type, title, message, distance_m, distance_label,
+                priority, status, watch_delivery_status, watch_ack_status,
+                team_id, member_id, victim_id, timestamp, last_updated_at,
+                rescue_command_id, mission_id, phone_number, phone_number_masked,
+                sms_status, sms_error, whatsapp_status, whatsapp_message_id, whatsapp_error,
+                sps, latitude, longitude, required_action
+            ) VALUES (?, ?, 'RESCUE_COMMAND', ?, ?, 62.0, '62 m',
+                      ?, 'ACTIVE', ?, 'PENDING',
+                      ?, ?, ?, ?, ?,
+                      ?, ?, ?, ?,
+                      ?, NULL, ?, NULL, NULL,
+                      88.5, ?, ?, ?)
+        """, (
+            f"NOTIF-{command_id}", f"ALT-{command_id}",
+            f"🚨 RESCUE MISSION: {destination_label or victim_id or 'Survivor'}",
+            command_text or f"Proceed to rescue {destination_label or victim_id or 'Survivor'}",
+            priority, watch_delivery_status,
+            team_id, member_id, victim_id, now, now,
+            command_id, effective_mission_id, phone_normalized, phone_masked,
+            sms_status, wa_status,
+            destination_latitude, destination_longitude,
+            command_text or f"Proceed to rescue {destination_label or victim_id or 'Survivor'}"
+        ))
+
         row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
         return dict(row) if row else {}
 
