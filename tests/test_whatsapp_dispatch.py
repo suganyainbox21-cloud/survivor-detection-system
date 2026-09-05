@@ -407,15 +407,10 @@ def test_whatsapp_failure_preserves_sms_channel_and_watch_ack():
         watch_delivery_status="DELIVERED_TO_BRIDGE",
     )
 
-    # Mock Exotel SMS succeeding
-    mock_exo_resp = MagicMock()
-    mock_exo_resp.status_code = 200
-    mock_exo_resp.json.return_value = {
-        "SMSMessage": {
-            "Sid": "EXO_SMS_OK_9988",
-            "Status": "queued",
-        }
-    }
+    # Mock SMSGate SMS succeeding
+    mock_sg_resp = MagicMock()
+    mock_sg_resp.status_code = 200
+    mock_sg_resp.json.return_value = {"id": "MSG-SG-WA-TEST-001"}
 
     # Mock Twilio WhatsApp failing with 21654
     mock_client_instance = MagicMock()
@@ -427,11 +422,11 @@ def test_whatsapp_failure_preserves_sms_channel_and_watch_ack():
     )
 
     with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "test_key",
-        "EXOTEL_API_TOKEN": "test_tok",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
+        "SMS_PROVIDER": "SMSGATE",
+        "SMSGATE_ENABLED": "true",
+        "SMSGATE_LOCAL_URL": "http://192.168.1.100:8080",
+        "SMSGATE_USERNAME": "test_user",
+        "SMSGATE_PASSWORD": "test_password",
         "WHATSAPP_PROVIDER": "TWILIO",
         "WHATSAPP_ENABLED": "true",
         "TWILIO_ACCOUNT_SID": "AC_MOCK_TEST_TWILIO_ACCOUNT_SID_X1",
@@ -439,7 +434,7 @@ def test_whatsapp_failure_preserves_sms_channel_and_watch_ack():
         "TWILIO_WHATSAPP_FROM": "whatsapp:+14155238886",
         "TWILIO_WHATSAPP_CONTENT_SID": "",
     }):
-        with patch("httpx.post", return_value=mock_exo_resp):
+        with patch("httpx.post", return_value=mock_sg_resp):
             with patch("twilio.rest.Client", return_value=mock_client_instance):
                 dispatch_res = dispatch_rescue_command_notifications(
                     command_id=cmd_id,

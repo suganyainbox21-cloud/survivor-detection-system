@@ -2,25 +2,21 @@
 test_sms_dispatch.py
 --------------------
 Unit and regression tests for RidgeWatch SMS Dispatch:
-Supports:
-- EXOTEL SMS Provider as Primary (SMS_PROVIDER=EXOTEL)
-- Automatic Twilio SMS Fallback when Exotel encounters trial/network restrictions
-- Preserved Direct Twilio SMS (SMS_PROVIDER=TWILIO)
-- Preserved GSM_SIMULATED fallback (SMS_PROVIDER=GSM_SIMULATED)
+Exclusive SMS Provider: SMSGate Local Server via physical SIM (SMS_PROVIDER=SMSGATE).
 
 Verifies:
-1. SMS_PROVIDER=EXOTEL routes to Exotel with correct endpoint, Basic Auth, and form payload.
-2. Exotel credentials are read from environment variables (never hardcoded).
-3. Exotel recipient comes from the existing dynamic contact resolver (ALPHA-M001 -> +919363879303).
-4. No hardcoded Alpha Member 1 phone number exists in the new code.
-5. Exotel success returns the expected SMS result (status=SENT, message_id=Sid).
-6. Exotel HTTP/API failure is handled safely and triggers Twilio fallback when configured.
-7. Twilio remains selectable with SMS_PROVIDER=TWILIO.
-8. Twilio fallback behavior remains compatible with the existing implementation.
-9. WhatsApp tests continue to pass (channel independence).
-10. Watch-related behavior remains untouched (watch ACK safety).
-11. Commander assignment does not create duplicate rescue commands.
-12. Automated tests NEVER send a real SMS to Exotel or Twilio.
+1. SMSGate success with correct endpoint, Basic Auth, and JSON payload.
+2. SMSGate failure and safe error reporting.
+3. SMSGate HTTP 401/403 authentication failure handling.
+4. SMSGate connection and timeout failures without password leak.
+5. Dynamic recipient resolution without hardcoding (ALPHA vs BRAVO).
+6. Configurable SIM slot parameter.
+7. Correct SMS status and error persistence in DB.
+8. Commander assignment integrity (exactly one rescue command).
+9. Watch notification and watch ACK non-forgery safety.
+10. Strict WhatsApp channel independence.
+11. Explicit rejection of obsolete SMS providers (Exotel, Twilio SMS).
+12. Automated tests NEVER send real SMS messages.
 """
 
 import os
@@ -30,8 +26,6 @@ from unittest.mock import patch, MagicMock
 from backend import db
 from backend.notification_dispatch import (
     dispatch_sms_channel,
-    dispatch_exotel_sms,
-    dispatch_twilio_sms,
     dispatch_smsgate_sms,
     check_smsgate_health,
     dispatch_whatsapp_channel,
@@ -46,322 +40,32 @@ def setup_test_db():
 
 
 # ---------------------------------------------------------------------- #
-# 1. GSM_SIMULATED Fallback Tests
+# 1. Provider Validation & Dynamic Resolution Tests
 # ---------------------------------------------------------------------- #
 
-def test_sms_gsm_simulated_fallback():
-    """Verify that when SMS_PROVIDER=GSM_SIMULATED, simulated dispatch returns SENT without external calls."""
-    with patch.dict(os.environ, {"SMS_PROVIDER": "GSM_SIMULATED"}):
-        res = dispatch_sms_channel(
-            phone_normalized="+919363879303",
-            message_text="Simulated rescue SMS",
-            rescue_command_id="CMD-SIM-001",
-        )
-        assert res["status"] == "SENT"
-        assert res["message_id"] == "SMS-IM-001"
-        assert res["error"] is None
-
-
-# ---------------------------------------------------------------------- #
-# 2. Exotel SMS Provider Tests (Primary)
-# ---------------------------------------------------------------------- #
-
-def test_sms_exotel_success_mocked():
-    """Verify that SMS_PROVIDER=EXOTEL routes to Exotel with correct endpoint, Basic Auth, and form payload."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
-        "SMSMessage": {
-            "Sid": "EXO_SID_998877665544332211",
-            "Status": "queued",
-            "To": "+919363879303",
-            "DateCreated": "2026-09-05 09:55:00",
-        }
-    }
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "test_acc_sid_123",
-        "EXOTEL_API_KEY": "test_api_key_456",
-        "EXOTEL_API_TOKEN": "test_api_token_789",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-        "EXOTEL_FROM": "08088997766",
-    }):
-        with patch("httpx.post", return_value=mock_resp) as mock_post:
-            res = dispatch_sms_channel(
-                phone_normalized="+919363879303",
-                message_text="Emergency Dispatch: Alpha 1",
-                rescue_command_id="CMD-EXOTEL-01",
-            )
-            assert res["status"] == "SENT"
-            assert res["message_id"] == "EXO_SID_998877665544332211"
-            assert res["error"] is None
-            assert res.get("provider") == "EXOTEL"
-
-            # Verify Exotel API request parameters
-            mock_post.assert_called_once()
-            call_args, call_kwargs = mock_post.call_args
-            assert call_args[0] == "https://api.exotel.com/v1/Accounts/test_acc_sid_123/Sms/send.json"
-            assert call_kwargs["auth"] == ("test_api_key_456", "test_api_token_789")
-
-            form_data = call_kwargs["data"]
-            assert form_data["From"] == "08088997766"
-            assert form_data["To"] == "+919363879303"
-            assert "Emergency Dispatch: Alpha 1" in form_data["Body"]
-
-
-def test_sms_exotel_alpha_member_1_routing():
-    """Verify that assigning ALPHA-M001 resolves DB phone +919363879303 and dispatches Exotel SMS without hardcoding."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
-        "SMSMessage": {
-            "Sid": "EXO_ALPHA_M001_SID",
-            "Status": "queued",
-        }
-    }
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "key123",
-        "EXOTEL_API_TOKEN": "tok123",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-    }):
-        with patch("httpx.post", return_value=mock_resp) as mock_post:
-            dispatch_res = dispatch_rescue_command_notifications(
-                command_id="CMD-ALPHA-EXO-01",
-                team_id="ALPHA",
-                member_id="ALPHA-M001",
-                victim_id="V-SURVIVOR-01",
-                destination_label="Sector 4",
-            )
-            assert dispatch_res["sms_status"] == "SENT"
-            assert dispatch_res["recipient_masked"] == "+91 93638****03"
-
-            # Check that Exotel post received the dynamically resolved recipient number
-            mock_post.assert_called_once()
-            _, call_kwargs = mock_post.call_args
-            form_data = call_kwargs["data"]
-            assert form_data["To"] == "+919363879303"
-
-            # Verify dynamic resolution from DB without hardcoding
-            contact_info = db.resolve_member_contact_info("ALPHA-M001", team_id="ALPHA")
-            assert contact_info["phone_normalized"] == "+919363879303"
-            assert contact_info["personnel_id"] == "P-ALPHA-01"
-
-            # Verify frontend files do not contain hardcoded phone
-            for fe_file in ["frontend/js/commander.js", "frontend/js/notification.js", "frontend/notification.html"]:
-                if os.path.exists(fe_file):
-                    with open(fe_file, "r", encoding="utf-8") as f:
-                        content = f.read()
-                        assert "9363879303" not in content, f"Hardcoded phone found in {fe_file}"
-
-
-def test_sms_exotel_wrong_member_routing():
-    """Verify that assigning a different member (BRAVO-M001) resolves BRAVO's phone and does NOT route to Alpha 1."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
-        "SMSMessage": {
-            "Sid": "EXO_BRAVO_M001_SID",
-            "Status": "queued",
-        }
-    }
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "key123",
-        "EXOTEL_API_TOKEN": "tok123",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-    }):
-        with patch("httpx.post", return_value=mock_resp) as mock_post:
-            dispatch_res = dispatch_rescue_command_notifications(
-                command_id="CMD-BRAVO-EXO-01",
-                team_id="BRAVO",
-                member_id="BRAVO-M001",
-                victim_id="V-SURVIVOR-02",
-                destination_label="Sector 2",
-            )
-            assert dispatch_res["sms_status"] == "SENT"
-
-            # Must NOT route to Alpha Member 1's phone number
-            mock_post.assert_called_once()
-            _, call_kwargs = mock_post.call_args
-            form_data = call_kwargs["data"]
-            assert form_data["To"] != "+919363879303"
-
-
-def test_sms_exotel_failure_triggers_twilio_fallback():
-    """Verify that when Exotel encounters a trial/template/API failure, it automatically falls back to Twilio SMS."""
-    # Mock Exotel failing with HTTP 400 (e.g. trial restrictions or missing DLT)
-    mock_exo_resp = MagicMock()
-    mock_exo_resp.status_code = 400
-    mock_exo_resp.json.return_value = {
-        "RestException": {
-            "Status": 400,
-            "Message": "Trial account limitation: destination number not verified or template mismatch",
-        }
-    }
-
-    # Mock Twilio succeeding as fallback
-    mock_twilio_msg = MagicMock()
-    mock_twilio_msg.sid = "SM_TWILIO_FALLBACK_SUCCESS"
-    mock_twilio_msg.status = "queued"
-    mock_twilio_msg.error_code = None
-    mock_twilio_msg.error_message = None
-
-    mock_twilio_client = MagicMock()
-    mock_twilio_client.messages.create.return_value = mock_twilio_msg
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "key123",
-        "EXOTEL_API_TOKEN": "tok123",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-        "TWILIO_ACCOUNT_SID": "AC_MOCK_TEST_TWILIO_ACCOUNT_SID_X1",
-        "TWILIO_AUTH_TOKEN": "mock_auth_token_32chars_long_1234",
-        "TWILIO_SMS_FROM": "+17372508034",
-    }):
-        with patch("httpx.post", return_value=mock_exo_resp):
-            with patch("twilio.rest.Client", return_value=mock_twilio_client):
-                res = dispatch_sms_channel(
-                    phone_normalized="+919363879303",
-                    message_text="Emergency Dispatch: Alpha 1",
-                    rescue_command_id="CMD-EXOTEL-FALLBACK-01",
-                )
-                assert res["status"] == "SENT"
-                assert res["message_id"] == "SM_TWILIO_FALLBACK_SUCCESS"
-                assert res["error"] is None
-
-                # Verify Twilio client.messages.create was called as fallback
-                mock_twilio_client.messages.create.assert_called_once_with(
-                    from_="+17372508034",
-                    to="+919363879303",
-                    body="Emergency Dispatch: Alpha 1",
-                )
-
-
-def test_sms_exotel_failure_without_fallback():
-    """Verify that when Exotel fails and Twilio fallback is disabled or unconfigured, it reports status == FAILED."""
-    mock_exo_resp = MagicMock()
-    mock_exo_resp.status_code = 403
-    mock_exo_resp.json.return_value = {
-        "RestException": {
-            "Status": 403,
-            "Message": "Insufficient balance or inactive account",
-        }
-    }
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "key123",
-        "EXOTEL_API_TOKEN": "tok123",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-        "DISABLE_TWILIO_FALLBACK": "true",
-    }):
-        with patch("httpx.post", return_value=mock_exo_resp):
-            res = dispatch_sms_channel(
-                phone_normalized="+919363879303",
-                message_text="Emergency Dispatch",
-                rescue_command_id="CMD-EXOTEL-NO-FALLBACK",
-            )
+def test_sms_unsupported_provider_fails():
+    """Verify that obsolete providers (EXOTEL, TWILIO) or invalid ones fail explicitly."""
+    for unsupported in ["EXOTEL", "TWILIO", "GSM_SIMULATED", "UNKNOWN"]:
+        with patch.dict(os.environ, {"SMS_PROVIDER": unsupported}):
+            res = dispatch_sms_channel("+919363879303", "Test Alert", "CMD-UNSUP-01")
             assert res["status"] == "FAILED"
-            assert res["message_id"] is None
-            assert "403" in res["error"]
-            assert "Insufficient balance" in res["error"]
+            assert f"Unsupported SMS provider: {unsupported}" in res["error"]
+            assert "Only SMSGATE is supported" in res["error"]
 
 
-def test_sms_exotel_missing_credentials():
-    """Verify that missing Exotel credentials yields status == FAILED with clear message."""
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "",
-        "EXOTEL_API_KEY": "",
-        "EXOTEL_API_TOKEN": "",
-        "DISABLE_TWILIO_FALLBACK": "true",
-    }):
-        res = dispatch_sms_channel(
-            phone_normalized="+919363879303",
-            message_text="Emergency Dispatch",
-            rescue_command_id="CMD-EXOTEL-MISSING-CREDS",
-        )
-        assert res["status"] == "FAILED"
-        assert "Missing Exotel credentials" in res["error"]
+def test_sms_dynamic_recipient_resolution_contact_resolver():
+    """Verify dynamic recipient mobile resolution for ALPHA and BRAVO members without hardcoding."""
+    contact_alpha = db.resolve_member_contact_info("ALPHA-M001", team_id="ALPHA")
+    assert contact_alpha["phone_normalized"] == "+919363879303"
+    assert contact_alpha["phone_masked"] == "+91 93638****03"
+
+    contact_bravo = db.resolve_member_contact_info("BRAVO-M001", team_id="BRAVO")
+    assert contact_bravo["phone_normalized"] == "+919876502001"
+    assert contact_bravo["phone_masked"] == "+91 98765****01"
 
 
 # ---------------------------------------------------------------------- #
-# 3. Direct Twilio SMS Tests (SMS_PROVIDER=TWILIO)
-# ---------------------------------------------------------------------- #
-
-def test_sms_twilio_direct_success_mocked():
-    """Verify that SMS_PROVIDER=TWILIO dispatches directly through Twilio."""
-    mock_msg = MagicMock()
-    mock_msg.sid = "SM_DIRECT_TWILIO_12345"
-    mock_msg.status = "queued"
-    mock_msg.error_code = None
-    mock_msg.error_message = None
-
-    mock_client = MagicMock()
-    mock_client.messages.create.return_value = mock_msg
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "TWILIO",
-        "TWILIO_ACCOUNT_SID": "AC_MOCK_TEST_TWILIO_ACCOUNT_SID_X1",
-        "TWILIO_AUTH_TOKEN": "mock_auth_token_32chars_long_1234",
-        "TWILIO_SMS_FROM": "+17372508034",
-    }):
-        with patch("twilio.rest.Client", return_value=mock_client):
-            res = dispatch_sms_channel(
-                phone_normalized="+919363879303",
-                message_text="Emergency Dispatch: Direct Twilio",
-                rescue_command_id="CMD-DIRECT-TWILIO-01",
-            )
-            assert res["status"] == "SENT"
-            assert res["message_id"] == "SM_DIRECT_TWILIO_12345"
-            assert res["error"] is None
-
-            mock_client.messages.create.assert_called_once_with(
-                from_="+17372508034",
-                to="+919363879303",
-                body="Emergency Dispatch: Direct Twilio",
-            )
-
-
-def test_sms_twilio_direct_failure_mocked():
-    """Verify that TwilioRestException reports status == FAILED with clear error message."""
-    from twilio.base.exceptions import TwilioRestException
-
-    mock_client = MagicMock()
-    mock_client.messages.create.side_effect = TwilioRestException(
-        status=400,
-        uri="/2010-04-01/Accounts/AC123/Messages.json",
-        msg="The number is unverified. Trial accounts cannot send messages to unverified numbers.",
-        code=21608,
-    )
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "TWILIO",
-        "TWILIO_ACCOUNT_SID": "AC_MOCK_TEST_TWILIO_ACCOUNT_SID_X1",
-        "TWILIO_AUTH_TOKEN": "mock_auth_token_32chars_long_1234",
-        "TWILIO_SMS_FROM": "+17372508034",
-    }):
-        with patch("twilio.rest.Client", return_value=mock_client):
-            res = dispatch_sms_channel(
-                phone_normalized="+919876543210",
-                message_text="Emergency Dispatch",
-                rescue_command_id="CMD-TWILIO-FAIL",
-            )
-            assert res["status"] == "FAILED"
-            assert res["message_id"] is None
-            assert "21608" in res["error"]
-
-
-# ---------------------------------------------------------------------- #
-# 4. Channel Independence, Watch Safety & Single Rescue Command
+# 2. Channel Independence, Watch Safety & Single Rescue Command
 # ---------------------------------------------------------------------- #
 
 def test_sms_whatsapp_channel_independence():
@@ -419,214 +123,8 @@ def test_commander_single_rescue_command_integrity():
 
 
 # ---------------------------------------------------------------------- #
-# 5. SMS Error Persistence, UI Display Bug Fix & Channel Independence
+# 3. Watch Independence & Frontend UI Verification
 # ---------------------------------------------------------------------- #
-
-def test_failed_exotel_sms_persists_actual_error_in_db():
-    """Verify that when Exotel fails, the actual error is persisted in rescue_commands.sms_error and retrieved by notification queries."""
-    cmd_id = "CMD-EXO-FAIL-ERR-01"
-    db.create_rescue_command(
-        command_id=cmd_id,
-        team_id="ALPHA",
-        member_id="ALPHA-M001",
-        victim_id="V-SURVIVOR-01",
-        destination_label="Sector 4",
-    )
-
-    mock_exo_resp = MagicMock()
-    mock_exo_resp.status_code = 403
-    mock_exo_resp.json.return_value = {
-        "RestException": {
-            "Status": 403,
-            "Message": "Your account is not yet KYC compliant",
-        }
-    }
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "test_key",
-        "EXOTEL_API_TOKEN": "test_tok",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-        "DISABLE_TWILIO_FALLBACK": "true",
-    }):
-        with patch("httpx.post", return_value=mock_exo_resp):
-            dispatch_res = dispatch_rescue_command_notifications(
-                command_id=cmd_id,
-                team_id="ALPHA",
-                member_id="ALPHA-M001",
-                victim_id="V-SURVIVOR-01",
-                destination_label="Sector 4",
-            )
-            assert dispatch_res["sms_status"] == "FAILED"
-            assert "403" in dispatch_res["sms_error"]
-            assert "KYC compliant" in dispatch_res["sms_error"]
-
-            # Verify persisted in rescue_commands table
-            cmd = db.get_rescue_command(cmd_id)
-            assert cmd["sms_status"] == "FAILED"
-            assert cmd["sms_error"] is not None
-            assert "403" in cmd["sms_error"]
-            assert "KYC compliant" in cmd["sms_error"]
-
-            # Verify notification center queries retrieve the actual error
-            notifs = db.list_notifications(team_id="ALPHA")
-            target_notif = next((n for n in notifs if n.get("rescue_command_id") == cmd_id), None)
-            assert target_notif is not None
-            assert target_notif["sms_status"] == "FAILED"
-            assert target_notif["sms_error"] == cmd["sms_error"]
-
-            # Verify get_notification retrieves the actual error
-            notif_by_id = db.get_notification(cmd_id)
-            assert notif_by_id is not None
-            assert notif_by_id["sms_status"] == "FAILED"
-            assert notif_by_id["sms_error"] == cmd["sms_error"]
-
-
-def test_failed_exotel_and_failed_twilio_fallback_persists_combined_error():
-    """Verify that when Exotel fails and Twilio fallback also fails, the combined error is persisted in rescue_commands.sms_error."""
-    from twilio.base.exceptions import TwilioRestException
-
-    cmd_id = "CMD-EXO-TWILIO-BOTH-FAIL-01"
-    db.create_rescue_command(
-        command_id=cmd_id,
-        team_id="ALPHA",
-        member_id="ALPHA-M001",
-        victim_id="V-SURVIVOR-02",
-        destination_label="Sector 2",
-    )
-
-    mock_exo_resp = MagicMock()
-    mock_exo_resp.status_code = 403
-    mock_exo_resp.json.return_value = {
-        "RestException": {
-            "Status": 403,
-            "Message": "Your account is not yet KYC compliant",
-        }
-    }
-
-    mock_client = MagicMock()
-    mock_client.messages.create.side_effect = TwilioRestException(
-        status=400,
-        uri="/2010-04-01/Accounts/AC123/Messages.json",
-        msg="Invalid template name. Trial accounts can only use predefined SMS templates.",
-        code=572006,
-    )
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "test_key",
-        "EXOTEL_API_TOKEN": "test_tok",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-        "TWILIO_ACCOUNT_SID": "AC_MOCK_TEST_TWILIO_ACCOUNT_SID_X1",
-        "TWILIO_AUTH_TOKEN": "mock_auth_token_32chars_long_1234",
-        "TWILIO_SMS_FROM": "+17372508034",
-    }):
-        with patch("httpx.post", return_value=mock_exo_resp):
-            with patch("twilio.rest.Client", return_value=mock_client):
-                dispatch_res = dispatch_rescue_command_notifications(
-                    command_id=cmd_id,
-                    team_id="ALPHA",
-                    member_id="ALPHA-M001",
-                    victim_id="V-SURVIVOR-02",
-                    destination_label="Sector 2",
-                )
-                assert dispatch_res["sms_status"] == "FAILED"
-                assert "Exotel error:" in dispatch_res["sms_error"]
-                assert "KYC compliant" in dispatch_res["sms_error"]
-                assert "Twilio fallback error:" in dispatch_res["sms_error"]
-                assert "572006" in dispatch_res["sms_error"]
-
-                # Verify persisted in rescue_commands table
-                cmd = db.get_rescue_command(cmd_id)
-                assert cmd["sms_status"] == "FAILED"
-                assert cmd["sms_error"] == dispatch_res["sms_error"]
-
-                # Verify retrieved via list_notifications
-                notifs = db.list_notifications(team_id="ALPHA")
-                target_notif = next((n for n in notifs if n.get("rescue_command_id") == cmd_id), None)
-                assert target_notif is not None
-                assert target_notif["sms_status"] == "FAILED"
-                assert "Exotel error:" in target_notif["sms_error"]
-                assert "Twilio fallback error:" in target_notif["sms_error"]
-
-
-def test_successful_sms_persists_none_error_and_sent_status():
-    """Verify that a successful SMS dispatch persists sms_status=SENT and sms_error=None."""
-    cmd_id = "CMD-EXO-SUCCESS-01"
-    db.create_rescue_command(
-        command_id=cmd_id,
-        team_id="ALPHA",
-        member_id="ALPHA-M001",
-        victim_id="V-SURVIVOR-03",
-        destination_label="Sector 1",
-    )
-
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
-        "SMSMessage": {
-            "Sid": "EXO_SUCCESS_SID_123",
-            "Status": "queued",
-        }
-    }
-
-    with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "test_key",
-        "EXOTEL_API_TOKEN": "test_tok",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-    }):
-        with patch("httpx.post", return_value=mock_resp):
-            dispatch_res = dispatch_rescue_command_notifications(
-                command_id=cmd_id,
-                team_id="ALPHA",
-                member_id="ALPHA-M001",
-                victim_id="V-SURVIVOR-03",
-                destination_label="Sector 1",
-            )
-            assert dispatch_res["sms_status"] == "SENT"
-            assert dispatch_res["sms_error"] is None
-
-            # Verify persisted in rescue_commands
-            cmd = db.get_rescue_command(cmd_id)
-            assert cmd["sms_status"] == "SENT"
-            assert cmd["sms_error"] is None
-
-            # Verify retrieved via list_notifications
-            notifs = db.list_notifications(team_id="ALPHA")
-            target_notif = next((n for n in notifs if n.get("rescue_command_id") == cmd_id), None)
-            assert target_notif is not None
-            assert target_notif["sms_status"] == "SENT"
-            assert target_notif["sms_error"] is None
-
-
-def test_frontend_notification_ui_never_displays_gsm_gateway_delivered():
-    """Verify that 'GSM simulated gateway delivered' is completely removed and the UI uses dynamic status/error display."""
-    js_path = "frontend/js/notification.js"
-    html_path = "frontend/notification.html"
-
-    assert os.path.exists(js_path), f"File {js_path} does not exist"
-    with open(js_path, "r", encoding="utf-8") as f:
-        js_content = f.read()
-
-    # Rule: Never display "GSM simulated gateway delivered"
-    assert "GSM simulated gateway delivered" not in js_content, (
-        "Found hardcoded 'GSM simulated gateway delivered' in frontend/js/notification.js"
-    )
-
-    # Verify dynamic error display and success message
-    assert "Error: ${item.sms_error}" in js_content
-    assert "SMS dispatched successfully" in js_content
-    assert "SMS delivery failed" in js_content
-
-    if os.path.exists(html_path):
-        with open(html_path, "r", encoding="utf-8") as f:
-            html_content = f.read()
-        assert "GSM simulated gateway delivered" not in html_content
-
 
 def test_watch_ack_status_independent_during_sms_failure():
     """Verify that watch ACK status remains completely independent when SMS dispatch fails."""
@@ -640,19 +138,18 @@ def test_watch_ack_status_independent_during_sms_failure():
         watch_delivery_status="DELIVERED_TO_BRIDGE",
     )
 
-    mock_exo_resp = MagicMock()
-    mock_exo_resp.status_code = 500
-    mock_exo_resp.text = "Internal Server Error"
+    mock_sg_resp = MagicMock()
+    mock_sg_resp.status_code = 500
+    mock_sg_resp.json.return_value = {"message": "Internal Server Error"}
 
     with patch.dict(os.environ, {
-        "SMS_PROVIDER": "EXOTEL",
-        "EXOTEL_ACCOUNT_SID": "gvsolution1",
-        "EXOTEL_API_KEY": "test_key",
-        "EXOTEL_API_TOKEN": "test_tok",
-        "EXOTEL_SUBDOMAIN": "api.exotel.com",
-        "DISABLE_TWILIO_FALLBACK": "true",
+        "SMS_PROVIDER": "SMSGATE",
+        "SMSGATE_ENABLED": "true",
+        "SMSGATE_LOCAL_URL": "http://192.168.1.100:8080",
+        "SMSGATE_USERNAME": "test_user",
+        "SMSGATE_PASSWORD": "test_password",
     }):
-        with patch("httpx.post", return_value=mock_exo_resp):
+        with patch("httpx.post", return_value=mock_sg_resp):
             dispatch_res = dispatch_rescue_command_notifications(
                 command_id=cmd_id,
                 team_id="ALPHA",
@@ -676,8 +173,33 @@ def test_watch_ack_status_independent_during_sms_failure():
             assert target_notif["watch_ack_status"] != "ACCEPTED"
 
 
+def test_frontend_notification_ui_never_displays_gsm_gateway_delivered():
+    """Verify that 'GSM simulated gateway delivered' is completely removed and the UI uses dynamic status/error display."""
+    js_path = "frontend/js/notification.js"
+    html_path = "frontend/notification.html"
+
+    assert os.path.exists(js_path), f"File {js_path} does not exist"
+    with open(js_path, "r", encoding="utf-8") as f:
+        js_content = f.read()
+
+    # Rule: Never display "GSM simulated gateway delivered"
+    assert "GSM simulated gateway delivered" not in js_content, (
+        "Found hardcoded 'GSM simulated gateway delivered' in frontend/js/notification.js"
+    )
+
+    # Verify dynamic error display and success message
+    assert "Error: ${item.sms_error}" in js_content
+    assert "SMS delivery failed" in js_content
+    assert "SMSGate Android gateway delivered" in js_content
+
+    if os.path.exists(html_path):
+        with open(html_path, "r", encoding="utf-8") as f:
+            html_content = f.read()
+        assert "GSM simulated gateway delivered" not in html_content
+
+
 # ---------------------------------------------------------------------- #
-# 6. SMSGate Local Server Tests (Android Physical SIM Gateway)
+# 4. SMSGate Local Server Tests (Android Physical SIM Gateway)
 # ---------------------------------------------------------------------- #
 
 def test_smsgate_success_mocked():

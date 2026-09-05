@@ -2122,7 +2122,7 @@ def list_notifications(
                 "phone_number_masked": masked_p,
                 "sms_status": sms_st,
                 "sms_error": d.get("sms_error"),
-                "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip(),
+                "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip(),
                 "whatsapp_status": wa_st,
                 "whatsapp_message_id": d.get("whatsapp_message_id"),
                 "whatsapp_error": d.get("whatsapp_error"),
@@ -2165,7 +2165,7 @@ def list_notifications(
                 d["sms_status"] = "QUEUED"
             if not d.get("whatsapp_status"):
                 d["whatsapp_status"] = "QUEUED"
-            d["sms_provider"] = d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip()
+            d["sms_provider"] = d.get("sms_provider") or os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip()
             results.append(d)
 
         results.sort(key=lambda x: x.get("timestamp") or "", reverse=True)
@@ -2223,7 +2223,7 @@ def get_notification(
                 "phone_number_masked": masked_p,
                 "sms_status": d.get("sms_status") or "SENT",
                 "sms_error": d.get("sms_error"),
-                "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip(),
+                "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip(),
                 "whatsapp_status": d.get("whatsapp_status") or default_wa,
                 "whatsapp_message_id": d.get("whatsapp_message_id"),
                 "whatsapp_error": d.get("whatsapp_error"),
@@ -2247,7 +2247,7 @@ def get_notification(
             c = resolve_member_contact_info(d.get("member_id", "ALPHA-M001"), team_id=d.get("team_id"), db_path=db_path)
             d["phone_number_masked"] = c["phone_masked"]
             d["phone_number"] = c["phone_normalized"]
-        d["sms_provider"] = d.get("sms_provider") or os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip()
+        d["sms_provider"] = d.get("sms_provider") or os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip()
         return d
 
 

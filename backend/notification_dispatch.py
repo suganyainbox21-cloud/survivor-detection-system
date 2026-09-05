@@ -61,287 +61,6 @@ def resolve_recipient_mobile(member_id: str, team_id: Optional[str] = None) -> D
     return db.resolve_member_contact_info(member_id, team_id=team_id)
 
 
-def dispatch_exotel_sms(
-    phone_normalized: str,
-    message_text: str,
-    rescue_command_id: str,
-) -> Dict[str, Any]:
-    """
-    Dispatches SMS alert through Exotel SMS REST API.
-    Endpoint: https://<subdomain>/v1/Accounts/<account_sid>/Sms/send.json
-    Authentication: HTTP Basic Auth (api_key, api_token)
-    Payload: Form-encoded (From, To, Body)
-    """
-    account_sid = os.getenv("EXOTEL_ACCOUNT_SID", "").strip()
-    api_key = os.getenv("EXOTEL_API_KEY", "").strip()
-    api_token = os.getenv("EXOTEL_API_TOKEN", "").strip()
-    subdomain = os.getenv("EXOTEL_SUBDOMAIN", "api.exotel.com").strip()
-    from_number = (
-        os.getenv("EXOTEL_FROM")
-        or os.getenv("EXOTEL_SENDER_ID")
-        or os.getenv("EXOTEL_CALLER_ID")
-        or os.getenv("EXOTEL_VIRTUAL_NUMBER")
-        or account_sid
-    ).strip()
-
-    if not account_sid or not api_key or not api_token:
-        logger.warning("[SMS] Missing Exotel credentials: EXOTEL_ACCOUNT_SID, EXOTEL_API_KEY, or EXOTEL_API_TOKEN is not set")
-        return {
-            "status": "FAILED",
-            "message_id": None,
-            "error": "Missing Exotel credentials (EXOTEL_ACCOUNT_SID / EXOTEL_API_KEY / EXOTEL_API_TOKEN)",
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "EXOTEL",
-        }
-
-    # Format recipient to clean E.164 without whatsapp: prefix
-    clean_to = phone_normalized.replace("whatsapp:", "").strip()
-    if not clean_to.startswith("+"):
-        clean_to = f"+{clean_to.lstrip('+')}"
-
-    # Clean subdomain host (strip protocol or trailing slashes if present)
-    clean_subdomain = subdomain.replace("https://", "").replace("http://", "").strip().rstrip("/")
-    url = f"https://{clean_subdomain}/v1/Accounts/{account_sid}/Sms/send.json"
-
-    # Masked logging values for privacy & security (NEVER log api_token or auth headers)
-    safe_sid_prefix = account_sid[:4] if len(account_sid) >= 4 else account_sid
-    safe_to_masked = clean_to[:6] + "****" + clean_to[-2:] if len(clean_to) > 8 else clean_to
-
-    # Safety Guard: In automated test runs (pytest), do not send live external SMS messages
-    # unless explicitly requested via ALLOW_REAL_EXOTEL_IN_TESTS=true
-    try:
-        import httpx
-        from unittest.mock import Mock, MagicMock
-        is_mocked = isinstance(httpx.post, (Mock, MagicMock))
-    except Exception:
-        is_mocked = False
-
-    if "PYTEST_CURRENT_TEST" in os.environ and os.getenv("ALLOW_REAL_EXOTEL_IN_TESTS") != "true" and not is_mocked:
-        logger.info("[SMS] Pytest run detected without real dispatch enabled - skipping external Exotel call")
-        return {
-            "status": "SENT",
-            "message_id": f"EXO-{uuid.uuid4().hex[:16]}",
-            "error": None,
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "EXOTEL",
-        }
-
-    form_data = {
-        "From": from_number,
-        "To": clean_to,
-        "Body": message_text,
-    }
-    if os.getenv("EXOTEL_DLT_ENTITY_ID"):
-        form_data["DltEntityId"] = os.getenv("EXOTEL_DLT_ENTITY_ID").strip()
-    if os.getenv("EXOTEL_DLT_TEMPLATE_ID"):
-        form_data["DltTemplateId"] = os.getenv("EXOTEL_DLT_TEMPLATE_ID").strip()
-
-    try:
-        logger.info(
-            f"[SMS] Attempting Exotel dispatch: provider=EXOTEL from={from_number} "
-            f"to={safe_to_masked} account_sid={safe_sid_prefix}... url=https://{clean_subdomain}/..."
-        )
-
-        resp = httpx.post(
-            url,
-            auth=(api_key, api_token),
-            data=form_data,
-            timeout=8.0,
-        )
-
-        # Parse response safely
-        data = {}
-        try:
-            data = resp.json()
-        except Exception:
-            pass
-
-        if resp.status_code in (200, 201):
-            sms_msg = data.get("SMSMessage") or {}
-            sid = sms_msg.get("Sid") or data.get("Sid") or f"EXO-{uuid.uuid4().hex[:12]}"
-            exo_status = sms_msg.get("Status", "queued")
-            logger.info(f"[SMS] Exotel response: sid={sid} status={exo_status}")
-            return {
-                "status": "SENT",
-                "message_id": sid,
-                "error": None,
-                "dispatched_at": datetime.now(timezone.utc).isoformat(),
-                "provider": "EXOTEL",
-            }
-        else:
-            # Extract error detail without exposing auth/secrets
-            err_msg = ""
-            if isinstance(data, dict):
-                rest_ex = data.get("RestException") or {}
-                if isinstance(rest_ex, dict):
-                    err_msg = rest_ex.get("Message") or ""
-                if not err_msg:
-                    err_msg = data.get("error_data") or data.get("Message") or data.get("message") or ""
-            if not err_msg:
-                err_msg = resp.text[:120].strip()
-
-            logger.error(f"[SMS] Exotel API HTTP {resp.status_code} failure: {err_msg}")
-            return {
-                "status": "FAILED",
-                "message_id": None,
-                "error": f"Exotel SMS error ({resp.status_code}): {err_msg}",
-                "dispatched_at": datetime.now(timezone.utc).isoformat(),
-                "provider": "EXOTEL",
-            }
-    except Exception as ex:
-        logger.error(f"[SMS] Exotel dispatch error: {ex}")
-        return {
-            "status": "FAILED",
-            "message_id": None,
-            "error": f"Exotel SMS dispatch error: {str(ex)}",
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "EXOTEL",
-        }
-
-
-def dispatch_twilio_sms(
-    phone_normalized: str,
-    message_text: str,
-    rescue_command_id: str,
-) -> Dict[str, Any]:
-    """
-    Dispatches SMS alert through the Twilio SMS gateway layer.
-    Preserved as fallback and selectable via SMS_PROVIDER=TWILIO.
-    """
-    account_sid = os.getenv("TWILIO_ACCOUNT_SID")
-    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
-    raw_from = os.getenv("TWILIO_SMS_FROM", "+17372508034").strip()
-
-    if not account_sid or not auth_token:
-        logger.warning("[SMS] Missing Twilio credentials: TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN is not set")
-        return {
-            "status": "FAILED",
-            "message_id": None,
-            "error": "Missing Twilio credentials (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN)",
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "TWILIO",
-        }
-
-    # Format sender and recipient to clean E.164 WITHOUT whatsapp: prefix
-    from_number = raw_from.replace("whatsapp:", "").strip()
-    clean_to = phone_normalized.replace("whatsapp:", "").strip()
-    if not clean_to.startswith("+"):
-        clean_to = f"+{clean_to.lstrip('+')}"
-    if not from_number.startswith("+"):
-        from_number = f"+{from_number.lstrip('+')}"
-
-    # Masked logging values for credential & recipient privacy
-    safe_sid_prefix = account_sid[:4] if len(account_sid) >= 4 else "AC"
-    safe_to_masked = clean_to[:6] + "****" + clean_to[-2:] if len(clean_to) > 8 else clean_to
-
-    try:
-        from twilio.rest import Client
-        from twilio.base.exceptions import TwilioRestException
-    except ImportError as imp_err:
-        logger.error(f"[SMS] Twilio Python SDK not available: {imp_err}")
-        return {
-            "status": "FAILED",
-            "message_id": None,
-            "error": f"Twilio Python SDK import error: {str(imp_err)}",
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "TWILIO",
-        }
-
-    # Safety Guard: In automated test runs (pytest), do not send live external SMS messages
-    # unless explicitly requested via ALLOW_REAL_TWILIO_IN_TESTS=true
-    if "PYTEST_CURRENT_TEST" in os.environ and os.getenv("ALLOW_REAL_TWILIO_IN_TESTS") != "true":
-        from unittest.mock import Mock, MagicMock
-        is_mocked = isinstance(Client, (Mock, MagicMock))
-        if not is_mocked:
-            logger.info("[SMS] Pytest run detected without real dispatch enabled - skipping external network call")
-            return {
-                "status": "SENT",
-                "message_id": f"SM{uuid.uuid4().hex[:32]}",
-                "error": None,
-                "dispatched_at": datetime.now(timezone.utc).isoformat(),
-                "provider": "TWILIO",
-            }
-
-    try:
-        logger.info(
-            f"[SMS] Attempting Twilio dispatch: provider=TWILIO from={from_number} "
-            f"to={safe_to_masked} account_sid={safe_sid_prefix}..."
-        )
-
-        client = Client(account_sid, auth_token)
-        message = client.messages.create(
-            from_=from_number,
-            to=clean_to,
-            body=message_text,
-        )
-
-        msg_sid = getattr(message, "sid", None)
-        msg_status = getattr(message, "status", "queued")
-        error_code = getattr(message, "error_code", None)
-        error_message = getattr(message, "error_message", None)
-
-        logger.info(
-            f"[SMS] Twilio response: message_sid={msg_sid} twilio_status={msg_status} error_code={error_code}"
-        )
-
-        if error_code:
-            return {
-                "status": "FAILED",
-                "message_id": msg_sid,
-                "error": f"Twilio SMS error {error_code}: {error_message}",
-                "dispatched_at": datetime.now(timezone.utc).isoformat(),
-                "provider": "TWILIO",
-            }
-
-        if not msg_sid:
-            return {
-                "status": "FAILED",
-                "message_id": None,
-                "error": "Twilio returned empty message SID",
-                "dispatched_at": datetime.now(timezone.utc).isoformat(),
-                "provider": "TWILIO",
-            }
-
-        return {
-            "status": "SENT",
-            "message_id": msg_sid,
-            "error": None,
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "TWILIO",
-        }
-
-    except TwilioRestException as tw_ex:
-        err_code = getattr(tw_ex, "code", None)
-        err_msg = str(getattr(tw_ex, "msg", tw_ex))
-        logger.error(f"[SMS] Twilio API call failed: code={err_code} error={err_msg}")
-
-        if err_code == 21608:
-            err_detail = f"Twilio unverified recipient (code 21608): Destination {safe_to_masked} is not verified in Twilio Trial account."
-        elif err_code == 21211:
-            err_detail = f"Twilio invalid phone number (code 21211): {err_msg}"
-        elif err_code in (20003, 20404):
-            err_detail = f"Twilio authentication error (code {err_code}): Invalid Account SID or Auth Token."
-        else:
-            err_detail = f"Twilio SMS API error ({err_code or 'HTTP'}): {err_msg}"
-
-        return {
-            "status": "FAILED",
-            "message_id": None,
-            "error": err_detail,
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "TWILIO",
-        }
-    except Exception as ex:
-        logger.error(f"[SMS] Unexpected error during Twilio dispatch: {ex}")
-        return {
-            "status": "FAILED",
-            "message_id": None,
-            "error": f"Twilio SMS dispatch error: {str(ex)}",
-            "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": "TWILIO",
-        }
-
-
 def check_smsgate_health(
     local_url: Optional[str] = None,
     username: Optional[str] = None,
@@ -678,15 +397,11 @@ def dispatch_sms_channel(
     rescue_command_id: str,
 ) -> Dict[str, Any]:
     """
-    Dispatches SMS alert through the configured SMS gateway layer.
-    Supports:
-    - SMS_PROVIDER=SMSGATE (SMSGate Android Local Server via physical SIM)
-    - SMS_PROVIDER=EXOTEL (Primary) with automatic fallback to Twilio SMS
-    - SMS_PROVIDER=TWILIO (Direct Twilio SMS)
-    - SMS_PROVIDER=GSM_SIMULATED (Offline simulation)
+    Dispatches SMS alert exclusively through the SMSGate local server gateway layer.
+    Only supported provider: SMS_PROVIDER=SMSGATE (SMSGate Android Local Server via physical SIM).
     Returns truthful delivery state: SENT, QUEUED, or FAILED.
     """
-    sms_provider = os.getenv("SMS_PROVIDER", "EXOTEL").upper().strip()
+    sms_provider = os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip()
     simulated_fail = os.getenv("FORCE_SMS_FAILURE", "false").lower() in ("true", "1")
 
     if simulated_fail:
@@ -695,69 +410,25 @@ def dispatch_sms_channel(
             "message_id": None,
             "error": "SMS delivery failed: network carrier timeout",
             "dispatched_at": datetime.now(timezone.utc).isoformat(),
-            "provider": sms_provider,
+            "provider": "SMSGATE",
         }
 
-    # 1. SMSGate Local Server Provider Path
-    if sms_provider == "SMSGATE":
-        return dispatch_smsgate_sms(
-            phone_normalized=phone_normalized,
-            message_text=message_text,
-            rescue_command_id=rescue_command_id,
-        )
+    # Only SMSGate is supported as the SMS provider
+    if sms_provider != "SMSGATE":
+        logger.error(f"[SMS] Unsupported SMS provider '{sms_provider}'. Only SMSGATE is supported.")
+        return {
+            "status": "FAILED",
+            "message_id": None,
+            "error": f"Unsupported SMS provider: {sms_provider}. Only SMSGATE is supported.",
+            "dispatched_at": datetime.now(timezone.utc).isoformat(),
+            "provider": "SMSGATE",
+        }
 
-    # 2. Primary Exotel Provider Path (with Twilio Fallback)
-    if sms_provider == "EXOTEL":
-        exotel_res = dispatch_exotel_sms(
-            phone_normalized=phone_normalized,
-            message_text=message_text,
-            rescue_command_id=rescue_command_id,
-        )
-        if exotel_res["status"] == "SENT":
-            return exotel_res
-
-        # Automatic fallback to Twilio SMS if Exotel fails and Twilio is configured
-        account_sid = os.getenv("TWILIO_ACCOUNT_SID")
-        auth_token = os.getenv("TWILIO_AUTH_TOKEN")
-        if account_sid and auth_token and os.getenv("DISABLE_TWILIO_FALLBACK", "false").lower() != "true":
-            logger.warning(
-                f"[SMS] Exotel dispatch failed ({exotel_res.get('error')}). "
-                f"Attempting automatic fallback to Twilio SMS..."
-            )
-            twilio_res = dispatch_twilio_sms(
-                phone_normalized=phone_normalized,
-                message_text=message_text,
-                rescue_command_id=rescue_command_id,
-            )
-            if twilio_res["status"] == "SENT":
-                logger.info(f"[SMS] Twilio fallback succeeded with SID: {twilio_res.get('message_id')}")
-                return twilio_res
-            else:
-                combined_err = f"Exotel error: {exotel_res.get('error')} | Twilio fallback error: {twilio_res.get('error')}"
-                return {
-                    "status": "FAILED",
-                    "message_id": None,
-                    "error": combined_err,
-                    "dispatched_at": datetime.now(timezone.utc).isoformat(),
-                }
-
-        return exotel_res
-
-    # 2. Direct Twilio SMS Provider Path
-    if sms_provider == "TWILIO":
-        return dispatch_twilio_sms(
-            phone_normalized=phone_normalized,
-            message_text=message_text,
-            rescue_command_id=rescue_command_id,
-        )
-
-    # 3. GSM_SIMULATED / Offline Simulation Fallback
-    return {
-        "status": "SENT",
-        "message_id": f"SMS-{rescue_command_id[-6:]}",
-        "error": None,
-        "dispatched_at": datetime.now(timezone.utc).isoformat(),
-    }
+    return dispatch_smsgate_sms(
+        phone_normalized=phone_normalized,
+        message_text=message_text,
+        rescue_command_id=rescue_command_id,
+    )
 
 
 def dispatch_whatsapp_channel(

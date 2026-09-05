@@ -323,15 +323,7 @@
       if (item.sms_error) {
         el.dSmsSub.textContent = `Error: ${item.sms_error}`;
       } else if (smsStatus === "SENT") {
-        if (prov === "SMSGATE") {
-          el.dSmsSub.textContent = "SMSGate Android gateway delivered";
-        } else if (prov === "EXOTEL") {
-          el.dSmsSub.textContent = "Exotel gateway delivered";
-        } else if (prov === "TWILIO") {
-          el.dSmsSub.textContent = "Twilio gateway delivered";
-        } else {
-          el.dSmsSub.textContent = "SMS dispatched successfully";
-        }
+        el.dSmsSub.textContent = "SMSGate Android gateway delivered";
       } else if (smsStatus === "FAILED") {
         el.dSmsSub.textContent = "SMS delivery failed";
       } else if (smsStatus === "QUEUED") {
