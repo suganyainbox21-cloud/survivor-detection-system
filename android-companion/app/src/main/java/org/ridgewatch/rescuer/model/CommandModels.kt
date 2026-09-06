@@ -69,11 +69,17 @@ data class BridgeSyncRequest(
     val watchConnected: Boolean = false,
     val bluetoothState: String = "ENABLED",
     val gpsAvailable: Boolean = true,
-    val latitude: Double = 32.3739,
-    val longitude: Double = 77.2491,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val altitudeM: Double? = null,
+    val accuracyM: Float? = null,
+    val speedMps: Float? = null,
+    val headingDeg: Float? = null,
+    val timestamp: String? = null,
     val locationSource: String = "PHONE_GPS",
     val status: String = "ONLINE",
-    val notes: String = "Native Android Companion Active"
+    val notes: String = "Native Android Companion Active",
+    val gpsStatus: String? = null
 ) {
     fun toJsonString(): String {
         val json = JSONObject()
@@ -87,8 +93,14 @@ data class BridgeSyncRequest(
         json.put("watch_connected", watchConnected)
         json.put("bluetooth_state", bluetoothState)
         json.put("gps_available", gpsAvailable)
-        json.put("latitude", latitude)
-        json.put("longitude", longitude)
+        if (latitude != null) json.put("latitude", latitude)
+        if (longitude != null) json.put("longitude", longitude)
+        if (altitudeM != null) json.put("altitude_m", altitudeM)
+        if (accuracyM != null) json.put("accuracy_m", accuracyM.toDouble())
+        if (speedMps != null) json.put("speed_mps", speedMps.toDouble())
+        if (headingDeg != null) json.put("heading_deg", headingDeg.toDouble())
+        if (timestamp != null) json.put("timestamp", timestamp)
+        if (gpsStatus != null) json.put("gps_status", gpsStatus)
         json.put("location_source", locationSource)
         json.put("status", status)
         json.put("notes", notes)
@@ -97,13 +109,28 @@ data class BridgeSyncRequest(
 }
 
 /**
+ * Real-time navigation telemetry from backend guidance engine (Stage 4).
+ */
+data class NavigationTelemetry(
+    val navigationStatus: String = "STANDBY", // ON_TRACK | WRONG_DIRECTION | ARRIVED | EN_ROUTE | STANDBY
+    val targetBearingDeg: Double? = null,
+    val directionDeltaDeg: Double? = null,
+    val distanceToTargetM: Double? = null,
+    val directionGuidance: String? = null,
+    val isArrived: Boolean = false,
+    val victimId: String? = null
+) : Serializable
+
+/**
  * Rescuer Bridge Heartbeat Sync Response.
  */
 data class BridgeSyncResponse(
     val status: String,
     val sessionId: String,
     val activeCommand: RescueCommand?,
-    val serverTime: String? = null
+    val serverTime: String? = null,
+    val navigation: NavigationTelemetry? = null,
+    val missionStatus: String? = null
 )
 
 /**

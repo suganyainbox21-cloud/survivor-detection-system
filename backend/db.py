@@ -4719,6 +4719,43 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         if col not in existing_notif_cols:
             conn.execute(f"ALTER TABLE notification_center ADD COLUMN {col} {ctype}")
 
+    existing_bridge_cols = {row["name"] for row in conn.execute("PRAGMA table_info(bridge_sessions)")}
+    for col, ctype in [
+        ("accuracy_m", "REAL"),
+        ("speed_mps", "REAL"),
+        ("heading_deg", "REAL"),
+        ("gps_timestamp", "TEXT"),
+        ("navigation_status", "TEXT"),
+        ("distance_to_target_m", "REAL"),
+        ("target_bearing_deg", "REAL"),
+        ("heading_difference_deg", "REAL"),
+        ("distance_trend", "TEXT"),
+    ]:
+        if col not in existing_bridge_cols:
+            conn.execute(f"ALTER TABLE bridge_sessions ADD COLUMN {col} {ctype}")
+
+    existing_telemetry_cols = {row["name"] for row in conn.execute("PRAGMA table_info(wearable_telemetry)")}
+    for col, ctype in [
+        ("heading_deg", "REAL"),
+    ]:
+        if col not in existing_telemetry_cols:
+            conn.execute(f"ALTER TABLE wearable_telemetry ADD COLUMN {col} {ctype}")
+
+    existing_cmd_cols = {row["name"] for row in conn.execute("PRAGMA table_info(rescue_commands)")}
+    for col, ctype in [
+        ("navigation_status", "TEXT"),
+        ("target_bearing_deg", "REAL"),
+        ("direction_delta_deg", "REAL"),
+        ("heading_difference_deg", "REAL"),
+        ("distance_to_target_m", "REAL"),
+        ("distance_trend", "TEXT"),
+        ("direction_guidance", "TEXT"),
+        ("direction_alert_last_sent_at", "TEXT"),
+        ("arrived_at", "TEXT"),
+    ]:
+        if col not in existing_cmd_cols:
+            conn.execute(f"ALTER TABLE rescue_commands ADD COLUMN {col} {ctype}")
+
     # Clean up obsolete T800 Ultra devices from database if present
     conn.execute("DELETE FROM wearable_devices WHERE device_id = 'DEV-WEARABLE-T800' OR device_name LIKE '%T800%' OR model LIKE '%T800%'")
 
@@ -4958,35 +4995,61 @@ def update_rescue_command_status(
 ) -> Optional[dict]:
     with _connect(db_path) as conn:
         _ensure_wearable_tables(conn)
+        row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
+        if not row:
+            return None
+        curr = dict(row)
+        curr_status = curr.get("status")
+
+        # Stage 7 Lifecycle Hardening:
+        # 1. Terminal states cannot be reverted unless explicitly setting another terminal state
+        if curr_status in ("COMPLETED", "RESCUED", "CANCELLED"):
+            if status not in ("COMPLETED", "RESCUED", "CANCELLED"):
+                return curr
+        # 2. ARRIVED cannot be reverted backwards to earlier lifecycle states
+        if curr_status == "ARRIVED" and status in (
+            "ASSIGNED", "PENDING", "SENT_TO_BRIDGE", "PHONE_NOTIFICATION_POSTED",
+            "DELIVERED", "ACCEPTED", "USER_ACCEPTED", "EN_ROUTE"
+        ):
+            return curr
+
         now = _now()
         updates = ["status = ?"]
         params = [status]
         if status == "SENT_TO_BRIDGE":
-            updates.append("bridge_sent_at = ?")
-            params.append(now)
+            if not curr.get("bridge_sent_at"):
+                updates.append("bridge_sent_at = ?")
+                params.append(now)
             if not watch_delivery_status:
                 updates.append("watch_delivery_status = ?")
                 params.append("WATCH_DELIVERY_UNCONFIRMED")
         elif status == "PHONE_NOTIFICATION_POSTED":
-            updates.append("phone_notification_posted_at = ?")
-            params.append(now)
+            if not curr.get("phone_notification_posted_at"):
+                updates.append("phone_notification_posted_at = ?")
+                params.append(now)
             updates.append("watch_delivery_status = ?")
             params.append(watch_delivery_status or "WATCH_DELIVERY_UNCONFIRMED")
-        elif status in ["DELIVERED", "ACCEPTED", "COMMAND_SENT"]:
-            updates.append("delivered_at = ?")
-            params.append(now)
+        elif status in ["DELIVERED", "ACCEPTED", "COMMAND_SENT", "USER_ACCEPTED"]:
+            if not curr.get("delivered_at"):
+                updates.append("delivered_at = ?")
+                params.append(now)
             if not watch_delivery_status:
                 updates.append("watch_delivery_status = ?")
                 params.append("WATCH_DELIVERY_CONFIRMED")
         elif status in ["ACKNOWLEDGED", "WATCH_ACKNOWLEDGED"]:
-            updates.append("acknowledged_at = ?")
-            params.append(now)
+            if not curr.get("acknowledged_at"):
+                updates.append("acknowledged_at = ?")
+                params.append(now)
             if not watch_delivery_status:
                 updates.append("watch_delivery_status = ?")
                 params.append("WATCH_ACKNOWLEDGED")
         elif status in ["COMPLETED", "RESCUED", "ARRIVED"]:
-            updates.append("completed_at = ?")
-            params.append(now)
+            if not curr.get("completed_at"):
+                updates.append("completed_at = ?")
+                params.append(now)
+            if status == "ARRIVED" and not curr.get("arrived_at"):
+                updates.append("arrived_at = ?")
+                params.append(now)
         if watch_delivery_status and status not in ["SENT_TO_BRIDGE", "PHONE_NOTIFICATION_POSTED", "COMMAND_SENT", "WATCH_ACKNOWLEDGED"]:
             updates.append("watch_delivery_status = ?")
             params.append(watch_delivery_status)
@@ -4997,6 +5060,73 @@ def update_rescue_command_status(
         conn.execute(f"UPDATE rescue_commands SET {', '.join(updates)} WHERE command_id = ?", params)
         row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
         return dict(row) if row else None
+
+
+def update_rescue_command_navigation(
+    command_id: str,
+    navigation_status: Optional[str] = None,
+    target_bearing_deg: Optional[float] = None,
+    direction_delta_deg: Optional[float] = None,
+    heading_difference_deg: Optional[float] = None,
+    distance_to_target_m: Optional[float] = None,
+    distance_trend: Optional[str] = None,
+    direction_guidance: Optional[str] = None,
+    direction_alert_last_sent_at: Optional[str] = None,
+    arrived_at: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Optional[dict]:
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        updates = []
+        params = []
+        if navigation_status is not None:
+            updates.append("navigation_status = ?")
+            params.append(navigation_status)
+        if target_bearing_deg is not None:
+            updates.append("target_bearing_deg = ?")
+            params.append(target_bearing_deg)
+        if direction_delta_deg is not None:
+            updates.append("direction_delta_deg = ?")
+            params.append(direction_delta_deg)
+        if heading_difference_deg is not None:
+            updates.append("heading_difference_deg = ?")
+            params.append(heading_difference_deg)
+        if distance_to_target_m is not None:
+            updates.append("distance_to_target_m = ?")
+            params.append(distance_to_target_m)
+        if distance_trend is not None:
+            updates.append("distance_trend = ?")
+            params.append(distance_trend)
+        if direction_guidance is not None:
+            updates.append("direction_guidance = ?")
+            params.append(direction_guidance)
+        if direction_alert_last_sent_at is not None:
+            updates.append("direction_alert_last_sent_at = ?")
+            params.append(direction_alert_last_sent_at)
+        if arrived_at is not None:
+            updates.append("arrived_at = ?")
+            params.append(arrived_at)
+        if not updates:
+            row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
+            return dict(row) if row else None
+        params.append(command_id)
+        conn.execute(f"UPDATE rescue_commands SET {', '.join(updates)} WHERE command_id = ?", params)
+        row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_active_command_for_member(member_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    """Retrieves the most recent active or assigned rescue command for a specific team member."""
+    cmds = list_rescue_commands(member_id=member_id, db_path=db_path)
+    for c in cmds:
+        if c.get("status") not in ("COMPLETED", "RESCUED", "CANCELLED"):
+            return c
+    return None
+
+
+def get_active_wearable_commands(db_path: Optional[str] = None) -> list[dict]:
+    """Retrieves all active or non-terminal rescue commands from the database."""
+    return list_rescue_commands(db_path=db_path)
 
 
 def register_or_update_bridge_session(
@@ -5014,6 +5144,10 @@ def register_or_update_bridge_session(
     latitude: Optional[float] = None,
     longitude: Optional[float] = None,
     altitude_m: Optional[float] = None,
+    accuracy_m: Optional[float] = None,
+    speed_mps: Optional[float] = None,
+    heading_deg: Optional[float] = None,
+    gps_timestamp: Optional[str] = None,
     status: str = "ONLINE",
     notes: Optional[str] = None,
     db_path: Optional[str] = None,
@@ -5021,17 +5155,20 @@ def register_or_update_bridge_session(
     with _connect(db_path) as conn:
         _ensure_wearable_tables(conn)
         now = _now()
+        effective_gps_time = gps_timestamp or (now if latitude is not None and longitude is not None else None)
         conn.execute("""
             INSERT OR REPLACE INTO bridge_sessions (
                 session_id, team_id, device_name, member_id, bluetooth_state,
                 watch_connected, watch_device_id, watch_mac, watch_model,
                 gps_available, location_source, latitude, longitude, altitude_m,
+                accuracy_m, speed_mps, heading_deg, gps_timestamp,
                 status, notes, last_heartbeat
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             session_id, team_id, device_name, member_id, bluetooth_state,
             int(watch_connected), watch_device_id, watch_mac, watch_model,
             int(gps_available), location_source, latitude, longitude, altitude_m,
+            accuracy_m, speed_mps, heading_deg, effective_gps_time,
             status, notes, now
         ))
         row = conn.execute("SELECT * FROM bridge_sessions WHERE session_id = ?", (session_id,)).fetchone()
@@ -5055,6 +5192,7 @@ def log_wearable_telemetry(
     altitude_m: Optional[float] = None,
     accuracy_m: Optional[float] = None,
     speed_mps: Optional[float] = None,
+    heading_deg: Optional[float] = None,
     battery_pct: Optional[float] = None,
     heart_rate_bpm: Optional[float] = None,
     step_count: Optional[int] = None,
@@ -5068,11 +5206,11 @@ def log_wearable_telemetry(
         cursor = conn.execute("""
             INSERT INTO wearable_telemetry (
                 device_id, team_id, session_id, latitude, longitude, altitude_m,
-                accuracy_m, speed_mps, battery_pct, heart_rate_bpm, step_count, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                accuracy_m, speed_mps, heading_deg, battery_pct, heart_rate_bpm, step_count, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             device_id, team_id, session_id, latitude, longitude, altitude_m,
-            accuracy_m, speed_mps, battery_pct, heart_rate_bpm, step_count, now
+            accuracy_m, speed_mps, heading_deg, battery_pct, heart_rate_bpm, step_count, now
         ))
         return str(cursor.lastrowid)
 

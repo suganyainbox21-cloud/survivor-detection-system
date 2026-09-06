@@ -115,8 +115,9 @@ def isolate_test_database(tmp_path, monkeypatch):
     This guarantees running pytest NEVER contaminates or alters the real backend/survivor_detection.db.
     """
     import db
-    from api import operations
+    from api import operations, reset_alpha_m001_telemetry
     operations.clear()
+    reset_alpha_m001_telemetry()
     test_db = str(tmp_path / "test_survivor_detection.db")
     monkeypatch.setattr(db, "DEFAULT_DB_PATH", test_db)
     if "backend.db" in sys.modules:
@@ -126,6 +127,7 @@ def isolate_test_database(tmp_path, monkeypatch):
     db.seed_builtin_teams(test_db)
     yield test_db
     operations.clear()
+    reset_alpha_m001_telemetry()
 
 
 @pytest.fixture

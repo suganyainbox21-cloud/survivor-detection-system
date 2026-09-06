@@ -27,10 +27,13 @@ fun RidgeWatchDashboard(
     status: RescuerPollingService.ServiceStatus,
     hasNotificationPermission: Boolean,
     hasSmsPermission: Boolean,
+    hasLocationPermission: Boolean,
     testStatus: String? = null,
     testSmsStatus: String? = null,
     onRequestNotificationPermission: () -> Unit,
     onRequestSmsPermission: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onAcceptMission: (commandId: String) -> Unit,
     onStartService: () -> Unit,
     onStopService: () -> Unit,
     onTestNotification: () -> Unit,
@@ -76,7 +79,7 @@ fun RidgeWatchDashboard(
                 .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Notification Permission Warning (if not granted)
+            // 1. Notification Permission Warning
             if (!hasNotificationPermission) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = RescueYellow.copy(alpha = 0.2f)),
@@ -101,7 +104,7 @@ fun RidgeWatchDashboard(
                 }
             }
 
-            // 2. SMS Permission Warning (if SMS enabled but permission missing)
+            // 2. SMS Permission Warning
             if (status.isSmsEnabled && !hasSmsPermission) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = RescueBlue.copy(alpha = 0.2f)),
@@ -164,13 +167,29 @@ fun RidgeWatchDashboard(
                 }
             }
 
-            // 4. Active Emergency Mission Card
+            // 4. Active Emergency Mission Card (with Stage 2 Mission Acceptance)
             Card(
                 colors = CardDefaults.cardColors(containerColor = if (status.lastCommand != null) RescueRed.copy(alpha = 0.2f) else RescueSurface),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("🚨 Active Rescue Command", fontWeight = FontWeight.Bold, color = RescueText, fontSize = 16.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🚨 Active Rescue Command", fontWeight = FontWeight.Bold, color = RescueText, fontSize = 16.sp)
+                        if (status.isMissionAccepted || status.lastCommand?.status?.uppercase() in listOf("ACCEPTED", "USER_ACCEPTED")) {
+                            Badge(containerColor = RescueGreen) {
+                                Text("ACCEPTED", color = Color.White, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontWeight = FontWeight.Bold)
+                            }
+                        } else if (status.lastCommand != null) {
+                            Badge(containerColor = RescueYellow) {
+                                Text("ASSIGNED", color = Color.Black, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(8.dp))
                     if (status.lastCommand != null) {
                         val cmd = status.lastCommand
@@ -182,7 +201,23 @@ fun RidgeWatchDashboard(
                         cmd.distanceM?.let { dist ->
                             Text("Distance: ${Math.round(dist)} m", color = RescueYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Mission Acceptance Action
+                        val isAlreadyAccepted = status.isMissionAccepted || cmd.status.uppercase() in listOf("ACCEPTED", "USER_ACCEPTED")
+                        if (!isAlreadyAccepted) {
+                            Button(
+                                onClick = { onAcceptMission(cmd.commandId) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RescueGreen),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("✅ ACCEPT RESCUE MISSION", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Badge(containerColor = RescueGreen) {
                                 Text("NOTIFICATION_POSTED", color = Color.White, modifier = Modifier.padding(4.dp))
@@ -199,7 +234,242 @@ fun RidgeWatchDashboard(
                 }
             }
 
-            // 5. Dual Alert Testing Center Card
+            // 5. Dedicated RIDGEWATCH REAL GPS Monitoring View (Stage 3)
+            val isAlpha1 = status.memberId == "ALPHA-M001"
+            val gpsBadgeColor = when (status.gpsStatus) {
+                "TRACKING" -> RescueGreen
+                "WAITING_FOR_GPS" -> RescueBlue
+                "WAITING_FOR_PERMISSION" -> RescueYellow
+                "STALE" -> Color(0xFFFF9800) // Orange
+                "GPS_UNAVAILABLE", "PERMISSION_DENIED" -> RescueRed
+                else -> RescueSubText // STANDBY
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = RescueSurface),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("🛰️ RIDGEWATCH REAL GPS", fontWeight = FontWeight.Bold, color = RescueText, fontSize = 16.sp)
+                            Text("REAL PHONE GPS (Native Android Location)", color = RescueSubText, fontSize = 11.sp)
+                        }
+                        Badge(containerColor = gpsBadgeColor) {
+                            Text(
+                                text = status.gpsStatus,
+                                color = if (status.gpsStatus == "WAITING_FOR_PERMISSION") Color.Black else Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Member:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = if (isAlpha1) "Alpha Member 1 (ALPHA-M001)" else "${status.memberId} (Simulation Only)",
+                            color = if (isAlpha1) RescueBlue else RescueSubText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Mission:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = status.lastCommand?.commandId ?: "None (STANDBY)",
+                            color = RescueText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    HorizontalDivider(color = RescueCard, thickness = 1.dp, modifier = Modifier.padding(vertical = 6.dp))
+
+                    // Real GPS Coordinates (truthful, never fabricated)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Latitude:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = status.latitude?.let { String.format(Locale.US, "%.6f°", it) } ?: "--",
+                            color = if (status.latitude != null) RescueText else RescueSubText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Longitude:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = status.longitude?.let { String.format(Locale.US, "%.6f°", it) } ?: "--",
+                            color = if (status.longitude != null) RescueText else RescueSubText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Accuracy:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = status.accuracyM?.let { String.format(Locale.US, "%.1f m", it) } ?: "--",
+                            color = if (status.accuracyM != null && status.accuracyM <= 25.0f) RescueGreen else RescueYellow,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Speed:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = status.speedMps?.let { String.format(Locale.US, "%.2f m/s (%.1f km/h)", it, it * 3.6) } ?: "--",
+                            color = RescueText,
+                            fontSize = 13.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Heading:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = status.headingDeg?.let { String.format(Locale.US, "%.1f°", it) } ?: "--",
+                            color = RescueText,
+                            fontSize = 13.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Last GPS Update:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = status.gpsTimestamp ?: "No GPS fixes yet",
+                            color = RescueText,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("GPS Update Count:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = "${status.gpsUpdateCount}",
+                            color = RescueText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Backend Connection:", color = RescueSubText, fontSize = 13.sp)
+                        Text(
+                            text = if (status.isBackendConnected) "CONNECTED" else "DISCONNECTED",
+                            color = if (status.isBackendConnected) RescueGreen else RescueRed,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (isAlpha1 && (status.isMissionAccepted || status.isArrived)) {
+                        HorizontalDivider(color = RescueCard, thickness = 1.dp, modifier = Modifier.padding(vertical = 6.dp))
+
+                        val navBadgeColor = when (status.navigationStatus) {
+                            "ON_TRACK" -> RescueGreen
+                            "WRONG_DIRECTION" -> RescueRed
+                            "ARRIVED" -> Color(0xFF8B5CF6)
+                            "EN_ROUTE" -> RescueYellow
+                            else -> RescueSubText
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Navigation Status:", color = RescueSubText, fontSize = 13.sp)
+                            Badge(containerColor = navBadgeColor) {
+                                Text(
+                                    text = status.navigationStatus.replace('_', ' '),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Distance to Target:", color = RescueSubText, fontSize = 13.sp)
+                            Text(
+                                text = status.distanceToTargetM?.let { String.format(Locale.US, "%.1f m", it) } ?: "--",
+                                color = if (status.isArrived) RescueGreen else RescueYellow,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Target Bearing:", color = RescueSubText, fontSize = 13.sp)
+                            Text(
+                                text = status.targetBearingDeg?.let { String.format(Locale.US, "%.1f°", it) } ?: "--",
+                                color = RescueText,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        if (!status.directionGuidance.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (status.navigationStatus == "WRONG_DIRECTION") RescueRed.copy(alpha = 0.25f) else RescueSurface
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = status.directionGuidance,
+                                    color = if (status.navigationStatus == "WRONG_DIRECTION") RescueRed else RescueGreen,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (status.gpsStatus == "WAITING_FOR_PERMISSION" || (!hasLocationPermission && isAlpha1 && status.isMissionAccepted)) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onRequestLocationPermission,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = RescueYellow),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("Grant Location Permission", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (!isAlpha1) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "ℹ️ Real GPS is active exclusively for Alpha Member 1. Member ${status.memberId} operates via Commander simulation.",
+                            color = RescueSubText,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
+            // 6. Dual Alert Testing Center Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = RescueSurface),
                 shape = RoundedCornerShape(12.dp)
@@ -208,7 +478,7 @@ fun RidgeWatchDashboard(
                     Text("⚡ Emergency Channels & Testing", fontWeight = FontWeight.Bold, color = RescueText, fontSize = 16.sp)
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // 5A. Android Notification / Watch Mirroring Test
+                    // 6A. Android Notification / Watch Mirroring Test
                     Button(
                         onClick = onTestNotification,
                         modifier = Modifier.fillMaxWidth(),
@@ -247,7 +517,7 @@ fun RidgeWatchDashboard(
                     HorizontalDivider(color = RescueCard, thickness = 1.dp)
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // 5B. Cellular SMS Alert Test
+                    // 6B. Cellular SMS Alert Test
                     Button(
                         onClick = { onTestSms(null) },
                         modifier = Modifier.fillMaxWidth(),
@@ -284,7 +554,7 @@ fun RidgeWatchDashboard(
                 }
             }
 
-            // 6. SMS Emergency Channel Status Card
+            // 7. SMS Emergency Channel Status Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = RescueSurface),
                 shape = RoundedCornerShape(12.dp)
@@ -350,7 +620,7 @@ fun RidgeWatchDashboard(
                 }
             }
 
-            // 7. Background Service Control
+            // 8. Background Service Control
             Card(
                 colors = CardDefaults.cardColors(containerColor = RescueSurface),
                 shape = RoundedCornerShape(12.dp)
@@ -377,19 +647,19 @@ fun RidgeWatchDashboard(
                 }
             }
 
-            // 8. Smartwatch Mirroring & SMS Architecture Guide
+            // 9. Smartwatch Mirroring & GPS Architecture Guide
             Card(
                 colors = CardDefaults.cardColors(containerColor = RescueCard),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("ℹ️ RidgeWatch Dual-Alert Architecture", fontWeight = FontWeight.Bold, color = RescueText, fontSize = 15.sp)
+                    Text("ℹ️ RidgeWatch Stage 3 Architecture Guide", fontWeight = FontWeight.Bold, color = RescueText, fontSize = 15.sp)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text("1. Android Notification: Posts high-priority notification which boAt Crest mirrors to Wave Call Plus watch.", color = RescueSubText, fontSize = 12.sp)
+                    Text("1. Real GPS: Active strictly for Alpha Member 1 upon Mission Acceptance. Zero synthetic movement.", color = RescueSubText, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text("2. Cellular SMS: Dispatches direct cellular SMS to emergency contact as an independent communication channel.", color = RescueSubText, fontSize = 12.sp)
+                    Text("2. Simulation Isolation: Alpha 2 and Bravo 1 & 2 remain simulation-driven without disruption.", color = RescueSubText, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text("3. Zero Coupling: If SMS fails or has no SIM, the Android notification & watch alert continue seamlessly.", color = RescueText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("3. Stale Protection: If GPS stops updating for >15s, marked STALE without fabricating replacement coordinates.", color = RescueText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

@@ -2109,6 +2109,21 @@ class TeamMember:
     last_updated: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     personnel_id: Optional[str] = None  # Link back to persistent DB personnel ledger
     scenarios: list[str] = field(default_factory=list)
+    location_source: str = "SIMULATED"  # "SIMULATED" | "PHONE_GPS"
+    accuracy_m: Optional[float] = None
+    speed_mps: Optional[float] = None
+    heading_deg: Optional[float] = None
+    gps_timestamp: Optional[str] = None
+    gps_status: str = "STANDBY"         # STANDBY | WAITING_FOR_PERMISSION | WAITING_FOR_GPS | TRACKING | STALE | GPS_UNAVAILABLE | PERMISSION_DENIED
+    navigation_status: Optional[str] = None       # "ON_TRACK" | "WRONG_DIRECTION" | "ARRIVED" | None
+    target_bearing_deg: Optional[float] = None
+    direction_delta_deg: Optional[float] = None
+    heading_difference_deg: Optional[float] = None
+    distance_to_target_m: Optional[float] = None
+    distance_trend: Optional[str] = None          # "APPROACHING" | "MOVING_AWAY" | "STABLE" | None
+    direction_guidance: Optional[str] = None
+    arrived_at: Optional[str] = None
+    active_command_id: Optional[str] = None
 
     def to_dict(self) -> dict:
         d = asdict(self)

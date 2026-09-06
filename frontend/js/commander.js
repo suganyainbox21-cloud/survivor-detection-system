@@ -52,11 +52,22 @@
     scenarioMeta: null,
     touchStartDist: 0,
     touchStartZoom: 1.0,
+    lastValidAlpha1Location: null,
   };
 
   // ------------------------------------------------------------------ //
-  // API helpers
+  // API helpers & Coordinate Validation
   // ------------------------------------------------------------------ //
+
+  function isValidGpsCoordinate(lat, lon) {
+    if (lat == null || lon == null) return false;
+    const nLat = Number(lat);
+    const nLon = Number(lon);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLon)) return false;
+    if (nLat < -90 || nLat > 90) return false;
+    if (nLon < -180 || nLon > 180) return false;
+    return true;
+  }
 
   class ApiError extends Error {
     constructor(status, detail) {
@@ -702,13 +713,42 @@
     if (pathsLayer) pathsLayer.innerHTML = "";
     if (jobsLayer) jobsLayer.innerHTML = "";
     if (victimsLayer) victimsLayer.innerHTML = "";
-    if (membersLayer) membersLayer.innerHTML = "";
+    // membersLayer is NOT cleared to allow smooth in-place CSS transform interpolation!
 
     const placedBoxes = [];
 
     // 1. Disperse and clamp all entities to prevent boundary escape and overlapping
     const dispersedVictims = disperseWorldMarkers(mapState.lastVictims);
-    const validMembers = mapState.lastMembers.filter(m => m.location);
+
+    // Validate Alpha Member 1 coordinates & handle stale state
+    const processedMembers = (mapState.lastMembers || []).map(m => {
+      const copy = { ...m };
+      if (copy.member_id === "ALPHA-M001") {
+        if (copy.location && isValidGpsCoordinate(copy.location.latitude, copy.location.longitude)) {
+          mapState.lastValidAlpha1Location = { ...copy.location };
+        } else if (mapState.lastValidAlpha1Location) {
+          copy.location = { ...mapState.lastValidAlpha1Location };
+        } else {
+          copy.location = null;
+        }
+
+        // Stale evaluation (15-second threshold)
+        let isStale = (copy.gps_status === "STALE" || copy.gps_status === "GPS_UNAVAILABLE" || copy.gps_status === "PERMISSION_DENIED");
+        if (!isStale && copy.gps_timestamp) {
+          try {
+            const ts = new Date(copy.gps_timestamp).getTime();
+            if (!isNaN(ts) && (Date.now() - ts) > 15000) {
+              isStale = true;
+              copy.gps_status = "STALE";
+            }
+          } catch (e) {}
+        }
+        copy.isStale = isStale;
+      }
+      return copy;
+    });
+
+    const validMembers = processedMembers.filter(m => m.location);
     const dispersedMembers = disperseWorldMarkers(validMembers, 24);
     const validJobs = mapState.lastJobs.filter(j => j.latitude != null && j.longitude != null);
     const dispersedJobs = disperseWorldMarkers(validJobs, 24);
@@ -736,12 +776,19 @@
         if (m.status === "hold" || !m.assigned_victim_id) continue;
         const targetVictim = dispersedVictims.find(v => v.victim_id === m.assigned_victim_id);
         if (targetVictim) {
+          const isAlpha1 = m.member_id === "ALPHA-M001" || m.location_source === "PHONE_GPS";
+          const isWrongDir = isAlpha1 && m.navigation_status === "WRONG_DIRECTION";
+          const isArrived = m.status === "arrived" || m.navigation_status === "ARRIVED";
+          const pathStroke = isArrived ? "#22c55e" : (isWrongDir ? "#ef4444" : (isAlpha1 ? "#00f0ff" : "#38bdf8"));
+          const pathDash = isWrongDir ? "5,3" : (isAlpha1 ? "3,2" : "none");
+
           const path = svgEl("line", {
             class: "cmd-path",
             x1: m.renderX, y1: m.renderY,
             x2: targetVictim.renderX, y2: targetVictim.renderY,
-            stroke: m.status === "arrived" ? "#22c55e" : "#38bdf8",
-            "stroke-width": "2",
+            stroke: pathStroke,
+            "stroke-width": isAlpha1 ? "2.5" : "2",
+            "stroke-dasharray": pathDash,
           });
           pathsLayer.appendChild(path);
         }
@@ -893,37 +940,122 @@
       }
     }
 
-    // 5. Team Members Layer (Rescuer markers)
+    // 5. Team Members Layer (Rescuer markers) with In-Place Update & Smooth Transition
     if (membersLayer) {
+      const activeMemberPinIds = new Set();
       for (const m of dispersedMembers) {
-        const statusColor = m.status === "hold" ? "#8a96a3" : m.status === "en_route" ? "#38bdf8" : "#34d399";
+        const isAlpha1 = m.member_id === "ALPHA-M001" || m.location_source === "PHONE_GPS";
+        const isArrived = m.status === "arrived" || m.navigation_status === "ARRIVED";
+        const isWrongDir = isAlpha1 && m.navigation_status === "WRONG_DIRECTION";
+        const isStale = isAlpha1 && (m.isStale || m.gps_status === "STALE");
 
-        const marker = svgEl("g", { transform: `translate(${m.renderX}, ${m.renderY})`, class: "cmd-member-pin" });
-        marker.appendChild(svgEl("rect", { x: "-6", y: "-6", width: "12", height: "12", rx: "2", fill: statusColor, stroke: "#ffffff", "stroke-width": "1.5" }));
+        const statusColor = isArrived ? "#22c55e" : (isWrongDir ? "#ef4444" : (m.status === "hold" ? "#8a96a3" : (isAlpha1 ? "#00f0ff" : "#38bdf8")));
+        const pinId = `cmdPin_Member_${m.member_id}`;
+        activeMemberPinIds.add(pinId);
 
-        const memberText = m.callsign;
+        let marker = document.getElementById(pinId);
+        const isNew = !marker;
+        if (isNew) {
+          marker = svgEl("g", { id: pinId });
+          membersLayer.appendChild(marker);
+        }
+
+        // Set class and transform (triggers CSS transition for is-real-gps, disables when is-stale)
+        marker.setAttribute("class", `cmd-member-pin${isAlpha1 ? " is-real-gps" : ""}${isStale ? " is-stale" : ""}`);
+        marker.setAttribute("transform", `translate(${m.renderX}, ${m.renderY})`);
+
+        // Rebuild internal marker visuals
+        marker.innerHTML = "";
+
+        if (isAlpha1) {
+          // Accuracy radius circle
+          if (m.accuracy_m && m.accuracy_m > 0 && !isStale) {
+            const scale = (MAP_SIZE / MAP_METERS_SPAN) * mapState.zoom;
+            const accRadiusPx = clamp(m.accuracy_m * scale, 6, 80);
+            marker.appendChild(svgEl("circle", {
+              r: accRadiusPx,
+              fill: isWrongDir ? "rgba(239, 68, 68, 0.12)" : "rgba(0, 240, 255, 0.12)",
+              stroke: isWrongDir ? "rgba(239, 68, 68, 0.4)" : "rgba(0, 240, 255, 0.4)",
+              "stroke-width": "1",
+              "stroke-dasharray": "3,2",
+            }));
+          }
+
+          // Pulsing halo for live Real GPS
+          if (!isStale) {
+            marker.appendChild(svgEl("circle", {
+              class: "cmd-ring-pulse",
+              r: "12",
+              fill: "none",
+              stroke: isWrongDir ? "#ef4444" : "#00f0ff",
+              "stroke-width": "1.5",
+            }));
+          }
+
+          // Central Real GPS Diamond Symbol
+          marker.appendChild(svgEl("polygon", {
+            points: "0,-9 9,0 0,9 -9,0",
+            fill: isStale ? "#f59e0b" : statusColor,
+            stroke: "#ffffff",
+            "stroke-width": "2",
+          }));
+
+          // Heading pointer arrow when heading is available
+          if (m.heading_deg != null && !isNaN(m.heading_deg) && !isStale) {
+            const arrowGroup = svgEl("g", { transform: `rotate(${m.heading_deg})` });
+            arrowGroup.appendChild(svgEl("polygon", {
+              points: "0,-16 -4,-9 4,-9",
+              fill: isWrongDir ? "#ef4444" : "#00f0ff",
+              stroke: "#ffffff",
+              "stroke-width": "1",
+            }));
+            marker.appendChild(arrowGroup);
+          }
+        } else {
+          // Simulated member standard square marker
+          marker.appendChild(svgEl("rect", { x: "-6", y: "-6", width: "12", height: "12", rx: "2", fill: statusColor, stroke: "#ffffff", "stroke-width": "1.5" }));
+        }
+
+        const memberText = isAlpha1 ? `${m.callsign} [REAL GPS]` : `${m.callsign} [SIMULATED]`;
         const lblAttrs = getSmartLabelAttrs(m.renderX, m.renderY, memberText, placedBoxes);
         const label = svgEl("text", {
           x: lblAttrs.xOffset,
           y: lblAttrs.yOffset,
           "text-anchor": lblAttrs.textAnchor,
           "dominant-baseline": lblAttrs.dominantBaseline,
-          class: "cmd-pin-label",
+          class: isAlpha1 ? "cmd-pin-label cmd-gps-label" : "cmd-pin-label",
+          fill: isAlpha1 ? (isStale ? "#f59e0b" : "#00f0ff") : "",
         });
         label.textContent = memberText;
         marker.appendChild(label);
 
         // Single click: select rescuer and show details
-        marker.addEventListener("click", (e) => {
+        marker.onclick = (e) => {
           e.stopPropagation();
           mapState.selectedEntityId = m.member_id;
-          showPopover(`Rescue Team · ${m.callsign}`, [
+          const rows = [
             { label: "Callsign", value: m.callsign },
-            { label: "Status", value: m.status.toUpperCase(), style: `color:${statusColor}; font-weight:700;` },
+            { label: "Tracking Source", value: isAlpha1 ? "🛰️ REAL PHONE GPS (Native Android)" : "⚙️ SIMULATED", style: isAlpha1 ? "color:#00f0ff; font-weight:700;" : "color:#94a3b8;" },
+            { label: "Mission Status", value: m.status.toUpperCase(), style: `color:${statusColor}; font-weight:700;` },
             { label: "Team ID", value: m.team_id || "Unassigned" },
             { label: "Assigned Target", value: m.assigned_victim_id || "None" },
-            { label: "GPS Coordinates", value: `${(m.location && m.location.latitude != null) ? m.location.latitude.toFixed(4) : '--'}°N, ${(m.location && m.location.longitude != null) ? m.location.longitude.toFixed(4) : '--'}°E` },
-          ]);
+            { label: "GPS Coordinates", value: `${(m.location && m.location.latitude != null) ? m.location.latitude.toFixed(6) : '--'}°N, ${(m.location && m.location.longitude != null) ? m.location.longitude.toFixed(6) : '--'}°E` },
+          ];
+
+          if (isAlpha1) {
+            rows.push({ label: "GPS Status", value: isStale ? "STALE" : (m.gps_status || "STANDBY"), style: !isStale && m.gps_status === "TRACKING" ? "color:#34d399; font-weight:700;" : (isStale ? "color:#f59e0b; font-weight:700;" : "color:#ef4444;") });
+            rows.push({ label: "Accuracy", value: m.accuracy_m != null ? `${m.accuracy_m.toFixed(1)} m` : "--" });
+            rows.push({ label: "Speed", value: m.speed_mps != null ? `${m.speed_mps.toFixed(2)} m/s (${(m.speed_mps * 3.6).toFixed(1)} km/h)` : "--" });
+            rows.push({ label: "Heading", value: m.heading_deg != null ? `${m.heading_deg.toFixed(1)}°` : "--" });
+            rows.push({ label: "Target Bearing", value: m.target_bearing_deg != null ? `${m.target_bearing_deg.toFixed(1)}°` : "--" });
+            rows.push({ label: "Distance to Target", value: m.distance_to_target_m != null ? `${m.distance_to_target_m.toFixed(1)} m` : "--", style: "color:#facc15; font-weight:700;" });
+            rows.push({ label: "Navigation State", value: m.navigation_status || (m.status === "arrived" ? "ARRIVED" : "ON_TRACK"), style: isWrongDir ? "color:#ef4444; font-weight:700;" : "color:#34d399; font-weight:700;" });
+            if (m.direction_guidance) {
+              rows.push({ label: "Guidance", value: m.direction_guidance, style: isWrongDir ? "color:#ef4444; font-weight:700;" : "color:#38bdf8;" });
+            }
+          }
+
+          showPopover(`Rescue Team · ${m.callsign}`, rows);
 
           loadNearestSuggestions(m.member_id);
 
@@ -937,17 +1069,23 @@
               }
             }, 50);
           }
-        });
+        };
 
         // Double click: center on member and enter deep mode
-        marker.addEventListener("dblclick", (e) => {
+        marker.ondblclick = (e) => {
           e.stopPropagation();
           setDeepMode(true);
           zoomAroundPoint(2.2, m.renderX, m.renderY);
-        });
-
-        membersLayer.appendChild(marker);
+        };
       }
+
+      // Remove pins that no longer exist
+      const existingPins = membersLayer.querySelectorAll(".cmd-member-pin");
+      existingPins.forEach(p => {
+        if (!activeMemberPinIds.has(p.id)) {
+          p.remove();
+        }
+      });
     }
 
     applyTransform();
@@ -1138,18 +1276,146 @@
   }
 
   // ------------------------------------------------------------------ //
-  // Team Member List & Forms
+  // Live Metadata Card (Alpha Member 1 Real GPS) & Member List
   // ------------------------------------------------------------------ //
 
+  function updateAlpha1LiveCard(a1) {
+    const card = document.getElementById("cmdAlpha1LiveCard");
+    if (!card) return;
+
+    const elMember = document.getElementById("a1CardMemberVal");
+    const elSource = document.getElementById("a1CardLocationSource");
+    const elState = document.getElementById("a1CardGpsState");
+    const elStatusBadge = document.getElementById("a1CardGpsStatus");
+    const elLat = document.getElementById("a1CardLat");
+    const elLon = document.getElementById("a1CardLon");
+    const elAcc = document.getElementById("a1CardAccuracy");
+    const elSpeed = document.getElementById("a1CardSpeed");
+    const elHead = document.getElementById("a1CardHeading");
+    const elTargetBearing = document.getElementById("a1CardTargetBearing");
+    const elHeadingDiff = document.getElementById("a1CardHeadingDiff");
+    const elDist = document.getElementById("a1CardDistance");
+    const elDistTrend = document.getElementById("a1CardDistanceTrend");
+    const elMissionId = document.getElementById("a1CardMissionId");
+    const elMissionStatus = document.getElementById("a1CardMissionStatus");
+    const elMission = document.getElementById("a1CardMission");
+    const elNav = document.getElementById("a1CardNav");
+    const elGuidance = document.getElementById("a1CardGuidance");
+    const elLastUpdate = document.getElementById("a1CardLastUpdate");
+
+    if (!a1) {
+      if (elState) elState.textContent = "STANDBY";
+      if (elStatusBadge) {
+        elStatusBadge.textContent = "STANDBY";
+        elStatusBadge.className = "badge alpha1-status-pill";
+      }
+      if (elMissionId) elMissionId.textContent = "--";
+      if (elMissionStatus) elMissionStatus.textContent = "STANDBY";
+      if (elLastUpdate) elLastUpdate.textContent = "--";
+      return;
+    }
+
+    const isRealGps = a1.location_source === "PHONE_GPS" || a1.member_id === "ALPHA-M001";
+    const effectiveGpsStatus = a1.gps_status || "STANDBY";
+    const isTracking = effectiveGpsStatus === "TRACKING";
+    const isStale = effectiveGpsStatus === "STALE";
+
+    if (elMember) elMember.textContent = a1.callsign ? `${a1.callsign} (${a1.member_id})` : "Alpha Member 1";
+    if (elSource) {
+      elSource.textContent = isRealGps ? "REAL GPS" : "SIMULATED";
+      elSource.style.color = isRealGps ? "#0284c7" : "#64748b";
+    }
+    if (elState) {
+      elState.textContent = effectiveGpsStatus;
+      elState.style.color = isTracking ? "#16a34a" : (isStale ? "#d97706" : "#64748b");
+    }
+    if (elStatusBadge) {
+      elStatusBadge.textContent = effectiveGpsStatus;
+      elStatusBadge.className = `badge alpha1-status-pill ${isTracking ? "is-tracking" : (isStale ? "is-stale" : "")}`;
+    }
+
+    if (a1.location && isValidGpsCoordinate(a1.location.latitude, a1.location.longitude)) {
+      if (elLat) elLat.textContent = a1.location.latitude.toFixed(6) + "°";
+      if (elLon) elLon.textContent = a1.location.longitude.toFixed(6) + "°";
+    } else {
+      if (elLat) elLat.textContent = "--";
+      if (elLon) elLon.textContent = "--";
+    }
+
+    if (elAcc) elAcc.textContent = a1.accuracy_m != null ? `${a1.accuracy_m.toFixed(1)} m` : "--";
+    if (elSpeed) elSpeed.textContent = a1.speed_mps != null ? `${a1.speed_mps.toFixed(2)} m/s (${(a1.speed_mps * 3.6).toFixed(1)} km/h)` : "--";
+    if (elHead) elHead.textContent = a1.heading_deg != null ? `${a1.heading_deg.toFixed(1)}°` : "--";
+    if (elTargetBearing) elTargetBearing.textContent = a1.target_bearing_deg != null ? `${a1.target_bearing_deg.toFixed(1)}°` : "--";
+    const hDiff = a1.heading_difference_deg != null ? a1.heading_difference_deg : a1.direction_delta_deg;
+    if (elHeadingDiff) elHeadingDiff.textContent = hDiff != null ? `${hDiff.toFixed(1)}°` : "--";
+    if (elDist) elDist.textContent = a1.distance_to_target_m != null ? `${a1.distance_to_target_m.toFixed(1)} m` : "--";
+    if (elDistTrend) {
+      elDistTrend.textContent = a1.distance_trend || "--";
+      elDistTrend.style.color = a1.distance_trend === "APPROACHING" ? "#16a34a" : (a1.distance_trend === "MOVING_AWAY" ? "#ef4444" : "#64748b");
+    }
+    if (elMissionId) elMissionId.textContent = a1.active_command_id || a1.assigned_job_id || (a1.assigned_victim_id ? `CMD-${a1.assigned_victim_id}` : "--");
+    if (elMissionStatus) elMissionStatus.textContent = (a1.status || "HOLD").toUpperCase();
+    if (elMission) elMission.textContent = (a1.status || "HOLD").toUpperCase();
+
+    if (elNav) {
+      const nav = a1.navigation_status || (a1.status === "arrived" ? "ARRIVED" : (a1.status === "en_route" ? "ON_TRACK" : "--"));
+      elNav.textContent = nav;
+      if (nav === "ARRIVED") elNav.style.color = "#16a34a";
+      else if (nav === "WRONG_DIRECTION") elNav.style.color = "#ef4444";
+      else if (nav === "ON_TRACK") elNav.style.color = "#0284c7";
+      else if (nav === "STATIONARY") elNav.style.color = "#d97706";
+      else if (nav === "STALE" || nav === "GPS_STALE") elNav.style.color = "#f59e0b";
+      else elNav.style.color = "#0f172a";
+    }
+
+    if (elGuidance) {
+      elGuidance.textContent = a1.direction_guidance || "--";
+      if (a1.navigation_status === "WRONG_DIRECTION") elGuidance.style.color = "#ef4444";
+      else if (a1.navigation_status === "ARRIVED") elGuidance.style.color = "#16a34a";
+      else elGuidance.style.color = "#0284c7";
+    }
+
+    if (elLastUpdate) {
+      const ts = a1.gps_timestamp || a1.last_updated;
+      if (ts) {
+        try {
+          const dt = new Date(ts);
+          const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+          if (diffSec < 5) elLastUpdate.textContent = "Just now (<5s)";
+          else if (diffSec < 60) elLastUpdate.textContent = `${diffSec}s ago${isStale ? " (STALE)" : ""}`;
+          else elLastUpdate.textContent = `${Math.floor(diffSec / 60)}m ${diffSec % 60}s ago${isStale ? " (STALE)" : ""}`;
+          elLastUpdate.style.color = isStale ? "#d97706" : "#16a34a";
+        } catch (e) {
+          elLastUpdate.textContent = ts;
+        }
+      } else {
+        elLastUpdate.textContent = "--";
+      }
+    }
+  }
+
   function renderMemberList(members) {
-    el.memberList.innerHTML = members.map(m => `
-      <div class="cmd-member-row" data-member-id="${m.member_id}">
-        <span>${escapeHtml(m.callsign)}</span>
-        <span class="cmd-member-status status-${m.status} status-pill status-pill-${m.status}">${m.status.toUpperCase()}</span>
-        ${m.team_id === "UNASSIGNED" ? `<span class="status-pill status-pill-unassigned" style="font-size:10.5px; padding:1px 7px; font-weight:700;">Unassigned - Pool</span>` : ""}
-        ${m.assigned_victim_id ? `<span>→ ${escapeHtml(m.assigned_victim_id)}</span>` : ""}
-      </div>
-    `).join("") || "<div class='dim'>No tracked members yet — increase roster count in Testing Console.</div>";
+    el.memberList.innerHTML = members.map(m => {
+      const isAlpha1 = m.member_id === "ALPHA-M001" || m.location_source === "PHONE_GPS";
+      const navStatus = m.navigation_status || (m.status === "arrived" ? "ARRIVED" : (m.status === "en_route" ? "ON_TRACK" : null));
+      const gpsPill = isAlpha1 
+        ? `<span class="status-pill" style="background:rgba(0, 240, 255, 0.15); color:#0284c7; font-weight:700; font-size:10px; border:1px solid rgba(0, 240, 255, 0.4);">📡 REAL GPS</span>` 
+        : `<span class="status-pill" style="font-size:10px; color:#64748b; background:rgba(148, 163, 184, 0.12); border:1px solid rgba(148, 163, 184, 0.25);">⚙️ SIMULATED</span>`;
+      const navPill = (isAlpha1 && navStatus && m.assigned_victim_id) 
+        ? `<span class="status-pill" style="font-size:10px; font-weight:700; color:${navStatus === 'WRONG_DIRECTION' ? '#ef4444' : '#16a34a'}; background:${navStatus === 'WRONG_DIRECTION' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(34, 197, 94, 0.15)'}; border:1px solid ${navStatus === 'WRONG_DIRECTION' ? '#ef444466' : '#22c55e66'};">${navStatus}</span>` 
+        : "";
+
+      return `
+        <div class="cmd-member-row" data-member-id="${m.member_id}">
+          <span style="font-weight:600;">${escapeHtml(m.callsign)}</span>
+          ${gpsPill}
+          <span class="cmd-member-status status-${m.status} status-pill status-pill-${m.status}">${m.status.toUpperCase()}</span>
+          ${navPill}
+          ${m.team_id === "UNASSIGNED" ? `<span class="status-pill status-pill-unassigned" style="font-size:10.5px; padding:1px 7px; font-weight:700;">Unassigned - Pool</span>` : ""}
+          ${m.assigned_victim_id ? `<span>→ ${escapeHtml(m.assigned_victim_id)}</span>` : ""}
+        </div>
+      `;
+    }).join("") || "<div class='dim'>No tracked members yet — increase roster count in Testing Console.</div>";
 
     el.memberList.querySelectorAll(".cmd-member-row").forEach(row => {
       row.addEventListener("click", () => loadNearestSuggestions(row.dataset.memberId));
@@ -1821,6 +2087,25 @@
         renderMap(data.victims || [], data.team_members || [], data.jobs || []);
         renderMemberList(data.team_members || []);
         populateTeamDropdown(data.team_members || [], data.victims || []);
+
+        // Update Live Alpha Member 1 HUD status & dedicated telemetry card
+        const a1 = (data.team_members || []).find(m => m.member_id === "ALPHA-M001");
+        updateAlpha1LiveCard(a1);
+
+        const navEl = document.getElementById("cmdAlpha1GpsNavText");
+        if (navEl) {
+          if (a1 && (a1.location_source === "PHONE_GPS" || a1.member_id === "ALPHA-M001")) {
+            const gpsStatus = a1.gps_status || "STANDBY";
+            const navStatus = a1.navigation_status || (a1.status === "arrived" ? "ARRIVED" : (a1.status === "en_route" ? "ON_TRACK" : "EN_ROUTE"));
+            const distStr = a1.distance_to_target_m != null ? `${a1.distance_to_target_m.toFixed(0)}m` : "--";
+            const statusColor = gpsStatus === "STALE" ? "#f59e0b" : (navStatus === "ARRIVED" ? "#22c55e" : (navStatus === "WRONG_DIRECTION" ? "#ef4444" : "#00f0ff"));
+            navEl.textContent = `Alpha 1 [REAL GPS]: ${gpsStatus} | 🧭 ${a1.heading_deg != null ? a1.heading_deg.toFixed(0) + "°" : "--"} | 🎯 ${navStatus} (${distStr})`;
+            navEl.style.color = statusColor;
+          } else {
+            navEl.textContent = "Alpha 1: GPS STANDBY";
+            navEl.style.color = "#94a3b8";
+          }
+        }
 
         for (const arrived of (data.newly_arrived || [])) {
           showArrivalToast(`✅ ${arrived.callsign} reached ${arrived.assigned_victim_id}!`);

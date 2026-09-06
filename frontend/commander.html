@@ -79,7 +79,10 @@
             <span class="legend-dot legend-victim"></span> Needy people <span class="legend-count" id="legendCountVictims">0</span>
           </button>
           <button type="button" class="legend-toggle is-active" data-layer="members" id="toggleLayerMembers" title="Click to toggle team member pins">
-            <span class="legend-dot legend-member"></span> Team members <span class="legend-count" id="legendCountMembers">0</span>
+            <span class="legend-dot legend-member"></span> Simulated Rescuers <span class="legend-count" id="legendCountMembers">0</span>
+          </button>
+          <button type="button" class="legend-toggle is-active" data-layer="members" id="toggleLayerGps" title="Real Phone GPS Tracking Active">
+            <span class="legend-dot" style="background:#00f0ff; box-shadow: 0 0 6px #00f0ff; border-radius: 2px; transform: rotate(45deg);"></span> Real GPS (Alpha 1)
           </button>
           <button type="button" class="legend-toggle is-active" data-layer="jobs" id="toggleLayerJobs" title="Click to toggle operational jobs">
             <span class="legend-dot legend-job"></span> Ops jobs <span class="legend-count" id="legendCountJobs">0</span>
@@ -110,6 +113,8 @@
           <span id="cmdCoordsText">Origin: 32.3739°N, 77.2491°E</span>
           <span class="dim">·</span>
           <span id="cmdZoomText">Zoom: 1.0x (180m)</span>
+          <span class="dim">·</span>
+          <span id="cmdAlpha1GpsNavText" style="color:#38bdf8; font-weight:600;">Alpha 1: GPS STANDBY</span>
         </div>
 
         <!-- Detail Popover Card -->
@@ -126,7 +131,38 @@
     </section>
 
     <section class="panel commander-side-panel">
-      <div class="panel-head"><h2>Team Members</h2></div>
+      <!-- Section 15: Dedicated Live Metadata Panel for Alpha Member 1 -->
+      <div class="cmd-alpha1-card" id="cmdAlpha1LiveCard">
+        <div class="alpha1-head">
+          <div class="alpha1-title-wrap">
+            <span class="alpha1-badge-gps" id="a1CardGpsBadge">🛰️ REAL GPS</span>
+            <span class="alpha1-name" id="a1CardMember">Alpha Member 1</span>
+          </div>
+          <span class="badge alpha1-status-pill" id="a1CardGpsStatus">STANDBY</span>
+        </div>
+        <div class="alpha1-grid">
+          <div class="alpha1-row"><span class="alpha1-label">Member:</span><span class="alpha1-val" id="a1CardMemberVal">Alpha Member 1</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Location Source:</span><span class="alpha1-val" id="a1CardLocationSource">REAL GPS</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">GPS Status:</span><span class="alpha1-val" id="a1CardGpsState">STANDBY</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Latitude:</span><span class="alpha1-val" id="a1CardLat">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Longitude:</span><span class="alpha1-val" id="a1CardLon">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Accuracy:</span><span class="alpha1-val" id="a1CardAccuracy">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Speed:</span><span class="alpha1-val" id="a1CardSpeed">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Heading:</span><span class="alpha1-val" id="a1CardHeading">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Target Bearing:</span><span class="alpha1-val" id="a1CardTargetBearing">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Heading Diff:</span><span class="alpha1-val" id="a1CardHeadingDiff">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Distance:</span><span class="alpha1-val" id="a1CardDistance">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Distance Trend:</span><span class="alpha1-val" id="a1CardDistanceTrend">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Mission ID:</span><span class="alpha1-val" id="a1CardMissionId">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Mission Status:</span><span class="alpha1-val" id="a1CardMissionStatus">HOLD</span></div>
+          <span id="a1CardMission" style="display:none;">HOLD</span>
+          <div class="alpha1-row"><span class="alpha1-label">Navigation:</span><span class="alpha1-val" id="a1CardNav">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Guidance:</span><span class="alpha1-val" id="a1CardGuidance">--</span></div>
+          <div class="alpha1-row"><span class="alpha1-label">Last GPS Update:</span><span class="alpha1-val" id="a1CardLastUpdate">--</span></div>
+        </div>
+      </div>
+
+      <div class="panel-head"><h2>Team Members (Roster)</h2></div>
       <div id="cmdMemberList" class="cmd-member-list"></div>
     </section>
 

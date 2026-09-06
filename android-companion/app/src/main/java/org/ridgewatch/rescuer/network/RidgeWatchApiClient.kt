@@ -60,11 +60,26 @@ class RidgeWatchApiClient(private var baseUrl: String) {
                     RescueCommand.fromJson(jsonObj.getJSONObject("active_command"))
                 } else null
 
+                val navObj = jsonObj.optJSONObject("navigation")
+                val navTelemetry = if (navObj != null) {
+                    org.ridgewatch.rescuer.model.NavigationTelemetry(
+                        navigationStatus = navObj.optString("navigation_status", "STANDBY"),
+                        targetBearingDeg = if (navObj.has("target_bearing_deg") && !navObj.isNull("target_bearing_deg")) navObj.optDouble("target_bearing_deg") else null,
+                        directionDeltaDeg = if (navObj.has("direction_delta_deg") && !navObj.isNull("direction_delta_deg")) navObj.optDouble("direction_delta_deg") else null,
+                        distanceToTargetM = if (navObj.has("distance_to_target_m") && !navObj.isNull("distance_to_target_m")) navObj.optDouble("distance_to_target_m") else null,
+                        directionGuidance = navObj.optString("direction_guidance").takeIf { it.isNotBlank() },
+                        isArrived = navObj.optBoolean("is_arrived", false),
+                        victimId = navObj.optString("victim_id").takeIf { it.isNotBlank() }
+                    )
+                } else null
+
                 val syncResp = BridgeSyncResponse(
                     status = jsonObj.optString("status", "ok"),
                     sessionId = jsonObj.optString("session_id", request.sessionId),
                     activeCommand = activeCmd,
-                    serverTime = jsonObj.optString("server_time")
+                    serverTime = jsonObj.optString("server_time"),
+                    navigation = navTelemetry,
+                    missionStatus = jsonObj.optString("mission_status").takeIf { it.isNotBlank() }
                 )
                 Result.success(syncResp)
             } else {

@@ -11,10 +11,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.ridgewatch.rescuer.model.RescueCommand
@@ -22,7 +30,7 @@ import org.ridgewatch.rescuer.notification.EmergencyNotificationManager
 import org.ridgewatch.rescuer.service.RescuerPollingService
 import org.ridgewatch.rescuer.sms.EmergencySmsManager
 import org.ridgewatch.rescuer.sms.SmsResult
-import org.ridgewatch.rescuer.ui.theme.RidgeWatchCompanionTheme
+import org.ridgewatch.rescuer.ui.theme.*
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -33,6 +41,9 @@ class MainActivity : ComponentActivity() {
 
     private var hasNotificationPermissionState = mutableStateOf(false)
     private var hasSmsPermissionState = mutableStateOf(false)
+    private var hasLocationPermissionState = mutableStateOf(false)
+    private var showLocationRationaleState = mutableStateOf(false)
+    private var pendingAcceptedCommandIdState = mutableStateOf<String?>(null)
     private var testNotificationStatusState = mutableStateOf<String?>(null)
     private var testSmsStatusState = mutableStateOf<String?>(null)
 
@@ -67,11 +78,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val requestLocationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions: Map<String, Boolean> ->
+        val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] ?: false
+        val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] ?: false
+        val isGranted = fineGranted || coarseGranted
+        hasLocationPermissionState.value = isGranted
+        Log.d(DIAGNOSTIC_TAG, "Location permissions result: fine=$fineGranted coarse=$coarseGranted granted=$isGranted")
+        RescuerPollingService.notifyLocationPermissionResult(isGranted)
+        if (isGranted) {
+            Toast.makeText(this, "🛰️ GPS permission granted! Real GPS active for Alpha Member 1.", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "⚠️ Location permission denied. Real GPS tracking cannot start.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         checkNotificationPermission()
         checkSmsPermission()
+        checkLocationPermission()
 
         // Automatically start polling service if notification permission granted
         if (hasNotificationPermissionState.value) {
@@ -82,6 +110,8 @@ class MainActivity : ComponentActivity() {
             val status by RescuerPollingService.serviceState.collectAsState()
             val hasNotifPerm by hasNotificationPermissionState
             val hasSmsPerm by hasSmsPermissionState
+            val hasLocPerm by hasLocationPermissionState
+            val showRationale by showLocationRationaleState
             val testNotifStatus by testNotificationStatusState
             val testSmsStatus by testSmsStatusState
 
@@ -94,10 +124,13 @@ class MainActivity : ComponentActivity() {
                         status = status,
                         hasNotificationPermission = hasNotifPerm,
                         hasSmsPermission = hasSmsPerm,
+                        hasLocationPermission = hasLocPerm,
                         testStatus = testNotifStatus,
                         testSmsStatus = testSmsStatus,
                         onRequestNotificationPermission = { requestNotificationPermission() },
                         onRequestSmsPermission = { requestSmsPermission() },
+                        onRequestLocationPermission = { requestLocationPermission() },
+                        onAcceptMission = { cmdId -> handleAcceptMission(cmdId) },
                         onStartService = { RescuerPollingService.startService(this) },
                         onStopService = { RescuerPollingService.stopService(this) },
                         onTestNotification = { triggerTestNotification() },
@@ -106,6 +139,41 @@ class MainActivity : ComponentActivity() {
                             saveSettings(url, team, member, smsEnabled, emergencyContact)
                         }
                     )
+
+                    // Clear explanation rationale dialog for location permission
+                    if (showRationale) {
+                        AlertDialog(
+                            onDismissRequest = { showLocationRationaleState.value = false },
+                            title = { Text("🛰️ Location Permission Required", fontWeight = FontWeight.Bold, color = RescueText) },
+                            text = {
+                                Text(
+                                    "RidgeWatch needs your phone location to track the rescuer during an active rescue mission.",
+                                    color = RescueText,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        showLocationRationaleState.value = false
+                                        requestLocationPermission()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RescueRed)
+                                ) {
+                                    Text("Grant Permission", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    showLocationRationaleState.value = false
+                                    RescuerPollingService.notifyLocationPermissionResult(false)
+                                }) {
+                                    Text("Deny", color = RescueSubText)
+                                }
+                            },
+                            containerColor = RescueSurface
+                        )
+                    }
                 }
             }
         }
@@ -115,6 +183,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         checkNotificationPermission()
         checkSmsPermission()
+        checkLocationPermission()
     }
 
     private fun checkNotificationPermission() {
@@ -137,6 +206,12 @@ class MainActivity : ComponentActivity() {
         hasSmsPermissionState.value = granted
     }
 
+    private fun checkLocationPermission() {
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        hasLocationPermissionState.value = fine || coarse
+    }
+
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Log.d(DIAGNOSTIC_TAG, "Requesting POST_NOTIFICATIONS runtime permission...")
@@ -149,6 +224,38 @@ class MainActivity : ComponentActivity() {
     private fun requestSmsPermission() {
         Log.d(DIAGNOSTIC_TAG, "Requesting SEND_SMS runtime permission...")
         requestSmsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+    }
+
+    private fun requestLocationPermission() {
+        Log.d(DIAGNOSTIC_TAG, "Requesting location runtime permissions...")
+        requestLocationPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+
+    private fun handleAcceptMission(commandId: String) {
+        Log.i(DIAGNOSTIC_TAG, "Accept mission requested: $commandId")
+        RescuerPollingService.acceptMission(commandId)
+
+        val prefs = getSharedPreferences(RescuerPollingService.PREFS_NAME, Context.MODE_PRIVATE)
+        val memberId = prefs.getString(RescuerPollingService.KEY_MEMBER_ID, RescuerPollingService.DEFAULT_MEMBER_ID) ?: RescuerPollingService.DEFAULT_MEMBER_ID
+
+        if (memberId == "ALPHA-M001") {
+            checkLocationPermission()
+            if (!hasLocationPermissionState.value) {
+                // Show clear rationale dialog explaining why phone location is required
+                pendingAcceptedCommandIdState.value = commandId
+                showLocationRationaleState.value = true
+            } else {
+                RescuerPollingService.notifyLocationPermissionResult(true)
+                Toast.makeText(this, "🚨 Mission Accepted! Real GPS tracking activated for Alpha Member 1.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(this, "🚨 Mission Accepted! (Simulation tracking for $memberId)", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun updateSmsStateInService() {
@@ -326,12 +433,10 @@ class MainActivity : ComponentActivity() {
             .putString(RescuerPollingService.KEY_EMERGENCY_CONTACT, emergencyContact.trim())
             .apply()
 
-        // Check if SMS permission is needed when enabling SMS
         if (smsEnabled && !hasSmsPermissionState.value) {
             requestSmsPermission()
         }
 
-        // Restart service with new settings
         RescuerPollingService.stopService(this)
         RescuerPollingService.startService(this)
         Toast.makeText(this, "⚙️ Settings saved successfully!", Toast.LENGTH_SHORT).show()

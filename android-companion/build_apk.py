@@ -5,7 +5,12 @@ from pathlib import Path
 
 def main():
     root = Path(__file__).resolve().parent
-    jdk_home = Path(os.environ["LOCALAPPDATA"]) / "jdk-17" / "jdk-17.0.12+7"
+    candidates = [
+        Path("C:/Program Files/Microsoft/jdk-17.0.20.101-hotspot"),
+        Path(os.environ["LOCALAPPDATA"]) / "jdk-17" / "jdk-17.0.12+7",
+        Path("C:/Program Files/Java/jdk-17"),
+    ]
+    jdk_home = next((p for p in candidates if p.exists()), candidates[0])
     android_sdk = Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk"
 
     env = os.environ.copy()
@@ -26,9 +31,14 @@ def main():
     if res.returncode == 0:
         apk_path = root / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
         if apk_path.exists():
+            import shutil
+            dest = root.parent / "frontend" / "apk" / "ridgewatch-companion.apk"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(apk_path, dest)
             print("\n=======================================================")
             print("[SUCCESS] BUILD SUCCESSFUL!")
             print(f"APK Location: {apk_path} ({apk_path.stat().st_size} bytes)")
+            print(f"Copied to:    {dest}")
             print("=======================================================\n")
         else:
             print("\n[!] Gradle succeeded, checking output directory for APK...")

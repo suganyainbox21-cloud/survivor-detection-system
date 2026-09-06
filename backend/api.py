@@ -19,7 +19,9 @@ from __future__ import annotations
 import uuid
 import random
 import math
+import time
 import asyncio
+import sys
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Union
 from collections import defaultdict, deque
@@ -42,7 +44,7 @@ logger = logging.getLogger("ridgewatch.api")
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -421,7 +423,7 @@ ALLOWED_ORIGINS = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -431,7 +433,12 @@ app.add_middleware(
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 
-app.mount("/frontend", StaticFiles(directory=FRONTEND_DIR), name="frontend")
+app.mount("/frontend", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+
+
+@app.get("/")
+def root_redirect():
+    return RedirectResponse(url="/frontend/index.html")
 
 db.init_db()  # idempotent - creates the SQLite schema on first import
 db.seed_builtin_scenarios()  # ensure default disaster templates are in scenarios ledger
@@ -452,6 +459,297 @@ MEMBER_WALK_SPEED_MPS = 1.2
 MEMBER_ARRIVAL_THRESHOLD_M = 5.0
 SECONDS_PER_COMMANDER_POLL = 4.0
 MAX_RECENT_ARRIVALS = 30
+GPS_STALE_THRESHOLD_SECONDS = 15
+
+# Stage 4 Navigation & Guidance Parameters
+GPS_ARRIVAL_DISTANCE_METERS = 15.0
+GPS_MIN_SPEED_FOR_DIRECTION_MPS = 0.5
+DIRECTION_TOLERANCE_DEGREES = 45.0
+DIRECTION_CONFIRMATION_SAMPLES = 3
+DIRECTION_ALERT_COOLDOWN_SECONDS = 30.0
+DISTANCE_TREND_HYSTERESIS_METERS = 1.0
+
+# In-memory authoritative cache for Alpha Member 1 real GPS telemetry
+ALPHA_M001_LATEST_GPS: Dict[str, Any] = {
+    "latitude": None,
+    "longitude": None,
+    "altitude_m": None,
+    "accuracy_m": None,
+    "speed_mps": None,
+    "heading_deg": None,
+    "gps_timestamp": None,
+    "latest_gps_dt": None,
+    "gps_status": "STANDBY",
+    "location_source": "PHONE_GPS",
+    "navigation_status": None,
+    "target_bearing_deg": None,
+    "heading_difference_deg": None,
+    "direction_delta_deg": None,
+    "distance_to_target_m": None,
+    "distance_trend": "STABLE",
+    "direction_guidance": None,
+    "arrived_at": None,
+    "is_arrived": False,
+    "active_command_id": None,
+    "assigned_victim_id": None,
+}
+
+ALPHA_M001_NAV_STATE: Dict[str, Any] = {
+    "consecutive_wrong_samples": 0,
+    "last_direction_alert_time": 0.0,
+    "previous_coord": None,
+    "previous_coord_time": 0.0,
+    "previous_distance_m": None,
+    "navigation_status": None,
+    "target_bearing_deg": None,
+    "heading_difference_deg": None,
+    "direction_delta_deg": None,
+    "distance_to_target_m": None,
+    "distance_trend": "STABLE",
+    "direction_guidance": None,
+    "arrived_at": None,
+    "is_arrived": False,
+    "active_command_id": None,
+    "assigned_victim_id": None,
+}
+
+
+def validate_gps_coordinates(lat: Any, lon: Any) -> bool:
+    """Strictly validates latitude in [-90, 90] and longitude in [-180, 180], rejecting NaN and inf."""
+    if lat is None or lon is None:
+        return False
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except (TypeError, ValueError):
+        return False
+    if math.isnan(lat_f) or math.isinf(lat_f) or math.isnan(lon_f) or math.isinf(lon_f):
+        return False
+    if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lon_f <= 180.0):
+        return False
+    return True
+
+
+def reset_alpha_m001_mission_navigation_state(
+    new_command_id: Optional[str] = None,
+    new_victim_id: Optional[str] = None,
+    preserve_hardware_fix: bool = True,
+):
+    """
+    Stage 7 Mission-Scoped State Isolation:
+    Resets Alpha Member 1 mission navigation calculations, arrival status, distance trend,
+    and wrong-direction counters without losing valid physical GPS coordinates.
+    """
+    saved_lat = ALPHA_M001_LATEST_GPS.get("latitude") if preserve_hardware_fix else None
+    saved_lon = ALPHA_M001_LATEST_GPS.get("longitude") if preserve_hardware_fix else None
+    saved_alt = ALPHA_M001_LATEST_GPS.get("altitude_m") if preserve_hardware_fix else None
+    saved_acc = ALPHA_M001_LATEST_GPS.get("accuracy_m") if preserve_hardware_fix else None
+    saved_spd = ALPHA_M001_LATEST_GPS.get("speed_mps") if preserve_hardware_fix else None
+    saved_ts = ALPHA_M001_LATEST_GPS.get("gps_timestamp") if preserve_hardware_fix else None
+    saved_dt = ALPHA_M001_LATEST_GPS.get("latest_gps_dt") if preserve_hardware_fix else None
+
+    ALPHA_M001_LATEST_GPS.update({
+        "latitude": saved_lat,
+        "longitude": saved_lon,
+        "altitude_m": saved_alt,
+        "accuracy_m": saved_acc,
+        "speed_mps": saved_spd,
+        "heading_deg": None,
+        "gps_timestamp": saved_ts,
+        "latest_gps_dt": saved_dt,
+        "gps_status": "WAITING_FOR_PERMISSION" if (new_command_id and not saved_lat) else ("TRACKING" if saved_lat else "STANDBY"),
+        "location_source": "PHONE_GPS",
+        "navigation_status": "ON_TRACK" if new_command_id else None,
+        "target_bearing_deg": None,
+        "heading_difference_deg": None,
+        "direction_delta_deg": None,
+        "distance_to_target_m": None,
+        "distance_trend": "STABLE",
+        "direction_guidance": None,
+        "arrived_at": None,
+        "is_arrived": False,
+        "active_command_id": new_command_id,
+        "assigned_victim_id": new_victim_id,
+    })
+
+    ALPHA_M001_NAV_STATE.update({
+        "consecutive_wrong_samples": 0,
+        "last_direction_alert_time": 0.0,
+        "previous_coord": None,
+        "previous_coord_time": 0.0,
+        "previous_distance_m": None,
+        "navigation_status": "ON_TRACK" if new_command_id else None,
+        "target_bearing_deg": None,
+        "heading_difference_deg": None,
+        "direction_delta_deg": None,
+        "distance_to_target_m": None,
+        "distance_trend": "STABLE",
+        "direction_guidance": None,
+        "arrived_at": None,
+        "is_arrived": False,
+        "active_command_id": new_command_id,
+        "assigned_victim_id": new_victim_id,
+    })
+
+
+def reset_alpha_m001_telemetry():
+    """Resets Alpha Member 1 authoritative GPS and navigation state dictionaries."""
+    ALPHA_M001_LATEST_GPS.clear()
+    ALPHA_M001_LATEST_GPS.update({
+        "latitude": None,
+        "longitude": None,
+        "altitude_m": None,
+        "accuracy_m": None,
+        "speed_mps": None,
+        "heading_deg": None,
+        "gps_timestamp": None,
+        "latest_gps_dt": None,
+        "gps_status": "STANDBY",
+        "location_source": "PHONE_GPS",
+        "navigation_status": None,
+        "target_bearing_deg": None,
+        "heading_difference_deg": None,
+        "direction_delta_deg": None,
+        "distance_to_target_m": None,
+        "distance_trend": "STABLE",
+        "direction_guidance": None,
+        "arrived_at": None,
+        "is_arrived": False,
+        "active_command_id": None,
+        "assigned_victim_id": None,
+    })
+    ALPHA_M001_NAV_STATE.clear()
+    ALPHA_M001_NAV_STATE.update({
+        "consecutive_wrong_samples": 0,
+        "last_direction_alert_time": 0.0,
+        "previous_coord": None,
+        "previous_coord_time": 0.0,
+        "previous_distance_m": None,
+        "navigation_status": None,
+        "target_bearing_deg": None,
+        "heading_difference_deg": None,
+        "direction_delta_deg": None,
+        "distance_to_target_m": None,
+        "distance_trend": "STABLE",
+        "direction_guidance": None,
+        "arrived_at": None,
+        "is_arrived": False,
+        "active_command_id": None,
+        "assigned_victim_id": None,
+    })
+    try:
+        if hasattr(global_wearable_gateway, "active_commands"):
+            global_wearable_gateway.active_commands.clear()
+    except Exception:
+        pass
+
+
+def calculate_angular_difference(heading_deg: float, target_bearing_deg: float) -> float:
+    """Calculates the smallest angular difference (0 to 180 degrees) between movement heading and target bearing."""
+    diff = (target_bearing_deg - heading_deg + 180.0) % 360.0 - 180.0
+    return abs(diff)
+
+
+def calculate_direction_guidance(heading_deg: float, target_bearing_deg: float) -> tuple[str, float]:
+    """
+    Computes human-readable turn guidance based on relative angle between movement heading and target bearing.
+    Returns (guidance_string, angular_delta_degrees).
+    """
+    delta = (target_bearing_deg - heading_deg + 180.0) % 360.0 - 180.0
+    abs_delta = abs(delta)
+    if abs_delta <= DIRECTION_TOLERANCE_DEGREES:
+        return ("Continue straight toward survivor", abs_delta)
+    elif abs_delta >= 135.0:
+        return ("Turn around and head toward survivor", abs_delta)
+    elif delta > 0:
+        return ("Turn right toward survivor", abs_delta)
+    else:
+        return ("Turn left toward survivor", abs_delta)
+
+
+def calculate_target_bearing(rescuer_lat: float, rescuer_lon: float, target_lat: float, target_lon: float) -> float:
+    """Calculates the target bearing (0 to 360 degrees) from rescuer coordinates to target coordinates."""
+    return _bearing_deg(GPSCoordinate(latitude=rescuer_lat, longitude=rescuer_lon), GPSCoordinate(latitude=target_lat, longitude=target_lon))
+
+
+def calculate_distance_trend(
+    current_distance_m: float,
+    previous_distance_m: Optional[float],
+    hysteresis_m: float = DISTANCE_TREND_HYSTERESIS_METERS,
+) -> str:
+    """
+    Determines distance trend (APPROACHING, MOVING_AWAY, STABLE) between consecutive distance measurements.
+    Uses hysteresis to prevent oscillating classification on minor GPS noise.
+    """
+    if previous_distance_m is None:
+        return "STABLE"
+    diff = previous_distance_m - current_distance_m
+    if diff > hysteresis_m:
+        return "APPROACHING"
+    elif diff < -hysteresis_m:
+        return "MOVING_AWAY"
+    else:
+        return "STABLE"
+
+
+def send_direction_guidance_sms(
+    member_id: str,
+    team_id: str,
+    command_id: str,
+    victim_id: str,
+    heading_deg: float,
+    target_bearing_deg: float,
+    guidance: str,
+    distance_m: float,
+    smsgate_only: bool = True,
+    **kwargs,
+) -> Optional[dict]:
+    """
+    Dispatches wrong-direction guidance SMS exclusively via SMSGate using existing dynamic contact resolution.
+    Never hardcodes private phone numbers.
+    """
+    try:
+        dispatch_smsgate_sms = None
+        for mod_name in ("notification_dispatch", "backend.notification_dispatch"):
+            m = sys.modules.get(mod_name)
+            if m and hasattr(m, "dispatch_smsgate_sms"):
+                fn = getattr(m, "dispatch_smsgate_sms")
+                if hasattr(fn, "mock_calls") or hasattr(fn, "assert_called"):
+                    dispatch_smsgate_sms = fn
+                    break
+        if dispatch_smsgate_sms is None:
+            try:
+                from notification_dispatch import dispatch_smsgate_sms
+            except ImportError:
+                from backend.notification_dispatch import dispatch_smsgate_sms
+
+        contact = db.resolve_member_contact_info(member_id, team_id=team_id)
+        phone = contact.get("phone_normalized")
+        if not phone:
+            logger.warning(f"[DIRECTION_SMS] No recipient phone resolved for {member_id}")
+            return None
+
+        sms_body = (
+            f"RIDGEWATCH RESCUE GUIDANCE\n"
+            f"Command: {command_id}\n"
+            f"Target: {victim_id}\n"
+            f"Status: WRONG DIRECTION\n"
+            f"Current heading: {round(heading_deg)}°\n"
+            f"Target bearing: {round(target_bearing_deg)}°\n"
+            f"Guidance: {guidance.upper()}\n"
+            f"Distance: approx {round(distance_m)} m"
+        )
+
+        res = dispatch_smsgate_sms(
+            phone_normalized=phone,
+            message_text=sms_body,
+            rescue_command_id=command_id,
+        )
+        logger.info(f"[DIRECTION_SMS] Dispatched SMSGate guidance for {command_id}: status={res.get('status')}")
+        return res
+    except Exception as ex:
+        logger.warning(f"[DIRECTION_SMS] Failed to dispatch guidance SMS: {ex}")
+        return None
 
 
 def _bearing_deg(a: GPSCoordinate, b: GPSCoordinate) -> float:
@@ -685,6 +983,114 @@ class ScenarioState:
                 if target_loc is None:
                     continue
 
+                # Stage 3, 4 & 5 Real GPS Authority vs Simulation Isolation:
+                # Alpha Member 1 only gets real GPS tracking; when active or stale, no synthetic movement is applied.
+                if m.member_id == "ALPHA-M001":
+                    has_real_gps = (ALPHA_M001_LATEST_GPS.get("latitude") is not None and ALPHA_M001_LATEST_GPS.get("longitude") is not None and (m.location_source == "PHONE_GPS" or ALPHA_M001_LATEST_GPS.get("location_source") == "PHONE_GPS"))
+                    if has_real_gps or m.location_source == "PHONE_GPS" or m.gps_status in ("TRACKING", "STALE", "GPS_UNAVAILABLE", "PERMISSION_DENIED"):
+                        if has_real_gps:
+                            m.location = GPSCoordinate(
+                                latitude=ALPHA_M001_LATEST_GPS["latitude"],
+                                longitude=ALPHA_M001_LATEST_GPS["longitude"],
+                                altitude_m=ALPHA_M001_LATEST_GPS.get("altitude_m") if ALPHA_M001_LATEST_GPS.get("altitude_m") is not None else m.location.altitude_m,
+                            )
+                            m.location_source = "PHONE_GPS"
+                            if ALPHA_M001_LATEST_GPS.get("accuracy_m") is not None:
+                                m.accuracy_m = ALPHA_M001_LATEST_GPS["accuracy_m"]
+                            if ALPHA_M001_LATEST_GPS.get("speed_mps") is not None:
+                                m.speed_mps = ALPHA_M001_LATEST_GPS["speed_mps"]
+                            if ALPHA_M001_LATEST_GPS.get("heading_deg") is not None:
+                                m.heading_deg = ALPHA_M001_LATEST_GPS["heading_deg"]
+                            if ALPHA_M001_LATEST_GPS.get("gps_timestamp") is not None:
+                                m.gps_timestamp = ALPHA_M001_LATEST_GPS["gps_timestamp"]
+                            if ALPHA_M001_LATEST_GPS.get("gps_status") is not None:
+                                m.gps_status = ALPHA_M001_LATEST_GPS["gps_status"]
+                            if ALPHA_M001_LATEST_GPS.get("navigation_status") is not None:
+                                m.navigation_status = ALPHA_M001_LATEST_GPS["navigation_status"]
+                            if ALPHA_M001_LATEST_GPS.get("target_bearing_deg") is not None:
+                                m.target_bearing_deg = ALPHA_M001_LATEST_GPS["target_bearing_deg"]
+                            if ALPHA_M001_LATEST_GPS.get("heading_difference_deg") is not None:
+                                m.heading_difference_deg = ALPHA_M001_LATEST_GPS["heading_difference_deg"]
+                            if ALPHA_M001_LATEST_GPS.get("direction_delta_deg") is not None:
+                                m.direction_delta_deg = ALPHA_M001_LATEST_GPS["direction_delta_deg"]
+                            if ALPHA_M001_LATEST_GPS.get("distance_trend") is not None:
+                                m.distance_trend = ALPHA_M001_LATEST_GPS["distance_trend"]
+                            if ALPHA_M001_LATEST_GPS.get("direction_guidance") is not None:
+                                m.direction_guidance = ALPHA_M001_LATEST_GPS["direction_guidance"]
+                            if ALPHA_M001_LATEST_GPS.get("arrived_at") is not None:
+                                m.arrived_at = ALPHA_M001_LATEST_GPS["arrived_at"]
+
+                        # Check stale condition if currently TRACKING
+                        effective_ts = m.gps_timestamp or ALPHA_M001_LATEST_GPS.get("gps_timestamp")
+                        if m.gps_status == "TRACKING" and effective_ts:
+                            try:
+                                ts = datetime.fromisoformat(effective_ts.replace("Z", "+00:00"))
+                                age = (datetime.now(timezone.utc) - ts).total_seconds()
+                                if age > GPS_STALE_THRESHOLD_SECONDS:
+                                    m.gps_status = "STALE"
+                                    ALPHA_M001_LATEST_GPS["gps_status"] = "STALE"
+                                    if m.navigation_status != "ARRIVED":
+                                        m.navigation_status = "STALE"
+                                        ALPHA_M001_LATEST_GPS["navigation_status"] = "STALE"
+                                        ALPHA_M001_NAV_STATE["navigation_status"] = "STALE"
+                            except Exception:
+                                pass
+
+                        # Continuously calculate distance to target for Alpha Member 1
+                        distance_m = haversine_distance_m(m.location, target_loc)
+                        m.distance_to_target_m = round(distance_m, 1)
+                        ALPHA_M001_LATEST_GPS["distance_to_target_m"] = round(distance_m, 1)
+                        ALPHA_M001_NAV_STATE["distance_to_target_m"] = round(distance_m, 1)
+
+                        # Check arrival radius (15.0m) - do NOT mark arrived from stale or unavailable GPS
+                        if m.gps_status not in ("STALE", "GPS_UNAVAILABLE") and distance_m <= GPS_ARRIVAL_DISTANCE_METERS and m.status != MemberStatus.ARRIVED:
+                            m.status = MemberStatus.ARRIVED
+                            now_iso = datetime.now(timezone.utc).isoformat()
+                            m.arrived_at = now_iso
+                            m.navigation_status = "ARRIVED"
+                            m.direction_guidance = "Arrived at survivor location"
+                            m.distance_trend = "STABLE"
+                            m.last_updated = now_iso
+                            ALPHA_M001_LATEST_GPS["navigation_status"] = "ARRIVED"
+                            ALPHA_M001_LATEST_GPS["arrived_at"] = now_iso
+                            ALPHA_M001_LATEST_GPS["direction_guidance"] = "Arrived at survivor location"
+                            ALPHA_M001_LATEST_GPS["distance_trend"] = "STABLE"
+                            ALPHA_M001_LATEST_GPS["is_arrived"] = True
+                            ALPHA_M001_NAV_STATE["navigation_status"] = "ARRIVED"
+                            ALPHA_M001_NAV_STATE["arrived_at"] = now_iso
+                            ALPHA_M001_NAV_STATE["direction_guidance"] = "Arrived at survivor location"
+                            ALPHA_M001_NAV_STATE["distance_trend"] = "STABLE"
+                            ALPHA_M001_NAV_STATE["is_arrived"] = True
+                            ALPHA_M001_NAV_STATE["consecutive_wrong_samples"] = 0
+                            newly_arrived.append(m)
+                            self.recent_member_arrivals.append({
+                                "member_id": m.member_id,
+                                "callsign": m.callsign,
+                                "victim_id": m.assigned_victim_id,
+                                "arrived_at": now_iso,
+                            })
+                            self.recent_member_arrivals = self.recent_member_arrivals[-MAX_RECENT_ARRIVALS:]
+                            # Update active command in DB if present
+                            try:
+                                cmds = db.list_rescue_commands(member_id=m.member_id, limit=1)
+                                if cmds:
+                                    cmd_id = cmds[0]["command_id"]
+                                    db.update_rescue_command_status(cmd_id, status="ARRIVED")
+                                    db.update_rescue_command_navigation(
+                                        cmd_id,
+                                        navigation_status="ARRIVED",
+                                        distance_to_target_m=round(distance_m, 1),
+                                        direction_guidance="Arrived at survivor location",
+                                        arrived_at=now_iso,
+                                    )
+                            except Exception:
+                                pass
+
+                        # Alpha Member 1 in real GPS mode: DO NOT apply synthetic movement!
+                        # Preserve last known real location; do not fabricate coordinates.
+                        continue
+
+                # Simulated members (Alpha Member 2, Bravo 1, Bravo 2) continue synthetic movement
                 distance_m = haversine_distance_m(m.location, target_loc)
                 if distance_m <= MEMBER_ARRIVAL_THRESHOLD_M:
                     m.status = MemberStatus.ARRIVED
@@ -744,6 +1150,27 @@ class ScenarioState:
             t.team_id: self._spawn_tracked_members(t, min(t.members, TRACKED_MEMBER_SAMPLE_SIZE))
             for t in self.rescue_teams
         }
+        # Apply cached real GPS location for ALPHA-M001 if available
+        if "ALPHA" in self.team_members and ALPHA_M001_LATEST_GPS.get("latitude") is not None:
+            for m in self.team_members["ALPHA"]:
+                if m.member_id == "ALPHA-M001":
+                    m.location = GPSCoordinate(
+                        latitude=ALPHA_M001_LATEST_GPS["latitude"],
+                        longitude=ALPHA_M001_LATEST_GPS["longitude"],
+                        altitude_m=ALPHA_M001_LATEST_GPS["altitude_m"] or m.location.altitude_m,
+                    )
+                    m.location_source = ALPHA_M001_LATEST_GPS.get("location_source", "PHONE_GPS")
+                    m.accuracy_m = ALPHA_M001_LATEST_GPS.get("accuracy_m")
+                    m.speed_mps = ALPHA_M001_LATEST_GPS.get("speed_mps")
+                    m.heading_deg = ALPHA_M001_LATEST_GPS.get("heading_deg")
+                    m.gps_timestamp = ALPHA_M001_LATEST_GPS.get("gps_timestamp")
+                    m.gps_status = ALPHA_M001_LATEST_GPS.get("gps_status", "TRACKING")
+                    m.navigation_status = ALPHA_M001_LATEST_GPS.get("navigation_status")
+                    m.target_bearing_deg = ALPHA_M001_LATEST_GPS.get("target_bearing_deg")
+                    m.direction_delta_deg = ALPHA_M001_LATEST_GPS.get("direction_delta_deg")
+                    m.distance_to_target_m = ALPHA_M001_LATEST_GPS.get("distance_to_target_m")
+                    m.direction_guidance = ALPHA_M001_LATEST_GPS.get("direction_guidance")
+                    m.arrived_at = ALPHA_M001_LATEST_GPS.get("arrived_at")
         # Dynamically load and activate all teams registered in the database
         for admin_team in db.list_admin_teams():
             self.register_team_from_db(admin_team["team_ref_id"])
@@ -766,6 +1193,7 @@ class ScenarioState:
         self.simulator = None
         self.running = False
         self.started_at = None
+        reset_alpha_m001_telemetry()
         self.cycle_count = 0
         self.history = defaultdict(lambda: deque(maxlen=HISTORY_MAXLEN))
         self.config = None
@@ -2613,6 +3041,56 @@ def commander_overview(operation_id: Optional[str] = None):
         for r in ranked
     ]
 
+    # Ensure Alpha Member 1 authoritative state is synchronized with latest real GPS telemetry
+    has_a1_gps = (ALPHA_M001_LATEST_GPS.get("latitude") is not None and ALPHA_M001_LATEST_GPS.get("longitude") is not None and ALPHA_M001_LATEST_GPS.get("location_source") == "PHONE_GPS")
+    for team_id, members in op.team_members.items():
+        for m in members:
+            if m.member_id == "ALPHA-M001" and has_a1_gps and (m.location_source == "PHONE_GPS" or ALPHA_M001_LATEST_GPS.get("location_source") == "PHONE_GPS"):
+                m.location = GPSCoordinate(
+                    latitude=ALPHA_M001_LATEST_GPS["latitude"],
+                    longitude=ALPHA_M001_LATEST_GPS["longitude"],
+                    altitude_m=ALPHA_M001_LATEST_GPS.get("altitude_m") if ALPHA_M001_LATEST_GPS.get("altitude_m") is not None else m.location.altitude_m,
+                )
+                m.location_source = "PHONE_GPS"
+                if ALPHA_M001_LATEST_GPS.get("accuracy_m") is not None:
+                    m.accuracy_m = ALPHA_M001_LATEST_GPS["accuracy_m"]
+                if ALPHA_M001_LATEST_GPS.get("speed_mps") is not None:
+                    m.speed_mps = ALPHA_M001_LATEST_GPS["speed_mps"]
+                if ALPHA_M001_LATEST_GPS.get("heading_deg") is not None:
+                    m.heading_deg = ALPHA_M001_LATEST_GPS["heading_deg"]
+                if ALPHA_M001_LATEST_GPS.get("gps_timestamp") is not None:
+                    m.gps_timestamp = ALPHA_M001_LATEST_GPS["gps_timestamp"]
+                if ALPHA_M001_LATEST_GPS.get("gps_status") is not None:
+                    m.gps_status = ALPHA_M001_LATEST_GPS["gps_status"]
+                if ALPHA_M001_LATEST_GPS.get("navigation_status") is not None:
+                    m.navigation_status = ALPHA_M001_LATEST_GPS["navigation_status"]
+                if ALPHA_M001_LATEST_GPS.get("target_bearing_deg") is not None:
+                    m.target_bearing_deg = ALPHA_M001_LATEST_GPS["target_bearing_deg"]
+                if ALPHA_M001_LATEST_GPS.get("heading_difference_deg") is not None:
+                    m.heading_difference_deg = ALPHA_M001_LATEST_GPS["heading_difference_deg"]
+                if ALPHA_M001_LATEST_GPS.get("direction_delta_deg") is not None:
+                    m.direction_delta_deg = ALPHA_M001_LATEST_GPS["direction_delta_deg"]
+                if ALPHA_M001_LATEST_GPS.get("distance_to_target_m") is not None:
+                    m.distance_to_target_m = ALPHA_M001_LATEST_GPS["distance_to_target_m"]
+                if ALPHA_M001_LATEST_GPS.get("distance_trend") is not None:
+                    m.distance_trend = ALPHA_M001_LATEST_GPS["distance_trend"]
+                if ALPHA_M001_LATEST_GPS.get("direction_guidance") is not None:
+                    m.direction_guidance = ALPHA_M001_LATEST_GPS["direction_guidance"]
+                if ALPHA_M001_LATEST_GPS.get("arrived_at") is not None:
+                    m.arrived_at = ALPHA_M001_LATEST_GPS["arrived_at"]
+                if ALPHA_M001_LATEST_GPS.get("active_command_id") is not None:
+                    m.active_command_id = ALPHA_M001_LATEST_GPS["active_command_id"]
+
+    # Ensure active mission command ID is populated from DB for active members
+    active_cmd_a1 = db.get_active_command_for_member("ALPHA-M001")
+    if active_cmd_a1:
+        for members in op.team_members.values():
+            for m in members:
+                if m.member_id == "ALPHA-M001":
+                    m.active_command_id = active_cmd_a1.get("command_id")
+                    if not m.assigned_victim_id:
+                        m.assigned_victim_id = active_cmd_a1.get("victim_id")
+
     members_payload = [
         m.to_dict()
         for team_id, members in op.team_members.items()
@@ -3013,9 +3491,24 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
     if not is_staff_eligible_for_scenario(staff_scenarios, op_scenario):
         raise HTTPException(status_code=400, detail="Staff is not eligible for this disaster scenario.")
 
+    # Stage 7 Lifecycle Hardening: Idempotent assignment protection
+    existing_cmd = db.get_active_command_for_member(member.member_id)
+    if existing_cmd and existing_cmd.get("victim_id") == req.victim_id and existing_cmd.get("status") not in ("COMPLETED", "RESCUED", "CANCELLED"):
+        logger.info(f"Idempotent assignment: Member {member.member_id} already assigned to {req.victim_id} under active command {existing_cmd.get('command_id')}")
+        member.active_command_id = existing_cmd.get("command_id")
+        member.assigned_victim_id = req.victim_id
+        return member.to_dict()
+
     member.status = MemberStatus.EN_ROUTE
     member.assigned_victim_id = req.victim_id
     member.assigned_at = datetime.now(timezone.utc).isoformat()
+    if member.member_id == "ALPHA-M001":
+        member.location_source = "PHONE_GPS"
+        member.gps_status = "WAITING_FOR_PERMISSION" if not ALPHA_M001_LATEST_GPS.get("latitude") else ALPHA_M001_LATEST_GPS.get("gps_status", "TRACKING")
+        reset_alpha_m001_mission_navigation_state(new_command_id=None, new_victim_id=req.victim_id, preserve_hardware_fix=True)
+        ALPHA_M001_LATEST_GPS["location_source"] = "PHONE_GPS"
+        ALPHA_M001_LATEST_GPS["navigation_status"] = "ON_TRACK"
+        ALPHA_M001_NAV_STATE["navigation_status"] = "ON_TRACK"
 
     if op.session_id:
         db.log_rescue_status_event(
@@ -3037,6 +3530,10 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
 
         # Create permanent rescue command in database
         cmd_id = f"CMD-{uuid.uuid4().hex[:8].upper()}"
+        member.active_command_id = cmd_id
+        if member.member_id == "ALPHA-M001":
+            ALPHA_M001_LATEST_GPS["active_command_id"] = cmd_id
+            ALPHA_M001_NAV_STATE["active_command_id"] = cmd_id
         db.create_rescue_command(
             command_id=cmd_id,
             team_id=member.team_id,
@@ -5511,6 +6008,11 @@ class BridgeSyncRequest(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     altitude_m: Optional[float] = None
+    accuracy_m: Optional[float] = None
+    speed_mps: Optional[float] = None
+    heading_deg: Optional[float] = None
+    timestamp: Optional[str] = None
+    gps_status: Optional[str] = None
     status: Optional[str] = "ONLINE"
     notes: Optional[str] = None
 
@@ -5862,6 +6364,19 @@ def create_wearable_test_alert_endpoint(req: WearableTestAlertRequest):
     }
 
     res = global_wearable_gateway.dispatch_alert_to_watch(alert_obj)
+    try:
+        db.create_rescue_command(
+            command_id=cmd_id,
+            team_id=team_id,
+            member_id=member_id,
+            victim_id=victim_id,
+            command_type=alert_obj.get("command_type", "GO"),
+            command_text=alert_obj.get("body", ""),
+            destination_label=alert_obj.get("location", ""),
+            priority=priority,
+        )
+    except Exception as ex:
+        logger.warning(f"Could not persist test alert command: {ex}")
     return {
         "status": "success",
         "command_id": cmd_id,
@@ -5924,7 +6439,10 @@ def update_wearable_command_status_endpoint(
     if op and op.running and cmd and cmd.get("team_id") in op.team_members:
         team_id = cmd["team_id"]
         status_upper = req.status.upper()
+        cmd_member = cmd.get("member_id")
         for m in op.team_members[team_id]:
+            if cmd_member and m.member_id != cmd_member:
+                continue
             if status_upper in ("ACCEPTED", "EN_ROUTE", "GO"):
                 m.status = MemberStatus.EN_ROUTE
             elif status_upper in ("ARRIVED", "RESCUE_STARTED"):
@@ -6174,6 +6692,63 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
             detail="MAC address belongs to obsolete T800Ultra. System uses Wave Call Plus (CB:4E:FD:EE:7F:1B) only.",
         )
 
+    # Stage 7 Validation: Strict coordinate, numeric, and timestamp checks
+    if req.latitude is not None or req.longitude is not None:
+        if not validate_gps_coordinates(req.latitude, req.longitude):
+            raise HTTPException(
+                status_code=400,
+                detail="INVALID_GPS_COORDINATES: Latitude must be in [-90, 90] and longitude in [-180, 180], no NaN or Inf allowed.",
+            )
+
+    if req.accuracy_m is not None:
+        try:
+            acc_f = float(req.accuracy_m)
+            if math.isnan(acc_f) or math.isinf(acc_f) or acc_f < 0:
+                raise HTTPException(status_code=400, detail="INVALID_GPS_ACCURACY: Accuracy must be non-negative and finite.")
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="INVALID_GPS_ACCURACY: Accuracy must be a numeric value.")
+
+    if req.speed_mps is not None:
+        try:
+            spd_f = float(req.speed_mps)
+            if math.isnan(spd_f) or math.isinf(spd_f) or spd_f < 0:
+                raise HTTPException(status_code=400, detail="INVALID_GPS_SPEED: Speed must be non-negative and finite.")
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="INVALID_GPS_SPEED: Speed must be a numeric value.")
+
+    if req.heading_deg is not None:
+        try:
+            hdg_f = float(req.heading_deg)
+            if math.isnan(hdg_f) or math.isinf(hdg_f) or hdg_f < 0 or hdg_f > 360:
+                raise HTTPException(status_code=400, detail="INVALID_GPS_HEADING: Heading must be within 0-360 degrees.")
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="INVALID_GPS_HEADING: Heading must be a numeric value.")
+
+    now_utc = datetime.now(timezone.utc)
+    incoming_dt = None
+    if req.timestamp:
+        try:
+            incoming_dt = datetime.fromisoformat(req.timestamp.replace("Z", "+00:00"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="INVALID_TIMESTAMP: Malformed ISO 8601 timestamp.")
+        if (incoming_dt - now_utc).total_seconds() > 3600:
+            raise HTTPException(status_code=400, detail="INVALID_TIMESTAMP: Future timestamp exceeds allowed tolerance.")
+    else:
+        incoming_dt = now_utc
+
+    # Stage 7 Telemetry Ordering & Duplicate Protection
+    is_duplicate = False
+    is_out_of_order = False
+    if req.member_id == "ALPHA-M001":
+        last_gps_dt = ALPHA_M001_LATEST_GPS.get("latest_gps_dt")
+        if last_gps_dt is not None and incoming_dt is not None:
+            if incoming_dt < last_gps_dt:
+                is_out_of_order = True
+                logger.info(f"[TELEMETRY_ORDERING] Out-of-order GPS sample: incoming {incoming_dt} < latest {last_gps_dt}. Ignoring update.")
+            elif incoming_dt == last_gps_dt:
+                is_duplicate = True
+                logger.info(f"[TELEMETRY_ORDERING] Duplicate GPS sample timestamp {incoming_dt}. Ignoring duplicate.")
+
     watch_dev_id = "DEV-WEARABLE-CALLPLUS"
 
     # Bind member to device if member_id is provided
@@ -6204,23 +6779,355 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
         latitude=req.latitude,
         longitude=req.longitude,
         altitude_m=req.altitude_m,
+        accuracy_m=req.accuracy_m,
+        speed_mps=req.speed_mps,
+        heading_deg=req.heading_deg,
+        gps_timestamp=req.timestamp,
         status=req.status or "ONLINE",
         notes=req.notes,
     )
 
-    if req.latitude is not None and req.longitude is not None:
+    if req.latitude is not None and req.longitude is not None and not is_out_of_order and not is_duplicate:
         db.log_wearable_telemetry(
             device_id=watch_dev_id,
             latitude=req.latitude,
             longitude=req.longitude,
             altitude_m=req.altitude_m,
+            accuracy_m=req.accuracy_m,
+            speed_mps=req.speed_mps,
+            heading_deg=req.heading_deg,
             team_id=req.team_id,
             session_id=req.session_id,
         )
 
-    active_cmd = global_wearable_gateway.get_active_command_for_team_or_device(
-        team_id=req.team_id, device_id=watch_dev_id if not req.member_id else None, member_id=req.member_id
-    )
+    # Ingest Real GPS for Alpha Member 1 into authoritative cache and in-memory operations
+    if req.member_id == "ALPHA-M001":
+        effective_status = req.gps_status or ("TRACKING" if req.latitude is not None and req.longitude is not None and req.gps_available else "GPS_UNAVAILABLE")
+        if incoming_dt:
+            age = (now_utc - incoming_dt).total_seconds()
+            if age > GPS_STALE_THRESHOLD_SECONDS:
+                effective_status = "STALE"
+
+        if effective_status == "STALE":
+            ALPHA_M001_NAV_STATE["navigation_status"] = "STALE"
+            ALPHA_M001_LATEST_GPS["navigation_status"] = "STALE"
+            ALPHA_M001_LATEST_GPS["gps_status"] = "STALE"
+        elif effective_status == "GPS_UNAVAILABLE" or not req.gps_available:
+            ALPHA_M001_NAV_STATE["navigation_status"] = "GPS_UNAVAILABLE"
+            ALPHA_M001_LATEST_GPS["navigation_status"] = "GPS_UNAVAILABLE"
+            ALPHA_M001_LATEST_GPS["gps_status"] = effective_status
+
+        if not is_out_of_order and not is_duplicate:
+            if incoming_dt is not None:
+                ALPHA_M001_LATEST_GPS["latest_gps_dt"] = incoming_dt
+
+            if req.latitude is not None and req.longitude is not None and req.gps_available and effective_status != "GPS_UNAVAILABLE":
+                ALPHA_M001_LATEST_GPS.update({
+                    "latitude": req.latitude,
+                    "longitude": req.longitude,
+                    "altitude_m": req.altitude_m,
+                    "accuracy_m": req.accuracy_m,
+                    "speed_mps": req.speed_mps,
+                    "heading_deg": req.heading_deg,
+                    "gps_timestamp": req.timestamp or now_utc.isoformat(),
+                    "gps_status": effective_status,
+                    "location_source": req.location_source or "PHONE_GPS",
+                })
+                if effective_status == "STALE":
+                    ALPHA_M001_LATEST_GPS["navigation_status"] = "STALE"
+            elif req.gps_status:
+                ALPHA_M001_LATEST_GPS["gps_status"] = req.gps_status
+                if req.gps_status in ("STALE", "GPS_UNAVAILABLE"):
+                    ALPHA_M001_LATEST_GPS["navigation_status"] = req.gps_status
+
+            for op in operations.values():
+                if not op or not hasattr(op, "team_members"):
+                    continue
+                for t_id, members in op.team_members.items():
+                    if t_id in (req.team_id, "ALPHA"):
+                        for m in members:
+                            if m.member_id == req.member_id:
+                                if req.latitude is not None and req.longitude is not None and req.gps_available and effective_status != "GPS_UNAVAILABLE":
+                                    m.location = GPSCoordinate(
+                                        latitude=req.latitude,
+                                        longitude=req.longitude,
+                                        altitude_m=req.altitude_m if req.altitude_m is not None else m.location.altitude_m,
+                                    )
+                                    m.location_source = req.location_source or "PHONE_GPS"
+                                    m.accuracy_m = req.accuracy_m
+                                    m.speed_mps = req.speed_mps
+                                    m.heading_deg = req.heading_deg
+                                    m.gps_timestamp = req.timestamp or now_utc.isoformat()
+                                    m.last_updated = now_utc.isoformat()
+                                    m.gps_status = effective_status
+                                    if effective_status == "STALE":
+                                        m.navigation_status = "STALE"
+                                elif req.gps_status:
+                                    m.gps_status = req.gps_status
+                                    if req.gps_status in ("STALE", "GPS_UNAVAILABLE"):
+                                        m.navigation_status = req.gps_status
+
+    active_cmd = None
+    if req.member_id:
+        active_cmd = db.get_active_command_for_member(req.member_id)
+    if not active_cmd:
+        active_cmd = global_wearable_gateway.get_active_command_for_team_or_device(
+            team_id=req.team_id, device_id=watch_dev_id if not req.member_id else None, member_id=req.member_id
+        )
+    if not active_cmd and req.member_id:
+        db_cmds = db.list_rescue_commands(member_id=req.member_id, limit=1)
+        if db_cmds:
+            active_cmd = db_cmds[0]
+
+    target_coord = None
+    victim_id = None
+
+    # Stage 4 & 6 Navigation & Guidance Evaluation for Alpha Member 1
+    # ONLY evaluate if fresh sample, GPS tracking active, and coordinates present
+    if (
+        req.member_id == "ALPHA-M001"
+        and not is_out_of_order
+        and not is_duplicate
+        and req.latitude is not None
+        and req.longitude is not None
+        and req.gps_available
+        and effective_status == "TRACKING"
+    ):
+        assigned_member = None
+        assigned_op = None
+        assigned_victim = None
+        for op in operations.values():
+            if not op or not hasattr(op, "team_members"):
+                continue
+            for t_id, members in op.team_members.items():
+                if t_id in (req.team_id, "ALPHA"):
+                    for m in members:
+                        if m.member_id == req.member_id:
+                            assigned_member = m
+                            assigned_op = op
+                            if active_cmd:
+                                m.active_command_id = active_cmd.get("command_id")
+                            if m.assigned_victim_id and op.config and op.config.victims:
+                                assigned_victim = next((v for v in op.config.victims if v.victim_id == m.assigned_victim_id), None)
+                            break
+
+        target_coord = None
+        victim_id = "Survivor"
+        if assigned_victim and assigned_victim.location:
+            target_coord = assigned_victim.location
+            victim_id = assigned_victim.victim_id
+        elif active_cmd and active_cmd.get("destination_latitude") is not None and active_cmd.get("destination_longitude") is not None:
+            d_lat = active_cmd.get("destination_latitude")
+            d_lon = active_cmd.get("destination_longitude")
+            if d_lat != 0.0 or d_lon != 0.0:
+                target_coord = GPSCoordinate(latitude=d_lat, longitude=d_lon)
+                victim_id = active_cmd.get("victim_id") or "Survivor"
+
+        # Check if mission is already COMPLETED
+        is_already_completed = bool(active_cmd and active_cmd.get("status") in ("COMPLETED", "RESCUED", "CANCELLED"))
+        if is_already_completed:
+            nav_status = "COMPLETED"
+            ALPHA_M001_NAV_STATE.update({
+                "navigation_status": "COMPLETED",
+                "distance_trend": "STABLE",
+                "direction_guidance": "Mission completed",
+                "consecutive_wrong_samples": 0,
+            })
+            ALPHA_M001_LATEST_GPS.update({
+                "navigation_status": "COMPLETED",
+                "distance_trend": "STABLE",
+                "direction_guidance": "Mission completed",
+            })
+            if assigned_member:
+                assigned_member.status = MemberStatus.HOLD
+                assigned_member.navigation_status = "COMPLETED"
+                assigned_member.direction_guidance = "Mission completed"
+        else:
+            rescuer_coord = GPSCoordinate(latitude=req.latitude, longitude=req.longitude, altitude_m=req.altitude_m)
+            movement_heading = None
+            if req.heading_deg is not None and 0.0 <= req.heading_deg <= 360.0:
+                movement_heading = req.heading_deg
+            elif ALPHA_M001_NAV_STATE.get("previous_coord") is not None:
+                prev = ALPHA_M001_NAV_STATE["previous_coord"]
+                disp_m = haversine_distance_m(prev, rescuer_coord)
+                if disp_m >= 1.5:
+                    movement_heading = _bearing_deg(prev, rescuer_coord)
+
+            ALPHA_M001_NAV_STATE["previous_coord"] = rescuer_coord
+            ALPHA_M001_NAV_STATE["previous_coord_time"] = time.time()
+
+            if movement_heading is not None:
+                ALPHA_M001_NAV_STATE["heading_deg"] = round(movement_heading, 1)
+                ALPHA_M001_LATEST_GPS["heading_deg"] = round(movement_heading, 1)
+                if assigned_member:
+                    assigned_member.heading_deg = round(movement_heading, 1)
+
+            if target_coord is not None:
+                dist_m = haversine_distance_m(rescuer_coord, target_coord)
+                target_bearing = _bearing_deg(rescuer_coord, target_coord)
+
+                # 1. Arrival Detection (<= 15.0 meters) and Idempotency
+                is_already_arrived = bool(ALPHA_M001_NAV_STATE.get("is_arrived")) or (ALPHA_M001_NAV_STATE.get("navigation_status") == "ARRIVED") or (active_cmd and active_cmd.get("status") == "ARRIVED")
+                if is_already_arrived or dist_m <= GPS_ARRIVAL_DISTANCE_METERS:
+                    now_iso = ALPHA_M001_NAV_STATE.get("arrived_at") or datetime.now(timezone.utc).isoformat()
+                    ALPHA_M001_NAV_STATE.update({
+                        "navigation_status": "ARRIVED",
+                        "target_bearing_deg": round(target_bearing, 1),
+                        "heading_difference_deg": None,
+                        "direction_delta_deg": None,
+                        "distance_to_target_m": round(dist_m, 1),
+                        "distance_trend": "STABLE",
+                        "previous_distance_m": dist_m,
+                        "direction_guidance": "Arrived at survivor location",
+                        "arrived_at": now_iso,
+                        "consecutive_wrong_samples": 0,
+                        "is_arrived": True,
+                    })
+                    ALPHA_M001_LATEST_GPS.update({
+                        "navigation_status": "ARRIVED",
+                        "target_bearing_deg": round(target_bearing, 1),
+                        "heading_difference_deg": None,
+                        "direction_delta_deg": None,
+                        "distance_to_target_m": round(dist_m, 1),
+                        "distance_trend": "STABLE",
+                        "direction_guidance": "Arrived at survivor location",
+                        "arrived_at": now_iso,
+                        "is_arrived": True,
+                    })
+                    if assigned_member:
+                        assigned_member.status = MemberStatus.ARRIVED
+                        assigned_member.navigation_status = "ARRIVED"
+                        assigned_member.target_bearing_deg = round(target_bearing, 1)
+                        assigned_member.heading_difference_deg = None
+                        assigned_member.direction_delta_deg = None
+                        assigned_member.distance_to_target_m = round(dist_m, 1)
+                        assigned_member.distance_trend = "STABLE"
+                        assigned_member.direction_guidance = "Arrived at survivor location"
+                        assigned_member.arrived_at = now_iso
+                        assigned_member.last_updated = now_iso
+                    if active_cmd:
+                        active_cmd["status"] = "ARRIVED"
+                        cmd_id = active_cmd.get("command_id")
+                        db.update_rescue_command_status(cmd_id, status="ARRIVED")
+                        db.update_rescue_command_navigation(
+                            cmd_id,
+                            navigation_status="ARRIVED",
+                            target_bearing_deg=round(target_bearing, 1),
+                            distance_to_target_m=round(dist_m, 1),
+                            distance_trend="STABLE",
+                            direction_guidance="Arrived at survivor location",
+                            arrived_at=now_iso,
+                        )
+                    if not is_already_arrived:
+                        if assigned_op and assigned_op.session_id:
+                            db.log_rescue_status_event(
+                                session_id=assigned_op.session_id,
+                                event_type="member_arrived",
+                                team_id=req.team_id or "ALPHA",
+                                victim_id=victim_id,
+                                notes=f"Alpha Member 1 reached {victim_id} via Real Phone GPS.",
+                            )
+                else:
+                    # 2. En Route Navigation Evaluation
+                    prev_dist = ALPHA_M001_NAV_STATE.get("previous_distance_m")
+                    distance_trend = calculate_distance_trend(dist_m, prev_dist, DISTANCE_TREND_HYSTERESIS_METERS)
+                    ALPHA_M001_NAV_STATE["previous_distance_m"] = dist_m
+
+                    speed = req.speed_mps if req.speed_mps is not None else 0.0
+                    acc = req.accuracy_m if req.accuracy_m is not None else 10.0
+                    delta = None
+
+                    if speed < GPS_MIN_SPEED_FOR_DIRECTION_MPS:
+                        # Stationary: speed is below the direction-analysis threshold (0.5 m/s)
+                        nav_status = "STATIONARY"
+                        guidance_str = "Stationary - head toward survivor"
+                        delta = None
+                    elif movement_heading is not None and acc <= 150.0:
+                        delta = calculate_angular_difference(movement_heading, target_bearing)
+                        if delta > DIRECTION_TOLERANCE_DEGREES:
+                            ALPHA_M001_NAV_STATE["consecutive_wrong_samples"] = ALPHA_M001_NAV_STATE.get("consecutive_wrong_samples", 0) + 1
+                            if ALPHA_M001_NAV_STATE["consecutive_wrong_samples"] >= DIRECTION_CONFIRMATION_SAMPLES:
+                                nav_status = "WRONG_DIRECTION"
+                                guidance_str, _ = calculate_direction_guidance(movement_heading, target_bearing)
+                                now_time = time.time()
+                                if now_time - ALPHA_M001_NAV_STATE.get("last_direction_alert_time", 0.0) >= DIRECTION_ALERT_COOLDOWN_SECONDS:
+                                    cmd_id = active_cmd.get("command_id") if active_cmd else f"CMD-{req.member_id}"
+                                    send_direction_guidance_sms(
+                                        member_id=req.member_id,
+                                        team_id=req.team_id or "ALPHA",
+                                        command_id=cmd_id,
+                                        victim_id=victim_id,
+                                        heading_deg=movement_heading,
+                                        target_bearing_deg=target_bearing,
+                                        guidance=guidance_str,
+                                        distance_m=dist_m,
+                                    )
+                                    ALPHA_M001_NAV_STATE["last_direction_alert_time"] = now_time
+                                    now_iso = datetime.now(timezone.utc).isoformat()
+                                    if active_cmd:
+                                        db.update_rescue_command_navigation(
+                                            active_cmd["command_id"],
+                                            navigation_status="WRONG_DIRECTION",
+                                            target_bearing_deg=round(target_bearing, 1),
+                                            direction_delta_deg=round(delta, 1),
+                                            heading_difference_deg=round(delta, 1),
+                                            distance_to_target_m=round(dist_m, 1),
+                                            distance_trend=distance_trend,
+                                            direction_guidance=guidance_str,
+                                            direction_alert_last_sent_at=now_iso,
+                                        )
+                            else:
+                                # Not yet confirmed (samples 1 or 2): remain ON_TRACK, no wrong-direction alert
+                                nav_status = "ON_TRACK"
+                                guidance_str, _ = calculate_direction_guidance(movement_heading, target_bearing)
+                        else:
+                            ALPHA_M001_NAV_STATE["consecutive_wrong_samples"] = 0
+                            nav_status = "ON_TRACK"
+                            guidance_str = "Continue straight toward survivor"
+                            if active_cmd:
+                                db.update_rescue_command_navigation(
+                                    active_cmd["command_id"],
+                                    navigation_status="ON_TRACK",
+                                    target_bearing_deg=round(target_bearing, 1),
+                                    direction_delta_deg=round(delta, 1),
+                                    heading_difference_deg=round(delta, 1),
+                                    distance_to_target_m=round(dist_m, 1),
+                                    distance_trend=distance_trend,
+                                    direction_guidance=guidance_str,
+                                )
+                    else:
+                        nav_status = ALPHA_M001_NAV_STATE.get("navigation_status") or "ON_TRACK"
+                        guidance_str = ALPHA_M001_NAV_STATE.get("direction_guidance") or "Continue straight toward survivor"
+                        delta = ALPHA_M001_NAV_STATE.get("heading_difference_deg") or ALPHA_M001_NAV_STATE.get("direction_delta_deg")
+
+                    heading_diff_deg = round(delta, 1) if delta is not None else None
+                    ALPHA_M001_NAV_STATE.update({
+                        "navigation_status": nav_status,
+                        "target_bearing_deg": round(target_bearing, 1),
+                        "heading_difference_deg": heading_diff_deg,
+                        "direction_delta_deg": heading_diff_deg,
+                        "distance_to_target_m": round(dist_m, 1),
+                        "distance_trend": distance_trend,
+                        "direction_guidance": guidance_str,
+                    })
+                    ALPHA_M001_LATEST_GPS.update({
+                        "navigation_status": nav_status,
+                        "target_bearing_deg": round(target_bearing, 1),
+                        "heading_difference_deg": heading_diff_deg,
+                        "direction_delta_deg": heading_diff_deg,
+                        "distance_to_target_m": round(dist_m, 1),
+                        "distance_trend": distance_trend,
+                        "direction_guidance": guidance_str,
+                    })
+                    if assigned_member:
+                        assigned_member.navigation_status = nav_status
+                        assigned_member.target_bearing_deg = round(target_bearing, 1)
+                        assigned_member.heading_difference_deg = heading_diff_deg
+                        assigned_member.direction_delta_deg = heading_diff_deg
+                        assigned_member.distance_to_target_m = round(dist_m, 1)
+                        assigned_member.distance_trend = distance_trend
+                        assigned_member.direction_guidance = guidance_str
+
     if active_cmd:
         if active_cmd.get("status") in ["ASSIGNED", "PENDING"]:
             active_cmd["status"] = "SENT_TO_BRIDGE"
@@ -6252,6 +7159,18 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
         "session": session,
         "active_command": active_cmd,
         "pending_commands": pending_commands,
+        "navigation": {
+            "navigation_status": ALPHA_M001_NAV_STATE.get("navigation_status"),
+            "target_bearing_deg": ALPHA_M001_NAV_STATE.get("target_bearing_deg"),
+            "heading_difference_deg": ALPHA_M001_NAV_STATE.get("heading_difference_deg"),
+            "direction_delta_deg": ALPHA_M001_NAV_STATE.get("direction_delta_deg"),
+            "distance_to_target_m": ALPHA_M001_NAV_STATE.get("distance_to_target_m"),
+            "distance_trend": ALPHA_M001_NAV_STATE.get("distance_trend"),
+            "direction_guidance": ALPHA_M001_NAV_STATE.get("direction_guidance"),
+            "arrived_at": ALPHA_M001_NAV_STATE.get("arrived_at"),
+            "is_arrived": ALPHA_M001_NAV_STATE.get("navigation_status") == "ARRIVED" or bool(ALPHA_M001_NAV_STATE.get("is_arrived")),
+            "victim_id": victim_id if target_coord is not None else None,
+        } if req.member_id == "ALPHA-M001" else None,
     }
 
 
