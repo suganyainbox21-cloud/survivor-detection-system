@@ -33,10 +33,9 @@ Tests covered (Section 17):
 26. Commander marker resumes after fresh GPS
 27. notification idempotency
 28. SMSGate remains the only SMS path
-29. Twilio WhatsApp remains independent
-30. watch flow remains untouched
-31. database restart/recovery behavior where practical
-32. backward API compatibility
+29. watch flow remains untouched
+30. database restart/recovery behavior where practical
+31. backward API compatibility
 """
 
 import os
@@ -89,10 +88,8 @@ def _setup_active_operation(started_client, target_index=0):
     victim_id = vic["victim_id"]
 
     with patch.object(api_mod, "send_direction_guidance_sms") as mock_sms, \
-         patch("backend.notification_dispatch.dispatch_smsgate_sms") as mock_smsgate, \
-         patch("backend.notification_dispatch.dispatch_whatsapp_channel") as mock_wa:
+         patch("backend.notification_dispatch.dispatch_smsgate_sms") as mock_smsgate:
         mock_smsgate.return_value = {"status": "SUCCESS", "message_id": "MOCK-SMS"}
-        mock_wa.return_value = {"status": "SENT", "message_id": "MOCK-WA"}
         r = started_client.post("/commander/assign", json={
             "member_id": "ALPHA-M001",
             "victim_id": victim_id
@@ -150,8 +147,7 @@ def test_02_duplicate_acceptance(started_client):
     count_before = len(db.list_rescue_commands(member_id="ALPHA-M001"))
 
     # Repeated acceptance calls
-    with patch("backend.notification_dispatch.dispatch_smsgate_sms") as mock_smsgate, \
-         patch("backend.notification_dispatch.dispatch_whatsapp_channel") as mock_wa:
+    with patch("backend.notification_dispatch.dispatch_smsgate_sms") as mock_smsgate:
         for _ in range(3):
             r = started_client.post(f"/api/wearable/commands/{cmd_id}/status", json={"status": "USER_ACCEPTED"})
             assert r.status_code == 200
@@ -159,9 +155,8 @@ def test_02_duplicate_acceptance(started_client):
             r_acc = started_client.post(f"/api/wearable/notifications/{cmd_id}/accept")
             assert r_acc.status_code == 200
 
-        # Must not have sent any new SMS or WhatsApp
+        # Must not have sent any new SMS
         mock_smsgate.assert_not_called()
-        mock_wa.assert_not_called()
 
     count_after = len(db.list_rescue_commands(member_id="ALPHA-M001"))
     assert count_after == count_before, "Duplicate acceptance must not create duplicate rescue commands"
@@ -178,17 +173,15 @@ def test_03_duplicate_assignment_protection(started_client):
 
     cmds_before = db.list_rescue_commands(member_id="ALPHA-M001")
 
-    with patch("backend.notification_dispatch.dispatch_smsgate_sms") as mock_smsgate, \
-         patch("backend.notification_dispatch.dispatch_whatsapp_channel") as mock_wa:
+    with patch("backend.notification_dispatch.dispatch_smsgate_sms") as mock_smsgate:
         # Assign same victim again
         r = started_client.post("/commander/assign", json={
             "member_id": "ALPHA-M001",
             "victim_id": vic["victim_id"]
         })
         assert r.status_code == 200
-        # No new SMS/WhatsApp dispatches
+        # No new SMS dispatches
         mock_smsgate.assert_not_called()
-        mock_wa.assert_not_called()
 
     cmds_after = db.list_rescue_commands(member_id="ALPHA-M001")
     assert len(cmds_after) == len(cmds_before), "Repeated assignment must not create duplicate commands"
@@ -713,8 +706,7 @@ def test_20_old_mission_state_cannot_affect_new_mission(started_client):
     overview = started_client.get("/commander/overview").json()
     vic2 = overview["victims"][1]
     with patch.object(api_mod, "send_direction_guidance_sms"), \
-         patch("backend.notification_dispatch.dispatch_smsgate_sms"), \
-         patch("backend.notification_dispatch.dispatch_whatsapp_channel"):
+         patch("backend.notification_dispatch.dispatch_smsgate_sms"):
         r = started_client.post("/commander/assign", json={
             "member_id": "ALPHA-M001",
             "victim_id": vic2["victim_id"]
@@ -895,37 +887,11 @@ def test_28_smsgate_remains_the_only_sms_path():
 
 
 # ==============================================================================
-# 29. Twilio WhatsApp Remains Independent
+# 29. Watch Flow Remains Untouched
 # ==============================================================================
 
-def test_29_twilio_whatsapp_remains_independent():
-    """29. Twilio WhatsApp dispatch functions independently without coupling to SMSGate."""
-    with patch("backend.notification_dispatch.dispatch_whatsapp_channel") as mock_wa:
-        mock_wa.return_value = {"status": "SENT", "message_id": "WA-STAGE7", "provider": "TWILIO"}
-        try:
-            from backend.notification_dispatch import dispatch_rescue_command_notifications
-        except ImportError:
-            from notification_dispatch import dispatch_rescue_command_notifications
-
-        res = dispatch_rescue_command_notifications(
-            command_id="CMD-TEST-WA",
-            team_id="ALPHA",
-            member_id="ALPHA-M001",
-            victim_id="V2",
-            destination_label="Victim 2",
-            destination_latitude=32.37378,
-            destination_longitude=77.24935,
-        )
-        assert "whatsapp" in res
-        mock_wa.assert_called_once()
-
-
-# ==============================================================================
-# 30. Watch Flow Remains Untouched
-# ==============================================================================
-
-def test_30_watch_flow_remains_untouched(started_client):
-    """30. Physical Wave Call Plus watch notification and ACK flow remain intact."""
+def test_29_watch_flow_remains_untouched(started_client):
+    """29. Physical Wave Call Plus watch notification and ACK flow remain intact."""
     vic, cmd = _setup_active_operation(started_client)
     cmd_id = cmd["command_id"]
 

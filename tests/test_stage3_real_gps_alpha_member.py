@@ -21,9 +21,8 @@ N. Invalid/poor GPS readings do not create fabricated coordinates.
 O. Existing Commander assignment flow works correctly.
 P. Existing Mission Acceptance flow works correctly.
 Q. Existing SMSGate provider isolation remains intact.
-R. Existing WhatsApp channel isolation remains intact.
-S. Physical watch ACK behavior remains strictly uncoupled from phone GPS.
-T. Confirmation that backend/wearable_gateway.py is unmodified.
+R. Physical watch ACK behavior remains strictly uncoupled from phone GPS.
+S. Confirmation that backend/wearable_gateway.py is unmodified.
 """
 
 import time

@@ -3297,6 +3297,10 @@ def commander_assign_job(req: AssignCommanderJobRequest, operation_id: Optional[
         p_rec = db.get_personnel(member.personnel_id)
     elif not member:
         p_rec = db.get_personnel(req.member_id)
+        if not p_rec:
+            contact = db.resolve_member_contact_info(req.member_id)
+            if contact and contact.get("personnel_id"):
+                p_rec = db.get_personnel(contact["personnel_id"])
 
     if not member and not p_rec:
         raise HTTPException(status_code=404, detail=f"Unknown staff member '{req.member_id}'")
@@ -3318,9 +3322,9 @@ def commander_assign_job(req: AssignCommanderJobRequest, operation_id: Optional[
 
     assignment_id = f"ASN-{uuid.uuid4().hex[:6].upper()}"
     person_id_from_rec = p_rec.get("person_id", req.member_id) if isinstance(p_rec, dict) else req.member_id
-    member_id_val = member.member_id if member else person_id_from_rec
+    member_id_val = member.member_id if member else req.member_id
     personnel_id_val = member.personnel_id if (member and member.personnel_id) else person_id_from_rec
-    team_id_val = member.team_id if member else "COMMAND"
+    team_id_val = member.team_id if member else ("ALPHA" if "ALPHA" in req.member_id.upper() else "BRAVO" if "BRAVO" in req.member_id.upper() else "COMMAND")
 
     assignment = db.create_job_assignment(
         assignment_id=assignment_id,
@@ -3348,9 +3352,32 @@ def commander_assign_job(req: AssignCommanderJobRequest, operation_id: Optional[
             notes=f"Commander assigned {member.callsign if member else personnel_id_val} to Job {req.job_id} ({job['job_name']}).",
         )
 
+    # Isolated Multi-Channel Notification Dispatch (SMSGate SMS)
+    try:
+        try:
+            from notification_dispatch import dispatch_job_assignment_notifications
+        except ImportError:
+            from backend.notification_dispatch import dispatch_job_assignment_notifications
+
+        dispatch_job_assignment_notifications(
+            assignment_id=assignment_id,
+            job_id=req.job_id,
+            job_name=job.get("job_name", req.job_id),
+            team_id=team_id_val,
+            member_id=member_id_val,
+            scenario_id=job.get("scenario_id", ""),
+            location=job.get("location", ""),
+            priority=job.get("priority", "HIGH"),
+            notes=req.notes,
+            instructions=job.get("description") or req.notes,
+        )
+    except Exception as notif_ex:
+        logger.warning(f"Work assignment SMS notification dispatch non-blocking exception: {notif_ex}")
+
     return {
         "assigned": True,
         "status": "ASSIGNED",
+        "assignment_id": assignment_id,
         "assignment": assignment,
         "job": job,
         "member": member.to_dict() if member else None,
@@ -3587,7 +3614,7 @@ def commander_assign(req: AssignMemberRequest, operation_id: Optional[str] = Non
             "watch_name": hw_meta.get("bluetooth_name", "CALLPLUS_7F1B"),
         })
 
-        # Parallel Multi-Channel Notification Dispatch (SMS + WhatsApp) from the SAME Rescue Command
+        # Notification Dispatch (SMSGate SMS) from the SAME Rescue Command
         try:
             try:
                 from notification_dispatch import dispatch_rescue_command_notifications
@@ -7154,10 +7181,26 @@ def bridge_heartbeat_endpoint(req: BridgeSyncRequest):
         team_id=req.team_id, member_id=req.member_id, status="ASSIGNED", limit=5
     )
 
+    active_job = None
+    if req.member_id:
+        active_job = db.get_active_job_assignment_for_member(req.member_id)
+        if active_job:
+            if "title" not in active_job or not active_job["title"]:
+                active_job["title"] = active_job.get("job_name") or active_job.get("job_id") or "Work Assignment"
+            if "sector" not in active_job or not active_job["sector"]:
+                active_job["sector"] = active_job.get("job_location") or active_job.get("location") or ""
+            if "priority" not in active_job or not active_job["priority"]:
+                active_job["priority"] = active_job.get("job_priority") or "HIGH"
+            if "description" not in active_job or not active_job["description"]:
+                active_job["description"] = active_job.get("job_description") or ""
+            if "job_type" not in active_job or not active_job["job_type"]:
+                active_job["job_type"] = "GENERAL"
+
     return {
         "status": "success",
         "session": session,
         "active_command": active_cmd,
+        "active_job_assignment": active_job,
         "pending_commands": pending_commands,
         "navigation": {
             "navigation_status": ALPHA_M001_NAV_STATE.get("navigation_status"),

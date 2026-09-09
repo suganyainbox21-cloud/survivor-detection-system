@@ -2,7 +2,7 @@
  * notification.js
  * ----------------
  * Dedicated Frontend Controller for RidgeWatch Notification Center.
- * Handles live multi-channel monitoring: SMS, WhatsApp, and Watch Delivery.
+ * Handles live notification monitoring: SMS and Watch Delivery.
  */
 
 (function () {
@@ -20,7 +20,6 @@
   const el = {
     totalCount: document.getElementById("kpiTotalCount"),
     smsCount: document.getElementById("kpiSmsCount"),
-    waCount: document.getElementById("kpiWhatsAppCount"),
     failedCount: document.getElementById("kpiFailedCount"),
     tableBody: document.getElementById("notifTableBody"),
     searchInput: document.getElementById("notifSearchInput"),
@@ -48,8 +47,6 @@
     dAction: document.getElementById("drawerAction"),
     dSmsBadge: document.getElementById("drawerSmsBadge"),
     dSmsSub: document.getElementById("drawerSmsSub"),
-    dWaBadge: document.getElementById("drawerWaBadge"),
-    dWaSub: document.getElementById("drawerWaSub"),
     dWatchBadge: document.getElementById("drawerWatchBadge"),
     dWatchSub: document.getElementById("drawerWatchSub"),
   };
@@ -98,14 +95,6 @@
     if (channel === "sms") {
       if (s === "SENT") return `<span class="badge-channel badge-sent">🟢 SENT</span>`;
       if (s === "FAILED") return `<span class="badge-channel badge-failed">🔴 FAILED</span>`;
-      return `<span class="badge-channel badge-queued">🟡 QUEUED</span>`;
-    }
-
-    if (channel === "whatsapp") {
-      if (s === "SENT") return `<span class="badge-channel badge-sent">🟢 SENT</span>`;
-      if (s === "FAILED") return `<span class="badge-channel badge-failed">🔴 FAILED</span>`;
-      if (s.includes("MOCK") || s.includes("NOT REAL")) return `<span class="badge-channel badge-mock">⚪ MOCK / NOT REAL</span>`;
-      if (s.includes("CONFIG") || s.includes("ERROR")) return `<span class="badge-channel badge-config-error">⚠️ CONFIG ERROR</span>`;
       return `<span class="badge-channel badge-queued">🟡 QUEUED</span>`;
     }
 
@@ -163,21 +152,16 @@
   function updateKpis() {
     const total = notificationsList.length;
     let smsSent = 0;
-    let waSent = 0;
     let failedCount = 0;
 
     notificationsList.forEach((n) => {
       const sms = (n.sms_status || "").toUpperCase();
-      const wa = (n.whatsapp_status || "").toUpperCase();
-
       if (sms === "SENT") smsSent++;
-      if (wa === "SENT") waSent++;
-      if (sms === "FAILED" || wa === "FAILED" || wa.includes("ERROR")) failedCount++;
+      if (sms === "FAILED" || (n.sms_error && sms !== "SENT")) failedCount++;
     });
 
     if (el.totalCount) el.totalCount.textContent = total;
     if (el.smsCount) el.smsCount.textContent = smsSent;
-    if (el.waCount) el.waCount.textContent = waSent;
     if (el.failedCount) el.failedCount.textContent = failedCount;
   }
 
@@ -188,12 +172,9 @@
     return notificationsList.filter((n) => {
       // Filter tab
       if (activeFilter === "sms_sent" && (n.sms_status || "").toUpperCase() !== "SENT") return false;
-      if (activeFilter === "wa_sent" && (n.whatsapp_status || "").toUpperCase() !== "SENT") return false;
-      if (activeFilter === "mock" && !(n.whatsapp_status || "").toUpperCase().includes("MOCK")) return false;
       if (activeFilter === "failed") {
-        const smsF = (n.sms_status || "").toUpperCase() === "FAILED";
-        const waF = (n.whatsapp_status || "").toUpperCase().includes("FAIL") || (n.whatsapp_status || "").toUpperCase().includes("ERROR");
-        if (!smsF && !waF) return false;
+        const smsF = (n.sms_status || "").toUpperCase() === "FAILED" || (n.sms_error && (n.sms_status || "").toUpperCase() !== "SENT");
+        if (!smsF) return false;
       }
 
       // Search term
@@ -221,7 +202,7 @@
     if (items.length === 0) {
       el.tableBody.innerHTML = `
         <tr>
-          <td colspan="10" style="text-align:center; padding: 36px; color: var(--ink-faint);">
+          <td colspan="9" style="text-align:center; padding: 36px; color: var(--ink-faint);">
             No rescue command notifications found.
           </td>
         </tr>
@@ -256,9 +237,6 @@
           </td>
           <td>
             ${getChannelBadge("sms", n.sms_status)}
-          </td>
-          <td>
-            ${getChannelBadge("whatsapp", n.whatsapp_status)}
           </td>
           <td>
             ${getChannelBadge("watch", n.watch_delivery_status)}
@@ -330,21 +308,6 @@
         el.dSmsSub.textContent = "SMS queued for delivery";
       } else {
         el.dSmsSub.textContent = "Emergency Carrier SMS Alert";
-      }
-    }
-
-    if (el.dWaBadge) el.dWaBadge.outerHTML = getChannelBadge("whatsapp", item.whatsapp_status);
-    el.dWaBadge = document.getElementById("drawerWaBadge");
-    if (el.dWaSub) {
-      const waStatus = (item.whatsapp_status || "").toUpperCase();
-      if (waStatus.includes("MOCK")) {
-        el.dWaSub.textContent = "Provider = MOCK. Real WhatsApp API is not active.";
-      } else if (waStatus.includes("ERROR")) {
-        el.dWaSub.textContent = item.whatsapp_error || "Configuration error on provider credentials.";
-      } else if (waStatus === "SENT") {
-        el.dWaSub.textContent = `Provider Message ID: ${item.whatsapp_message_id || "WA-ACCEPTED"}`;
-      } else {
-        el.dWaSub.textContent = item.whatsapp_error || "Independent channel status.";
       }
     }
 

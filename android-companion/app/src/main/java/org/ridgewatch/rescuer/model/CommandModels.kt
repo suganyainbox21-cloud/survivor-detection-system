@@ -122,12 +122,79 @@ data class NavigationTelemetry(
 ) : Serializable
 
 /**
+ * Staff Work/Job Assignment received from RIDGEWATCH backend.
+ */
+data class JobAssignment(
+    val assignmentId: String,
+    val jobId: String,
+    val jobName: String,
+    val memberId: String,
+    val teamId: String,
+    val scenarioId: String? = null,
+    val location: String? = null,
+    val priority: String = "HIGH",
+    val description: String? = null,
+    val resultNotes: String? = null,
+    val progressPct: Int = 0,
+    val status: String = "ASSIGNED",
+    val assignedAt: String? = null,
+    val title: String = "📋 Work Assignment",
+    val body: String = "You have been assigned a new task."
+) : Serializable {
+    companion object {
+        fun fromJson(json: JSONObject): JobAssignment {
+            val aId = json.optString("assignment_id", "ASN-UNKNOWN")
+            val jId = json.optString("job_id", "")
+            val jName = json.optString("job_name", if (jId.isNotBlank()) "Job $jId" else "Work Assignment")
+            val loc = if (json.has("location") && !json.isNull("location")) {
+                json.optString("location")
+            } else if (json.has("job_location") && !json.isNull("job_location")) {
+                json.optString("job_location")
+            } else "Assigned Sector"
+
+            val desc = if (json.has("description") && !json.isNull("description")) {
+                json.optString("description")
+            } else if (json.has("job_description") && !json.isNull("job_description")) {
+                json.optString("job_description")
+            } else ""
+
+            val prio = if (json.has("priority") && !json.isNull("priority")) {
+                json.optString("priority")
+            } else if (json.has("job_priority") && !json.isNull("job_priority")) {
+                json.optString("job_priority")
+            } else "HIGH"
+
+            val stat = json.optString("status", "ASSIGNED")
+
+            return JobAssignment(
+                assignmentId = aId,
+                jobId = jId,
+                jobName = jName,
+                memberId = json.optString("member_id", "ALPHA-M001"),
+                teamId = json.optString("team_id", "ALPHA"),
+                scenarioId = json.optString("scenario_id").takeIf { it.isNotBlank() },
+                location = loc.takeIf { it.isNotBlank() },
+                priority = prio,
+                description = desc.takeIf { it.isNotBlank() },
+                resultNotes = json.optString("result_notes").takeIf { it.isNotBlank() },
+                progressPct = json.optInt("progress_pct", 0),
+                status = stat,
+                assignedAt = json.optString("assigned_at").takeIf { it.isNotBlank() },
+                title = "📋 WORK ASSIGNMENT: $jName",
+                body = "Task: $jName\nLocation: $loc\nStatus: $stat"
+            )
+        }
+    }
+}
+
+/**
  * Rescuer Bridge Heartbeat Sync Response.
  */
 data class BridgeSyncResponse(
     val status: String,
     val sessionId: String,
     val activeCommand: RescueCommand?,
+    val activeJobAssignment: JobAssignment? = null,
     val serverTime: String? = null,
     val navigation: NavigationTelemetry? = null,
     val missionStatus: String? = null
@@ -148,3 +215,4 @@ data class CommandStatusReport(
         return json.toString()
     }
 }
+

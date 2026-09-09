@@ -41,8 +41,7 @@ Tests covered (Section 23):
 33. Existing Stage 4 tests compatibility.
 34. Existing Stage 5 tests compatibility.
 35. SMSGate isolation (mocked, no real SMS).
-36. WhatsApp independence preserved.
-37. Watch BLE/GATT preserved and backend/wearable_gateway.py untouched.
+36. Watch BLE/GATT preserved and backend/wearable_gateway.py untouched.
 """
 
 import os

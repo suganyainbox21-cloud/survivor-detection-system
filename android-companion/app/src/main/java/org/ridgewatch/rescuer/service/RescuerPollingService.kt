@@ -40,6 +40,7 @@ class RescuerPollingService : Service() {
         const val TAG = "RescuerService"
         const val PREFS_NAME = "ridgewatch_companion_prefs"
         const val KEY_POSTED_COMMANDS = "posted_command_ids"
+        const val KEY_POSTED_JOBS = "posted_job_assignment_ids"
         const val KEY_SMS_POSTED_COMMANDS = "sms_posted_command_ids"
         const val KEY_BACKEND_URL = "backend_url"
         const val KEY_TEAM_ID = "team_id"
@@ -98,6 +99,15 @@ class RescuerPollingService : Service() {
             }
         }
 
+        fun acceptWorkAssignment(assignmentId: String) {
+            instance?.acceptWorkAssignment(assignmentId) ?: run {
+                _serviceState.value = _serviceState.value.copy(
+                    isJobAccepted = true,
+                    lastJobAssignment = _serviceState.value.lastJobAssignment?.copy(status = "ACCEPTED")
+                )
+            }
+        }
+
         fun notifyLocationPermissionResult(granted: Boolean) {
             instance?.onLocationPermissionResult(granted) ?: run {
                 if (!granted) {
@@ -113,6 +123,8 @@ class RescuerPollingService : Service() {
         val lastSyncTimestamp: Long = 0,
         val lastCommand: RescueCommand? = null,
         val isMissionAccepted: Boolean = false,
+        val lastJobAssignment: org.ridgewatch.rescuer.model.JobAssignment? = null,
+        val isJobAccepted: Boolean = false,
         val backendUrl: String = DEFAULT_BACKEND_URL,
         val teamId: String = DEFAULT_TEAM_ID,
         val memberId: String = DEFAULT_MEMBER_ID,
@@ -279,13 +291,45 @@ class RescuerPollingService : Service() {
     }
 
     /**
+     * Rescuer accepts the work assignment on the phone.
+     * Transitions status to ACCEPTED and activates Real GPS for Alpha Member 1.
+     */
+    fun acceptWorkAssignment(assignmentId: String) {
+        serviceScope.launch {
+            Log.i(TAG, "[WORK_ACCEPTANCE] Accepting job assignment_id=$assignmentId")
+            try {
+                apiClient.reportJobStatus(assignmentId, "ACCEPTED", progressPct = 0, notes = "Accepted by field rescuer")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to report ACCEPTED job status: ${e.message}")
+            }
+
+            _serviceState.value = _serviceState.value.copy(
+                isJobAccepted = true,
+                lastJobAssignment = _serviceState.value.lastJobAssignment?.copy(status = "ACCEPTED")
+            )
+
+            val currentMember = prefs.getString(KEY_MEMBER_ID, DEFAULT_MEMBER_ID) ?: DEFAULT_MEMBER_ID
+            if (currentMember == "ALPHA-M001") {
+                if (locationTracker.hasLocationPermission()) {
+                    promoteForegroundServiceToLocation()
+                    locationTracker.startTracking()
+                } else {
+                    _serviceState.value = _serviceState.value.copy(gpsStatus = "WAITING_FOR_PERMISSION")
+                }
+            } else {
+                Log.i(TAG, "[REAL_GPS] Member $currentMember remains simulation-only for job.")
+            }
+        }
+    }
+
+    /**
      * Handles runtime location permission result callback.
      */
     fun onLocationPermissionResult(granted: Boolean) {
         val currentMember = prefs.getString(KEY_MEMBER_ID, DEFAULT_MEMBER_ID) ?: DEFAULT_MEMBER_ID
         if (granted) {
             Log.i(TAG, "[REAL_GPS] Location permission granted")
-            if (currentMember == "ALPHA-M001" && _serviceState.value.isMissionAccepted) {
+            if (currentMember == "ALPHA-M001" && (_serviceState.value.isMissionAccepted || _serviceState.value.isJobAccepted)) {
                 promoteForegroundServiceToLocation()
                 locationTracker.startTracking()
             }
@@ -463,6 +507,11 @@ class RescuerPollingService : Service() {
                     resp?.activeCommand?.let { cmd ->
                         handleIncomingCommand(cmd)
                     }
+
+                    // Handle incoming work assignment
+                    resp?.activeJobAssignment?.let { job ->
+                        handleIncomingJobAssignment(job)
+                    }
                 } else {
                     val err = result.exceptionOrNull()?.message ?: "Connection error"
                     Log.w(TAG, "[ANDROID_COMPANION] Backend disconnected: $err")
@@ -582,5 +631,57 @@ class RescuerPollingService : Service() {
         val current = getSmsPostedCommandIds().toMutableSet()
         current.add(commandId)
         prefs.edit().putStringSet(KEY_SMS_POSTED_COMMANDS, current).apply()
+    }
+
+    /**
+     * Processes incoming work/job assignment.
+     */
+    private suspend fun handleIncomingJobAssignment(job: org.ridgewatch.rescuer.model.JobAssignment) {
+        val postedSet = getPostedJobIds()
+        val currentMember = prefs.getString(KEY_MEMBER_ID, DEFAULT_MEMBER_ID) ?: DEFAULT_MEMBER_ID
+
+        val jobStatusUpper = job.status.uppercase()
+        if (jobStatusUpper in listOf("ACCEPTED", "IN_PROGRESS") && !_serviceState.value.isJobAccepted) {
+            _serviceState.value = _serviceState.value.copy(
+                isJobAccepted = true,
+                lastJobAssignment = job
+            )
+            if (currentMember == "ALPHA-M001" && locationTracker.hasLocationPermission()) {
+                promoteForegroundServiceToLocation()
+                locationTracker.startTracking()
+            }
+        } else if (jobStatusUpper in listOf("COMPLETED", "FAILED", "CANCELLED") && _serviceState.value.isJobAccepted) {
+            _serviceState.value = _serviceState.value.copy(
+                isJobAccepted = false,
+                lastJobAssignment = job
+            )
+            if (!_serviceState.value.isMissionAccepted) {
+                locationTracker.stopTracking()
+            }
+        } else {
+            _serviceState.value = _serviceState.value.copy(
+                lastJobAssignment = job
+            )
+        }
+
+        // Deduplicated Notification Flow
+        if (!postedSet.contains(job.assignmentId)) {
+            Log.i(TAG, "[ANDROID_COMPANION] JOB_ASSIGNMENT_RECEIVED assignment_id=${job.assignmentId}")
+            val notifResult = notificationManager.postJobNotification(job)
+            if (notifResult is EmergencyNotificationManager.NotificationResult.Success) {
+                markJobPosted(job.assignmentId)
+            }
+        }
+    }
+
+    private fun getPostedJobIds(): Set<String> {
+        val raw = prefs.getStringSet(KEY_POSTED_JOBS, emptySet()) ?: emptySet()
+        return raw.toSet()
+    }
+
+    private fun markJobPosted(assignmentId: String) {
+        val current = getPostedJobIds().toMutableSet()
+        current.add(assignmentId)
+        prefs.edit().putStringSet(KEY_POSTED_JOBS, current).apply()
     }
 }

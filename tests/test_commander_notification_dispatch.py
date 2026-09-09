@@ -10,8 +10,8 @@ Verifies:
 4. No duplicate rescue command is created in the database.
 5. Alpha Member 1 mobile resolves to 9363879303 / +919363879303 from backend registry.
 6. Masked recipient format (+91 93638****03) is returned and full number is protected.
-7. Independent channel statuses (SMS, WhatsApp, Watch) are verified.
-8. WhatsApp / SMS never forge WATCH_ACKNOWLEDGED.
+7. Channel statuses (SMS, Watch) are verified.
+8. SMS dispatch never forges WATCH_ACKNOWLEDGED.
 9. GET /notifications and GET /api/notifications return truthful persisted records.
 """
 
@@ -44,7 +44,6 @@ def test_notification_frontend_page_and_sidebar():
     assert "notifDrawer" in content
     assert "kpiTotalCount" in content
     assert "kpiSmsCount" in content
-    assert "kpiWhatsAppCount" in content
 
 
 def test_commander_assign_single_source_event(started_client):
@@ -118,7 +117,6 @@ def test_notification_endpoints_and_channel_independence(started_client):
     latest = data["notifications"][0]
     assert "rescue_command_id" in latest
     assert "sms_status" in latest
-    assert "whatsapp_status" in latest
     assert "watch_delivery_status" in latest
     assert "phone_number_masked" in latest
     assert "****" in latest["phone_number_masked"]
@@ -204,9 +202,8 @@ def test_commander_assign_automatically_appears_in_notification_and_bridge(start
     assert matching_notif["phone_number"] == "+919363879303"
     assert matching_notif["phone_number_masked"] == "+91 93638****03"
 
-    # 7. Verify Channel Independence & Truthful Statuses
+    # 7. Verify SMS Status
     assert matching_notif["sms_status"] in ("SENT", "QUEUED")
-    assert matching_notif["whatsapp_status"] in ("SENT", "QUEUED", "MOCK / NOT REAL")
 
     # 8. Verify Watch ACK is strictly untouched (never forged)
     assert matching_notif["watch_ack_status"] != "WATCH_ACKNOWLEDGED"

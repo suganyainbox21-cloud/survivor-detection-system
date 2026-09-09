@@ -37,7 +37,7 @@
 2. Note the exact timestamp (down to the second).
 3. Execute the target actions in sequence with a 10-second gap between each:
    - **Action A: Find My Watch** (Triggers watch screen and vibration motor).
-   - **Action B: Notification Test** (Send a test SMS / WhatsApp notification to trigger watch alert banner).
+   - **Action B: Notification Test** (Send a test SMS notification to trigger watch alert banner).
    - **Action C: Sync Data** (Trigger pull-to-refresh sync for steps/heart rate).
 4. Record the exact action and time (e.g., `14:22:15 - Tapped Find Watch in boAt Crest`).
 

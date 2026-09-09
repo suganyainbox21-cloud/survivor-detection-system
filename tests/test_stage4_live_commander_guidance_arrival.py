@@ -31,8 +31,7 @@ Covers:
 24. Fresh GPS resumes tracking.
 25. No duplicate rescue commands are created.
 26. No duplicate watch ACK is created.
-27. Existing WhatsApp behavior remains isolated.
-28. Existing watch behavior remains untouched (backend/wearable_gateway.py).
+27. Existing watch behavior remains untouched (backend/wearable_gateway.py).
 """
 
 import os
@@ -622,14 +621,13 @@ def test_22_to_24_stale_gps_stops_direction_evaluation_and_resumes_fresh(started
     assert alpha1_fresh["gps_status"] == "TRACKING"
 
 
-def test_25_to_28_no_duplicate_commands_no_fake_acks_wearable_gateway_untouched(started_client):
+def test_25_to_27_no_duplicate_commands_no_fake_acks_wearable_gateway_untouched(started_client):
     """
     25. No duplicate rescue commands are created.
     26. No duplicate watch ACK is created.
-    27. Existing WhatsApp behavior remains isolated.
-    28. Existing watch behavior remains untouched (backend/wearable_gateway.py).
+    27. Existing watch behavior remains untouched (backend/wearable_gateway.py).
     """
-    # 28. Confirm wearable_gateway.py was NOT modified
+    # 27. Confirm wearable_gateway.py was NOT modified
     with open("backend/wearable_gateway.py", "r", encoding="utf-8") as f:
         content = f.read()
     assert "class WaveCallPlusAdapter" in content

@@ -60,6 +60,10 @@ class RidgeWatchApiClient(private var baseUrl: String) {
                     RescueCommand.fromJson(jsonObj.getJSONObject("active_command"))
                 } else null
 
+                val activeJob = if (jsonObj.has("active_job_assignment") && !jsonObj.isNull("active_job_assignment")) {
+                    org.ridgewatch.rescuer.model.JobAssignment.fromJson(jsonObj.getJSONObject("active_job_assignment"))
+                } else null
+
                 val navObj = jsonObj.optJSONObject("navigation")
                 val navTelemetry = if (navObj != null) {
                     org.ridgewatch.rescuer.model.NavigationTelemetry(
@@ -77,6 +81,7 @@ class RidgeWatchApiClient(private var baseUrl: String) {
                     status = jsonObj.optString("status", "ok"),
                     sessionId = jsonObj.optString("session_id", request.sessionId),
                     activeCommand = activeCmd,
+                    activeJobAssignment = activeJob,
                     serverTime = jsonObj.optString("server_time"),
                     navigation = navTelemetry,
                     missionStatus = jsonObj.optString("mission_status").takeIf { it.isNotBlank() }
@@ -89,6 +94,52 @@ class RidgeWatchApiClient(private var baseUrl: String) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "[ANDROID_COMPANION] Heartbeat connection error: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Reports staff job assignment status to backend (e.g. ACCEPTED, IN_PROGRESS, COMPLETED, FAILED).
+     */
+    suspend fun reportJobStatus(
+        assignmentId: String,
+        status: String,
+        progressPct: Int = 0,
+        notes: String? = null
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val endpoint = "$baseUrl/staff/jobs/$assignmentId/status"
+            val payload = JSONObject().apply {
+                put("status", status)
+                put("progress_pct", progressPct)
+                if (notes != null) put("result_notes", notes)
+            }
+
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "application/json")
+            }
+
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+
+            val responseCode = conn.responseCode
+            if (responseCode in 200..299) {
+                Log.i(TAG, "[ANDROID_COMPANION] Successfully reported job status '$status' for assignment $assignmentId")
+                Result.success(true)
+            } else {
+                val errText = conn.errorStream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { r -> r.readText() } }
+                Log.w(TAG, "[ANDROID_COMPANION] Job status report HTTP $responseCode: $errText")
+                Result.failure(Exception("HTTP $responseCode: $errText"))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "[ANDROID_COMPANION] Job status report error for $assignmentId: ${e.message}")
             Result.failure(e)
         }
     }

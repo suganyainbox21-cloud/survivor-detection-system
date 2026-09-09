@@ -34,6 +34,7 @@ fun RidgeWatchDashboard(
     onRequestSmsPermission: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onAcceptMission: (commandId: String) -> Unit,
+    onAcceptWork: (assignmentId: String) -> Unit = {},
     onStartService: () -> Unit,
     onStopService: () -> Unit,
     onTestNotification: () -> Unit,
@@ -234,6 +235,75 @@ fun RidgeWatchDashboard(
                 }
             }
 
+            // 4B. Active Work Assignment Card
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (status.lastJobAssignment != null) RescueBlue.copy(alpha = 0.15f) else RescueSurface
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("📋 Active Work Assignment", fontWeight = FontWeight.Bold, color = RescueText, fontSize = 16.sp)
+                        if (status.isJobAccepted || status.lastJobAssignment?.status?.uppercase() in listOf("ACCEPTED", "COMPLETED")) {
+                            Badge(containerColor = RescueGreen) {
+                                Text("ACCEPTED", color = Color.White, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontWeight = FontWeight.Bold)
+                            }
+                        } else if (status.lastJobAssignment != null) {
+                            Badge(containerColor = RescueYellow) {
+                                Text("ASSIGNED", color = Color.Black, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (status.lastJobAssignment != null) {
+                        val job = status.lastJobAssignment
+                        Text(job.title, fontWeight = FontWeight.Bold, color = RescueBlue, fontSize = 17.sp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Assignment ID: ${job.assignmentId}", color = RescueSubText, fontSize = 13.sp)
+                        Text("Type: ${job.jobType} | Priority: ${job.priority.uppercase()}", color = RescueText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        if (!job.sector.isNullOrBlank() || !job.target.isNullOrBlank()) {
+                            Text("Location: ${job.sector ?: ""} ${if (!job.target.isNullOrBlank()) "(${job.target})" else ""}".trim(), color = RescueText, fontSize = 13.sp)
+                        }
+                        if (!job.description.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(job.description, color = RescueSubText, fontSize = 13.sp)
+                        }
+                        if (!job.assignedBy.isNullOrBlank()) {
+                            Text("Assigned By: ${job.assignedBy}", color = RescueSubText, fontSize = 12.sp)
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        val isAlreadyAccepted = status.isJobAccepted || job.status.uppercase() in listOf("ACCEPTED", "COMPLETED")
+                        if (!isAlreadyAccepted) {
+                            Button(
+                                onClick = { onAcceptWork(job.assignmentId) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RescueBlue),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("✅ ACCEPT WORK ASSIGNMENT", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Badge(containerColor = RescueGreen) {
+                                Text("JOB_DISPATCHED", color = Color.White, modifier = Modifier.padding(4.dp))
+                            }
+                        }
+                    } else {
+                        Text("No active work assignments. Standing by...", color = RescueSubText, fontSize = 14.sp)
+                    }
+                }
+            }
+
             // 5. Dedicated RIDGEWATCH REAL GPS Monitoring View (Stage 3)
             val isAlpha1 = status.memberId == "ALPHA-M001"
             val gpsBadgeColor = when (status.gpsStatus) {
@@ -284,9 +354,12 @@ fun RidgeWatchDashboard(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Mission:", color = RescueSubText, fontSize = 13.sp)
+                        Text("Mission / Task:", color = RescueSubText, fontSize = 13.sp)
+                        val activeTaskStr = status.lastCommand?.commandId
+                            ?: status.lastJobAssignment?.let { "${it.title} (${it.assignmentId})" }
+                            ?: "None (STANDBY)"
                         Text(
-                            text = status.lastCommand?.commandId ?: "None (STANDBY)",
+                            text = activeTaskStr,
                             color = RescueText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
@@ -446,7 +519,7 @@ fun RidgeWatchDashboard(
                         }
                     }
 
-                    if (status.gpsStatus == "WAITING_FOR_PERMISSION" || (!hasLocationPermission && isAlpha1 && status.isMissionAccepted)) {
+                    if (status.gpsStatus == "WAITING_FOR_PERMISSION" || (!hasLocationPermission && isAlpha1 && (status.isMissionAccepted || status.isJobAccepted))) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
                             onClick = onRequestLocationPermission,

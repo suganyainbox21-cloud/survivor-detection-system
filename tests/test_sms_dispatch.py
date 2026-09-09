@@ -14,9 +14,8 @@ Verifies:
 7. Correct SMS status and error persistence in DB.
 8. Commander assignment integrity (exactly one rescue command).
 9. Watch notification and watch ACK non-forgery safety.
-10. Strict WhatsApp channel independence.
-11. Explicit rejection of obsolete SMS providers (Exotel, Twilio SMS).
-12. Automated tests NEVER send real SMS messages.
+10. Explicit rejection of unsupported SMS providers (Exotel, GSM_SIMULATED).
+11. Automated tests NEVER send real SMS messages.
 """
 
 import os
@@ -28,8 +27,9 @@ from backend.notification_dispatch import (
     dispatch_sms_channel,
     dispatch_smsgate_sms,
     check_smsgate_health,
-    dispatch_whatsapp_channel,
     dispatch_rescue_command_notifications,
+    normalize_phone_number_e164,
+    normalize_smsgate_phone,
 )
 
 
@@ -44,8 +44,8 @@ def setup_test_db():
 # ---------------------------------------------------------------------- #
 
 def test_sms_unsupported_provider_fails():
-    """Verify that obsolete providers (EXOTEL, TWILIO) or invalid ones fail explicitly."""
-    for unsupported in ["EXOTEL", "TWILIO", "GSM_SIMULATED", "UNKNOWN"]:
+    """Verify that unsupported providers or invalid ones fail explicitly."""
+    for unsupported in ["EXOTEL", "GSM_SIMULATED", "INVALID_PROVIDER", "UNKNOWN"]:
         with patch.dict(os.environ, {"SMS_PROVIDER": unsupported}):
             res = dispatch_sms_channel("+919363879303", "Test Alert", "CMD-UNSUP-01")
             assert res["status"] == "FAILED"
@@ -65,28 +65,8 @@ def test_sms_dynamic_recipient_resolution_contact_resolver():
 
 
 # ---------------------------------------------------------------------- #
-# 2. Channel Independence, Watch Safety & Single Rescue Command
+# 2. Watch Safety & Single Rescue Command
 # ---------------------------------------------------------------------- #
-
-def test_sms_whatsapp_channel_independence():
-    """Verify strict channel independence: SMS failure does NOT affect WhatsApp, and WhatsApp failure does NOT affect SMS."""
-    with patch.dict(os.environ, {
-        "FORCE_SMS_FAILURE": "true",
-        "FORCE_WHATSAPP_FAILURE": "false",
-        "WHATSAPP_PROVIDER": "META",
-        "WHATSAPP_API_TOKEN": "token_abc",
-        "WHATSAPP_PHONE_NUMBER_ID": "12345",
-    }):
-        mock_meta_resp = MagicMock()
-        mock_meta_resp.status_code = 200
-        mock_meta_resp.json.return_value = {"messages": [{"id": "WA-OK-001"}]}
-
-        with patch("httpx.post", return_value=mock_meta_resp):
-            sms_res = dispatch_sms_channel("+919363879303", "Alert", "CMD-INDEP-01")
-            wa_res = dispatch_whatsapp_channel("+919363879303", "Alert", "CMD-INDEP-01")
-
-            assert sms_res["status"] == "FAILED"
-            assert wa_res["status"] == "SENT"
 
 
 def test_sms_cannot_modify_watch_ack_status():
@@ -624,4 +604,146 @@ def test_smsgate_frontend_ui_provider_aware_text():
 
     assert "SMSGate Android gateway delivered" in js_content
     assert "GSM simulated gateway delivered" not in js_content
+
+
+# ---------------------------------------------------------------------- #
+# 5. SMSGate Recipient Phone-Number Normalization Tests (E.164 Standard)
+# ---------------------------------------------------------------------- #
+
+def test_phone_number_normalization_indian_numbers():
+    """
+    Verify phone normalization rules for Indian mobile numbers:
+    1. 10-digit mobile starting with 6,7,8,9: 9363879303 -> +919363879303
+    2. 11-digit starting with 0: 09363879303 -> +919363879303
+    3. 12-digit without +: 919363879303 -> +919363879303
+    4. Already Indian E.164: +919363879303 -> +919363879303
+    """
+    # 1. 10-digit mobile
+    assert normalize_phone_number_e164("9363879303") == "+919363879303"
+    assert normalize_phone_number_e164("8877665544") == "+918877665544"
+    assert normalize_phone_number_e164("7766554433") == "+917766554433"
+    assert normalize_phone_number_e164("6655443322") == "+916655443322"
+
+    # 2. Leading 0 with 10 digits
+    assert normalize_phone_number_e164("09363879303") == "+919363879303"
+    assert normalize_phone_number_e164("08877665544") == "+918877665544"
+
+    # 3. 12-digit without +
+    assert normalize_phone_number_e164("919363879303") == "+919363879303"
+    assert normalize_phone_number_e164("918877665544") == "+918877665544"
+
+    # 4. Already Indian E.164
+    assert normalize_phone_number_e164("+919363879303") == "+919363879303"
+    assert normalize_phone_number_e164("+918877665544") == "+918877665544"
+
+    # Backward compatibility alias
+    assert normalize_smsgate_phone("9363879303") == "+919363879303"
+
+
+def test_phone_number_normalization_whitespace_and_hyphens():
+    """Verify phone normalization with various spacing, hyphens, and parentheses."""
+    assert normalize_phone_number_e164(" 9363879303 ") == "+919363879303"
+    assert normalize_phone_number_e164("+91 93638 79303") == "+919363879303"
+    assert normalize_phone_number_e164("+91-93638-79303") == "+919363879303"
+    assert normalize_phone_number_e164("93638-79303") == "+919363879303"
+    assert normalize_phone_number_e164("0 93638 79303") == "+919363879303"
+    assert normalize_phone_number_e164("0-93638-79303") == "+919363879303"
+    assert normalize_phone_number_e164("91 93638 79303") == "+919363879303"
+    assert normalize_phone_number_e164("91-93638-79303") == "+919363879303"
+    assert normalize_phone_number_e164("+91 (936) 387-9303") == "+919363879303"
+    assert normalize_phone_number_e164("(09363) 879303") == "+919363879303"
+
+
+def test_phone_number_normalization_preserves_international_e164():
+    """Verify that valid international E.164 numbers with '+' are preserved, not corrupted with +91."""
+    assert normalize_phone_number_e164("+14155238886") == "+14155238886"
+    assert normalize_phone_number_e164("+447911123456") == "+447911123456"
+    assert normalize_phone_number_e164("+61412345678") == "+61412345678"
+    assert normalize_phone_number_e164("+819012345678") == "+819012345678"
+    assert normalize_phone_number_e164("+1 (415) 523-8886") == "+14155238886"
+
+
+def test_phone_number_normalization_rejects_invalid_ambiguous():
+    """Verify that invalid or ambiguous phone numbers are rejected (return None)."""
+    assert normalize_phone_number_e164("") is None
+    assert normalize_phone_number_e164("   ") is None
+    assert normalize_phone_number_e164(None) is None
+    assert normalize_phone_number_e164("12345") is None  # Too short
+    assert normalize_phone_number_e164("abcdefg") is None  # Non-numeric
+    assert normalize_phone_number_e164("+0123456789") is None  # Country code starts with 0
+    assert normalize_phone_number_e164("5363879303") is None  # 10 digits starting with 5 (invalid Indian mobile)
+    assert normalize_phone_number_e164("01234567890") is None  # 11 digits starting with 01
+    assert normalize_phone_number_e164("+911234567890") is None  # Indian number starting with 1
+    assert normalize_phone_number_e164("911234567890") is None  # Indian 12-digit starting with 911
+
+
+def test_smsgate_dispatch_phone_number_normalization_in_payload():
+    """
+    Verify that SMSGate dispatch correctly normalizes all valid formats to E.164
+    in the JSON payload sent to the SMSGate endpoint.
+    """
+    test_inputs = [
+        ("9363879303", "+919363879303"),
+        ("09363879303", "+919363879303"),
+        ("919363879303", "+919363879303"),
+        ("+919363879303", "+919363879303"),
+        (" +91 93638-79303 ", "+919363879303"),
+        ("+14155238886", "+14155238886"),
+    ]
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"id": "MSG-NORM-OK"}
+
+    with patch.dict(os.environ, {
+        "SMS_PROVIDER": "SMSGATE",
+        "SMSGATE_ENABLED": "true",
+        "SMSGATE_LOCAL_URL": "http://192.168.1.100:8080",
+        "SMSGATE_USERNAME": "admin",
+        "SMSGATE_PASSWORD": "pwd",
+        "SMSGATE_SIM_NUMBER": "1",
+    }):
+        for input_phone, expected_e164 in test_inputs:
+            with patch("httpx.post", return_value=mock_resp) as mock_post:
+                res = dispatch_smsgate_sms(
+                    phone_normalized=input_phone,
+                    message_text="Test Normalization",
+                    rescue_command_id="CMD-NORM-01",
+                )
+                assert res["status"] == "SENT"
+                assert res["error"] is None
+
+                mock_post.assert_called_once()
+                call_json = mock_post.call_args[1]["json"]
+
+                # Requirement 9: JSON payload structure unchanged
+                assert call_json["textMessage"] == {"text": "Test Normalization"}
+                assert call_json["simNumber"] == 1
+
+                # Requirement 12: final value sent is E.164 format
+                assert call_json["phoneNumbers"] == [expected_e164]
+
+
+def test_smsgate_dispatch_rejects_invalid_phone_number():
+    """Verify that dispatch_smsgate_sms safely rejects invalid/ambiguous phone numbers without sending."""
+    invalid_inputs = ["12345", "not_a_phone", "+0123456789", "5363879303"]
+
+    with patch.dict(os.environ, {
+        "SMS_PROVIDER": "SMSGATE",
+        "SMSGATE_ENABLED": "true",
+        "SMSGATE_LOCAL_URL": "http://192.168.1.100:8080",
+        "SMSGATE_USERNAME": "admin",
+        "SMSGATE_PASSWORD": "pwd",
+    }):
+        for invalid_phone in invalid_inputs:
+            with patch("httpx.post") as mock_post:
+                res = dispatch_smsgate_sms(
+                    phone_normalized=invalid_phone,
+                    message_text="Test",
+                    rescue_command_id="CMD-INVALID-PHONE",
+                )
+                assert res["status"] == "FAILED"
+                assert "Invalid recipient phone number" in res["error"]
+                mock_post.assert_not_called()
+
 

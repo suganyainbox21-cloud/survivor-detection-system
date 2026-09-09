@@ -1606,6 +1606,15 @@ def list_job_assignments(
         return [dict(r) for r in rows]
 
 
+def get_active_job_assignment_for_member(member_id: str, db_path: Optional[str] = None) -> Optional[dict]:
+    """Retrieves the most recent active (non-terminal) work assignment for a specific team member."""
+    assignments = list_job_assignments(member_id=member_id, db_path=db_path)
+    for a in assignments:
+        if a.get("status") not in ("COMPLETED", "FAILED", "CANCELLED"):
+            return a
+    return None
+
+
 def update_job_assignment_status(
     assignment_id: str,
     status: str,
@@ -1986,9 +1995,6 @@ def upsert_notification(
 
     sms_status = notif.get("sms_status", "QUEUED")
     sms_error = notif.get("sms_error")
-    whatsapp_status = notif.get("whatsapp_status", "QUEUED")
-    whatsapp_message_id = notif.get("whatsapp_message_id")
-    whatsapp_error = notif.get("whatsapp_error")
     sps = float(notif.get("sps") or 0.0)
     latitude = float(notif.get("latitude") or 0.0)
     longitude = float(notif.get("longitude") or 0.0)
@@ -2003,16 +2009,16 @@ def upsert_notification(
                  priority, status, watch_delivery_status, watch_ack_status,
                  team_id, member_id, victim_id, timestamp, last_updated_at,
                  rescue_command_id, mission_id, phone_number, phone_number_masked,
-                 sms_status, sms_error, whatsapp_status, whatsapp_message_id, whatsapp_error,
+                 sms_status, sms_error,
                  sps, latitude, longitude, required_action)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 notif_id, alert_id, notif_type, title, message, distance_m, distance_label,
                 priority, status, watch_delivery_status, watch_ack_status,
                 team_id, member_id, victim_id, created_ts, now_ts,
                 rescue_command_id, mission_id, phone_number, phone_number_masked,
-                sms_status, sms_error, whatsapp_status, whatsapp_message_id, whatsapp_error,
+                sms_status, sms_error,
                 sps, latitude, longitude, required_action,
             ),
         )
@@ -2037,9 +2043,6 @@ def upsert_notification(
         "phone_number_masked": phone_number_masked,
         "sms_status": sms_status,
         "sms_error": sms_error,
-        "whatsapp_status": whatsapp_status,
-        "whatsapp_message_id": whatsapp_message_id,
-        "whatsapp_error": whatsapp_error,
         "sps": sps,
         "latitude": latitude,
         "longitude": longitude,
@@ -2093,10 +2096,6 @@ def list_notifications(
                 else:
                     masked_p = mask_phone_number(normalize_phone_number(raw_p))
 
-            wa_provider_env = os.getenv("WHATSAPP_PROVIDER", "MOCK").upper().strip()
-            wa_enabled_env = os.getenv("WHATSAPP_ENABLED", "true").lower().strip() in ("true", "1", "yes", "on")
-            default_wa = "MOCK / NOT REAL" if (not wa_enabled_env or wa_provider_env in ("MOCK", "NONE", "")) else "QUEUED"
-            wa_st = d.get("whatsapp_status") or default_wa
             sms_st = d.get("sms_status") or "SENT"
             watch_st = d.get("watch_delivery_status") or d.get("status") or "PENDING"
             watch_ack = "ACCEPTED" if d.get("acknowledged_at") else "PENDING"
@@ -2123,9 +2122,6 @@ def list_notifications(
                 "sms_status": sms_st,
                 "sms_error": d.get("sms_error"),
                 "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip(),
-                "whatsapp_status": wa_st,
-                "whatsapp_message_id": d.get("whatsapp_message_id"),
-                "whatsapp_error": d.get("whatsapp_error"),
                 "sps": 88.5,
                 "latitude": d.get("destination_latitude") or d.get("latitude") or 0.0,
                 "longitude": d.get("destination_longitude") or d.get("longitude") or 0.0,
@@ -2163,8 +2159,6 @@ def list_notifications(
                     d["phone_number_masked"] = mask_phone_number(normalize_phone_number(raw_p))
             if not d.get("sms_status"):
                 d["sms_status"] = "QUEUED"
-            if not d.get("whatsapp_status"):
-                d["whatsapp_status"] = "QUEUED"
             d["sms_provider"] = d.get("sms_provider") or os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip()
             results.append(d)
 
@@ -2198,10 +2192,6 @@ def get_notification(
                     masked_p = c["phone_masked"]
                 else:
                     masked_p = mask_phone_number(normalize_phone_number(raw_p))
-            wa_provider_env = os.getenv("WHATSAPP_PROVIDER", "MOCK").upper().strip()
-            wa_enabled_env = os.getenv("WHATSAPP_ENABLED", "true").lower().strip() in ("true", "1", "yes", "on")
-            default_wa = "MOCK / NOT REAL" if (not wa_enabled_env or wa_provider_env in ("MOCK", "NONE", "")) else "QUEUED"
-
             return {
                 "id": f"NOTIF-{cmd_id}",
                 "alert_id": f"ALT-{cmd_id}",
@@ -2224,9 +2214,6 @@ def get_notification(
                 "sms_status": d.get("sms_status") or "SENT",
                 "sms_error": d.get("sms_error"),
                 "sms_provider": d.get("sms_provider") or os.getenv("SMS_PROVIDER", "SMSGATE").upper().strip(),
-                "whatsapp_status": d.get("whatsapp_status") or default_wa,
-                "whatsapp_message_id": d.get("whatsapp_message_id"),
-                "whatsapp_error": d.get("whatsapp_error"),
                 "sps": 88.5,
                 "latitude": d.get("destination_latitude") or d.get("latitude") or 0.0,
                 "longitude": d.get("destination_longitude") or d.get("longitude") or 0.0,
@@ -2258,9 +2245,6 @@ def update_notification_status(
     status: Optional[str] = None,
     sms_status: Optional[str] = None,
     sms_error: Optional[str] = None,
-    whatsapp_status: Optional[str] = None,
-    whatsapp_message_id: Optional[str] = None,
-    whatsapp_error: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> bool:
     """Updates channel, delivery, and ACK status for an existing notification."""
@@ -2282,15 +2266,6 @@ def update_notification_status(
     if sms_error is not None:
         updates.append("sms_error = ?")
         params.append(sms_error)
-    if whatsapp_status:
-        updates.append("whatsapp_status = ?")
-        params.append(whatsapp_status)
-    if whatsapp_message_id is not None:
-        updates.append("whatsapp_message_id = ?")
-        params.append(whatsapp_message_id)
-    if whatsapp_error is not None:
-        updates.append("whatsapp_error = ?")
-        params.append(whatsapp_error)
     params.extend([notif_id_or_alert_id, notif_id_or_alert_id, notif_id_or_alert_id])
 
     with _connect(db_path) as conn:
@@ -2299,7 +2274,6 @@ def update_notification_status(
             f"UPDATE notification_center SET {', '.join(updates)} WHERE id = ? OR alert_id = ? OR rescue_command_id = ?",
             params,
         )
-        return cur.rowcount > 0
         return cur.rowcount > 0
 
 
@@ -4695,7 +4669,6 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         ("created_at", "TEXT"), ("delivered_at", "TEXT"), ("acknowledged_at", "TEXT"), ("completed_at", "TEXT"),
         ("phone_number", "TEXT"), ("phone_number_masked", "TEXT"),
         ("sms_status", "TEXT DEFAULT 'QUEUED'"), ("sms_error", "TEXT"),
-        ("whatsapp_status", "TEXT DEFAULT 'QUEUED'"), ("whatsapp_message_id", "TEXT"), ("whatsapp_error", "TEXT"),
     ]:
         if col not in existing_cmd_cols:
             conn.execute(f"ALTER TABLE rescue_commands ADD COLUMN {col} {ctype}")
@@ -4708,9 +4681,6 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         ("phone_number_masked", "TEXT"),
         ("sms_status", "TEXT DEFAULT 'QUEUED'"),
         ("sms_error", "TEXT"),
-        ("whatsapp_status", "TEXT DEFAULT 'QUEUED'"),
-        ("whatsapp_message_id", "TEXT"),
-        ("whatsapp_error", "TEXT"),
         ("sps", "REAL DEFAULT 0.0"),
         ("latitude", "REAL DEFAULT 0.0"),
         ("longitude", "REAL DEFAULT 0.0"),
@@ -4894,11 +4864,7 @@ def create_rescue_command(
         phone_masked = contact["phone_masked"]
 
         # Channel evaluations:
-        # SMS: SENT by default via GSM simulated gateway
-        # WhatsApp: MOCK / NOT REAL if provider is MOCK or missing credentials
-        wa_enabled = os.getenv("WHATSAPP_ENABLED", "true").lower().strip() in ("true", "1", "yes", "on")
-        wa_provider = os.getenv("WHATSAPP_PROVIDER", "MOCK").upper().strip() if wa_enabled else "MOCK"
-        wa_status = "MOCK / NOT REAL" if wa_provider in ("MOCK", "NONE", "") else "QUEUED"
+        # SMS: SENT by default via SMSGate gateway
         sms_status = "SENT"
 
         conn.execute("""
@@ -4908,15 +4874,15 @@ def create_rescue_command(
                 destination_label, latitude, longitude, altitude_m, location_label,
                 priority, command_type, command_text, target_device_id,
                 location_source, status, watch_delivery_status, created_at,
-                phone_number, phone_number_masked, sms_status, whatsapp_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?, ?, ?, ?, ?, ?)
+                phone_number, phone_number_masked, sms_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ASSIGNED', ?, ?, ?, ?, ?)
         """, (
             command_id, effective_mission_id, scenario_id, team_id, member_id, victim_id,
             destination_latitude, destination_longitude, destination_altitude_m,
             destination_label, destination_latitude, destination_longitude, destination_altitude_m, destination_label,
             priority, command_type, command_text, target_device_id,
             location_source, watch_delivery_status, now,
-            phone_normalized, phone_masked, sms_status, wa_status
+            phone_normalized, phone_masked, sms_status
         ))
 
         # Automatically create or update linked notification record from the EXACT SAME rescue command event
@@ -4926,13 +4892,13 @@ def create_rescue_command(
                 priority, status, watch_delivery_status, watch_ack_status,
                 team_id, member_id, victim_id, timestamp, last_updated_at,
                 rescue_command_id, mission_id, phone_number, phone_number_masked,
-                sms_status, sms_error, whatsapp_status, whatsapp_message_id, whatsapp_error,
+                sms_status, sms_error,
                 sps, latitude, longitude, required_action
             ) VALUES (?, ?, 'RESCUE_COMMAND', ?, ?, 62.0, '62 m',
                       ?, 'ACTIVE', ?, 'PENDING',
                       ?, ?, ?, ?, ?,
                       ?, ?, ?, ?,
-                      ?, NULL, ?, NULL, NULL,
+                      ?, NULL,
                       88.5, ?, ?, ?)
         """, (
             f"NOTIF-{command_id}", f"ALT-{command_id}",
@@ -4941,7 +4907,7 @@ def create_rescue_command(
             priority, watch_delivery_status,
             team_id, member_id, victim_id, now, now,
             command_id, effective_mission_id, phone_normalized, phone_masked,
-            sms_status, wa_status,
+            sms_status,
             destination_latitude, destination_longitude,
             command_text or f"Proceed to rescue {destination_label or victim_id or 'Survivor'}"
         ))

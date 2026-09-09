@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
                         onRequestSmsPermission = { requestSmsPermission() },
                         onRequestLocationPermission = { requestLocationPermission() },
                         onAcceptMission = { cmdId -> handleAcceptMission(cmdId) },
+                        onAcceptWork = { assignmentId -> handleAcceptWork(assignmentId) },
                         onStartService = { RescuerPollingService.startService(this) },
                         onStopService = { RescuerPollingService.stopService(this) },
                         onTestNotification = { triggerTestNotification() },
@@ -255,6 +256,27 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             Toast.makeText(this, "🚨 Mission Accepted! (Simulation tracking for $memberId)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleAcceptWork(assignmentId: String) {
+        Log.i(DIAGNOSTIC_TAG, "Accept work assignment requested: $assignmentId")
+        RescuerPollingService.acceptWorkAssignment(assignmentId)
+
+        val prefs = getSharedPreferences(RescuerPollingService.PREFS_NAME, Context.MODE_PRIVATE)
+        val memberId = prefs.getString(RescuerPollingService.KEY_MEMBER_ID, RescuerPollingService.DEFAULT_MEMBER_ID) ?: RescuerPollingService.DEFAULT_MEMBER_ID
+
+        if (memberId == "ALPHA-M001") {
+            checkLocationPermission()
+            if (!hasLocationPermissionState.value) {
+                pendingAcceptedCommandIdState.value = assignmentId
+                showLocationRationaleState.value = true
+            } else {
+                RescuerPollingService.notifyLocationPermissionResult(true)
+                Toast.makeText(this, "📋 Work Assignment Accepted! Real GPS tracking activated for Alpha Member 1.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(this, "📋 Work Assignment Accepted! (Simulation tracking for $memberId)", Toast.LENGTH_SHORT).show()
         }
     }
 

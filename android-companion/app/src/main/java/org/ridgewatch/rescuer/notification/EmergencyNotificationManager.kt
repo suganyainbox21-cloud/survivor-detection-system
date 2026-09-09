@@ -31,6 +31,8 @@ class EmergencyNotificationManager(private val context: Context) {
         const val DIAGNOSTIC_TAG = "RIDGEWATCH_TEST"
         const val CHANNEL_EMERGENCY_ID = "RIDGEWATCH_EMERGENCY"
         const val CHANNEL_EMERGENCY_NAME = "RidgeWatch Emergency Alerts"
+        const val CHANNEL_JOB_ID = "RIDGEWATCH_WORK"
+        const val CHANNEL_JOB_NAME = "RidgeWatch Work Assignments"
         const val CHANNEL_SERVICE_ID = "RIDGEWATCH_SERVICE"
         const val CHANNEL_SERVICE_NAME = "RidgeWatch Companion Service"
         const val SERVICE_NOTIFICATION_ID = 9001
@@ -42,7 +44,7 @@ class EmergencyNotificationManager(private val context: Context) {
     }
 
     /**
-     * Sets up the Android Notification Channels for Emergency Alerts and Background Service.
+     * Sets up the Android Notification Channels for Emergency Alerts, Work Assignments, and Background Service.
      */
     fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -76,7 +78,23 @@ class EmergencyNotificationManager(private val context: Context) {
             notificationManager.createNotificationChannel(emergencyChannel)
             Log.d(DIAGNOSTIC_TAG, "NotificationChannel created/verified: $CHANNEL_EMERGENCY_ID (IMPORTANCE_HIGH)")
 
-            // 2. Low-Importance Ongoing Background Service Channel
+            // 2. Work / Job Assignment Channel (Distinct, Non-Emergency)
+            val jobChannel = NotificationChannel(
+                CHANNEL_JOB_ID,
+                CHANNEL_JOB_NAME,
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Operational tasks and work assignments from Commander"
+                enableLights(true)
+                lightColor = Color.CYAN
+                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setShowBadge(true)
+            }
+            notificationManager.createNotificationChannel(jobChannel)
+            Log.d(DIAGNOSTIC_TAG, "NotificationChannel created/verified: $CHANNEL_JOB_ID (IMPORTANCE_DEFAULT)")
+
+            // 3. Low-Importance Ongoing Background Service Channel
             val serviceChannel = NotificationChannel(
                 CHANNEL_SERVICE_ID,
                 CHANNEL_SERVICE_NAME,
@@ -196,6 +214,60 @@ class EmergencyNotificationManager(private val context: Context) {
         } catch (e: Exception) {
             Log.e(DIAGNOSTIC_TAG, "POST_FAILED Exception: ${e.message}", e)
             return NotificationResult.Failed(e.message ?: "Exception posting notification")
+        }
+    }
+
+    /**
+     * Posts a work/job assignment notification (distinct non-emergency channel).
+     */
+    fun postJobNotification(job: org.ridgewatch.rescuer.model.JobAssignment): NotificationResult {
+        createNotificationChannels()
+
+        val notificationManager = NotificationManagerCompat.from(context)
+        if (!notificationManager.areNotificationsEnabled()) {
+            Log.w(DIAGNOSTIC_TAG, "POST_ABORTED: Notifications are disabled in Android Settings for org.ridgewatch.rescuer")
+            return NotificationResult.PermissionDenied("Notifications are disabled in Android system settings for this app")
+        }
+
+        try {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("EXTRA_ASSIGNMENT_ID", job.assignmentId)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                job.assignmentId.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            )
+
+            val bodyText = "Task: ${job.jobName}\nLocation: ${job.location ?: "Assigned Sector"}\nStatus: ${job.status}"
+
+            val builder = NotificationCompat.Builder(context, CHANNEL_JOB_ID)
+                .setContentTitle(job.title)
+                .setContentText(bodyText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+                .setSmallIcon(R.drawable.ic_notification_emergency)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+
+            val notificationId = job.assignmentId.hashCode()
+
+            Log.d(DIAGNOSTIC_TAG, "BEFORE_NOTIFY_JOB: id=$notificationId channel=$CHANNEL_JOB_ID title='${job.title}'")
+            notificationManager.notify(notificationId, builder.build())
+            Log.d(DIAGNOSTIC_TAG, "AFTER_NOTIFY_JOB: success=true notificationId=$notificationId")
+
+            Log.i(TAG, "[ANDROID_COMPANION] JOB_NOTIFICATION_POSTED assignment_id=${job.assignmentId}")
+            return NotificationResult.Success(job.assignmentId, notificationId)
+        } catch (e: SecurityException) {
+            Log.e(DIAGNOSTIC_TAG, "POST_JOB_FAILED SecurityException: ${e.message}", e)
+            return NotificationResult.PermissionDenied(e.message ?: "SecurityException posting job notification")
+        } catch (e: Exception) {
+            Log.e(DIAGNOSTIC_TAG, "POST_JOB_FAILED Exception: ${e.message}", e)
+            return NotificationResult.Failed(e.message ?: "Exception posting job notification")
         }
     }
 

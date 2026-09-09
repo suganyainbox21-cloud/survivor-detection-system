@@ -429,25 +429,16 @@
           <div class="notif-kpi-info">
             <div class="notif-kpi-label">SMS Channel Sent</div>
             <div class="notif-kpi-value" id="kpiSmsCount">0</div>
-            <div class="notif-kpi-sub">Delivered to Rescuer Mobile</div>
-          </div>
-        </article>
-
-        <article class="notif-kpi-card" data-filter="whatsapp" id="cardWhatsAppSent" title="Click to filter by WhatsApp Sent">
-          <div class="notif-kpi-icon icon-green">💬</div>
-          <div class="notif-kpi-info">
-            <div class="notif-kpi-label">WhatsApp Sent</div>
-            <div class="notif-kpi-value" id="kpiWhatsAppCount">0</div>
-            <div class="notif-kpi-sub">Verified Provider Acceptance</div>
+            <div class="notif-kpi-sub">Delivered to Rescuer Mobile via SMSGate</div>
           </div>
         </article>
 
         <article class="notif-kpi-card" data-filter="failed" id="cardFailedNotifs" title="Click to filter by Failed/Errors">
           <div class="notif-kpi-icon icon-amber">⚠️</div>
           <div class="notif-kpi-info">
-            <div class="notif-kpi-label">Channel Alerts / Config</div>
+            <div class="notif-kpi-label">Channel Alerts / Issues</div>
             <div class="notif-kpi-value" id="kpiFailedCount">0</div>
-            <div class="notif-kpi-sub">Mock / Network Retries</div>
+            <div class="notif-kpi-sub">Carrier Retries / Errors</div>
           </div>
         </article>
       </section>
@@ -464,8 +455,6 @@
           <div class="notif-filters">
             <button type="button" class="notif-filter-btn is-active" data-filter="all">All</button>
             <button type="button" class="notif-filter-btn" data-filter="sms_sent">SMS Sent</button>
-            <button type="button" class="notif-filter-btn" data-filter="wa_sent">WhatsApp Sent</button>
-            <button type="button" class="notif-filter-btn" data-filter="mock">Mock / Non-Real</button>
             <button type="button" class="notif-filter-btn" data-filter="failed">Issues / Failed</button>
           </div>
         </div>
@@ -481,14 +470,13 @@
                 <th>Survivor</th>
                 <th>Priority</th>
                 <th>SMS Status</th>
-                <th>WhatsApp Status</th>
                 <th>Watch Delivery</th>
                 <th style="text-align: right;">Action</th>
               </tr>
             </thead>
             <tbody id="notifTableBody">
               <tr>
-                <td colspan="10" style="text-align: center; padding: 32px; color: var(--ink-faint);">
+                <td colspan="9" style="text-align: center; padding: 32px; color: var(--ink-faint);">
                   ⏳ Loading multi-channel rescue notifications…
                 </td>
               </tr>
@@ -605,22 +593,10 @@
           <span class="channel-icon">📱</span>
           <div>
             <div class="channel-name">SMS Dispatch</div>
-            <div class="channel-sub" id="drawerSmsSub">Emergency Carrier SMS Alert</div>
+            <div class="channel-sub" id="drawerSmsSub">SMSGate Local Gateway Alert</div>
           </div>
         </div>
         <span class="badge-channel" id="drawerSmsBadge">QUEUED</span>
-      </div>
-
-      <!-- WHATSAPP CHANNEL -->
-      <div class="channel-status-box">
-        <div class="channel-title-group">
-          <span class="channel-icon">💬</span>
-          <div>
-            <div class="channel-name">WhatsApp Dispatch</div>
-            <div class="channel-sub" id="drawerWaSub">Direct Rescuer Messenger</div>
-          </div>
-        </div>
-        <span class="badge-channel" id="drawerWaBadge">MOCK / NOT REAL</span>
       </div>
 
       <!-- WATCH CHANNEL -->

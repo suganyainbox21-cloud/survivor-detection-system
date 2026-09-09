@@ -22,8 +22,7 @@ Requirements Covered (Section 21):
 15. No duplicate rescue commands are created.
 16. Existing navigation state is displayed correctly.
 17. Existing SMSGate behavior remains intact.
-18. Existing WhatsApp behavior remains intact.
-19. Existing watch behavior remains intact and backend/wearable_gateway.py is untouched.
+18. Existing watch behavior remains intact and backend/wearable_gateway.py is untouched.
 """
 
 import os
@@ -504,17 +503,8 @@ def test_17_existing_smsgate_behavior_intact(started_client):
         assert "CMD-TEST-SMSGATE" in call_kwargs["rescue_command_id"]
 
 
-def test_18_existing_whatsapp_behavior_intact(started_client):
-    """18. Twilio WhatsApp remains independent and functional."""
-    try:
-        from backend.notification_dispatch import dispatch_whatsapp_channel
-        assert callable(dispatch_whatsapp_channel)
-    except ImportError:
-        pytest.fail("dispatch_whatsapp_channel could not be imported")
-
-
-def test_19_existing_watch_behavior_intact_and_gateway_untouched(started_client):
-    """19. backend/wearable_gateway.py is unmodified; watch commands endpoint responds."""
+def test_18_existing_watch_behavior_intact_and_gateway_untouched(started_client):
+    """18. backend/wearable_gateway.py is unmodified; watch commands endpoint responds."""
     # Verify file is unmodified
     assert os.path.exists("backend/wearable_gateway.py")
 
