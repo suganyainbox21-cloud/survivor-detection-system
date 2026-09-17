@@ -388,6 +388,23 @@ HARDWARE_INVENTORY: List[HardwareEquipment] = [
         scenario_relevance=["flood", "tsunami", "dam_failure", "cloudburst"],
     ),
     HardwareEquipment(
+        device_id="DEV-WATER-NC01",
+        name="Non-Contact Radar/Ultrasonic Level & Pressure Sensor",
+        hardware_concept="Non-Contact Airborne Ultrasonic / 60-80GHz FMCW Radar Level Gauge",
+        category=HardwareCategory.SENSOR,
+        sensor_type=SensorType.WATER_LEVEL,
+        role_description="Non-contact downward ranging to flood surface & indirect hydrostatic pressure estimation (P = ρ·g·h)",
+        icon="📡",
+        unit="cm",
+        is_simulated=True,
+        physical_model_description="Airborne non-contact downward-ranging level sensor mounted above water to estimate surface distance and hydrostatic pressure",
+        nominal_operating_voltage="5.0V",
+        nominal_current_draw_ma=25.0,
+        primary_interface=InterfaceProtocol.UART,
+        virtual_port="VIRTUAL_UART_NONCONTACT",
+        scenario_relevance=["flood", "tsunami", "dam_failure", "cloudburst"],
+    ),
+    HardwareEquipment(
         device_id="DEV-WFLOW-01",
         name="Acoustic Doppler Water Flow Velocity Sensor",
         hardware_concept="Compact Acoustic Doppler Current Profiler / Flow Velocity Meter",
@@ -527,6 +544,25 @@ HARDWARE_INVENTORY: List[HardwareEquipment] = [
         virtual_port="VIRTUAL_UART_GNSS (38400 baud)",
         scenario_relevance=["ALL"],
     ),
+
+    # 10. Subsurface & Soil Penetration (Landslide / Debris)
+    HardwareEquipment(
+        device_id="DEV-UWB-RADAR-01",
+        name="Subsurface UWB Bioradar Simulator",
+        hardware_concept="Ultra-Wideband (UWB) Subsurface Ground-Penetrating Bio-Radar Transceiver (Simulated)",
+        category=HardwareCategory.SENSOR,
+        sensor_type=SensorType.UWB_BIORADAR,
+        role_description="Subsurface soil, mud, and rubble penetration detecting buried survivor chest micro-motion, respiration, and cardiac Doppler echoes (SIMULATED)",
+        icon="📡",
+        unit="%",
+        is_simulated=True,
+        physical_model_description="Simulated 3.1-10.6 GHz Impulse Radio UWB array with fast-time range profiling and slow-time Doppler demodulation",
+        nominal_operating_voltage="5.0V",
+        nominal_current_draw_ma=120.0,
+        primary_interface=InterfaceProtocol.UART,
+        virtual_port="VIRTUAL_UART_UWB (921600 baud)",
+        scenario_relevance=["landslide", "earthquake", "debris_flow", "ALL"],
+    ),
 ]
 
 # Quick index by device ID
@@ -565,6 +601,7 @@ HARDWARE_TOPOLOGY: List[HardwareConnection] = [
     HardwareConnection(source_id="DEV-TEMP-01", target_id="DEV-CTRL-ESP32", protocol=InterfaceProtocol.I2C, pin_mapping="SHT31 SDA/SCL -> ESP32 GPIO21/22", power_rail="3.3V DC", data_line="Ambient Air Temp I2C (0x70)"),
     HardwareConnection(source_id="DEV-HUMID-01", target_id="DEV-CTRL-ESP32", protocol=InterfaceProtocol.I2C, pin_mapping="SHT31 SDA/SCL -> ESP32 GPIO21/22", power_rail="3.3V DC", data_line="Relative Humidity I2C (0x70)"),
     HardwareConnection(source_id="DEV-GPS-01", target_id="DEV-CTRL-ESP32", protocol=InterfaceProtocol.UART, pin_mapping="NEO-M9N TX/RX -> ESP32 GPIO9/10", power_rail="3.3V DC", data_line="NMEA / UBX GNSS Navigation Stream"),
+    HardwareConnection(source_id="DEV-UWB-RADAR-01", target_id="DEV-CTRL-ESP32", protocol=InterfaceProtocol.UART, pin_mapping="UWB TX/RX -> ESP32 GPIO23/19 (UART3)", power_rail="5.0V DC", data_line="Fast-Time A-Scan & Slow-Time Doppler Complex Frames (Simulated)"),
 
     # Direct Master Core Connections (Cameras & Wireless)
     HardwareConnection(source_id="DEV-CAM-01", target_id="DEV-CTRL-PI5", protocol=InterfaceProtocol.MIPI_CSI, pin_mapping="2-Lane MIPI CSI-2 15-pin Flat Ribbon", power_rail="3.3V / 1.8V", data_line="1080p Optical RGB Video / Frame Stream"),

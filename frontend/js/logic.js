@@ -97,12 +97,37 @@
 
     // Level 2: Why Banner
     whySentence: document.getElementById("aiWhySentence"),
+    calcSummaryBar: document.querySelector(".ai-calc-summary-bar"),
+    calcSumConfidence: document.getElementById("aiCalcSumConfidence"),
+    calcSumHazard: document.getElementById("aiCalcSumHazard"),
+    calcSumSps: document.getElementById("aiCalcSumSps"),
+    calcSumRisk: document.getElementById("aiCalcSumRisk"),
+    calcSumTriage: document.getElementById("aiCalcSumTriage"),
 
-    // Level 3: Evidence Grids
+    // Level 3: Evidence Grids & Calculation Workbench
+    calcTableBody: document.getElementById("aiCalcTableBody"),
+    mathConfidenceLine: document.getElementById("aiMathConfidenceLine"),
+    mathHazardLine: document.getElementById("aiMathHazardLine"),
+    mathSpsLine: document.getElementById("aiMathSpsLine"),
     evidenceBadge: document.getElementById("aiEvidenceBadge"),
     btnJumpToRoleMatrix: document.getElementById("btnJumpToRoleMatrix"),
     evidencePrimaryGrid: document.getElementById("aiEvidencePrimaryGrid"),
     evidenceSupportingGrid: document.getElementById("aiEvidenceSupportingGrid"),
+
+    // Earthquake Intelligence Widget
+    eqScenarioBadge: document.getElementById("logicEqScenarioBadge"),
+    eqVibVal: document.getElementById("logicEqVibVal"),
+    eqVibStatus: document.getElementById("logicEqVibStatus"),
+    eqTiltVal: document.getElementById("logicEqTiltVal"),
+    eqTiltStatus: document.getElementById("logicEqTiltStatus"),
+    eqMultiplierShare: document.getElementById("logicEqMultiplierShare"),
+    eqAftershockStatus: document.getElementById("logicEqAftershockStatus"),
+    eqAftershockSub: document.getElementById("logicEqAftershockSub"),
+    eqKitStatus: document.getElementById("logicEqKitStatus"),
+    eqKitSub: document.getElementById("logicEqKitSub"),
+    eqBeforeSps: document.getElementById("logicEqBeforeSps"),
+    eqAfterSps: document.getElementById("logicEqAfterSps"),
+    eqSpsDelta: document.getElementById("logicEqSpsDelta"),
 
     // Level 4: Fusion SVG
     fusionSvg: document.getElementById("aiFusionSvg"),
@@ -227,7 +252,7 @@
       }
 
       const selected = state.victims.find(v => v.victim_id === state.selectedVictimId);
-      const f = selected ? selected.fused_detection : null;
+      const f = selected ? (selected.fusion || selected.fused_detection || null) : null;
       const corrRes = state.selectedVictimId ? await apiGet(`/sensors/camera-thermal/correlation?victim_id=${encodeURIComponent(state.selectedVictimId)}`).catch(() => null) : null;
 
       // Update Topbar Status
@@ -253,6 +278,8 @@
       // Render Executive AI Decision Center Layers
       const riskMeta = calculateCompositeRisk(profileRes, landslideRisk, rainRes, baroRes, gasSmokeRes);
       renderHeroSection(profileRes, f, riskMeta);
+      renderCalculationWorkbench(f, profileRes, selected, riskMeta);
+      renderEarthquakeSection(profileRes, f, selected, landslideRisk);
       renderWhyBanner(profileRes, f, riskMeta, landslideRisk, rainRes, baroRes, gasSmokeRes, corrRes);
       renderEvidenceSection(profileRes, landslideRisk, rainRes, baroRes, gasSmokeRes);
       renderFusionDiagram(profileRes, riskMeta.score, f ? f.confidence_pct : 0);
@@ -351,12 +378,26 @@
   function renderHeroSection(profile, f, riskMeta) {
     if (!profile) {
       if (el.heroScenarioName) el.heroScenarioName.textContent = "STANDBY";
-      if (el.heroSiteLabel) el.heroSiteLabel.textContent = "Awaiting active scenario selection";
+      if (el.heroSiteLabel) el.heroSiteLabel.textContent = "Waiting for live scenario telemetry…";
       if (el.heroScenarioStatusPill) {
         el.heroScenarioStatusPill.textContent = "STANDBY";
         el.heroScenarioStatusPill.style.background = "rgba(148,163,184,0.15)";
         el.heroScenarioStatusPill.style.color = "#64748b";
       }
+      if (el.heroRiskScore) el.heroRiskScore.innerHTML = `-- <span style="font-size: 16px; font-weight: 500; color: var(--ink-dim);">/ 100</span>`;
+      if (el.heroRiskLevel) {
+        el.heroRiskLevel.textContent = "STANDBY";
+        el.heroRiskLevel.style.background = "rgba(148,163,184,0.15)";
+        el.heroRiskLevel.style.color = "#64748b";
+      }
+      if (el.heroRiskTrend) el.heroRiskTrend.textContent = "Waiting for live scenario telemetry…";
+      if (el.heroConfPct) el.heroConfPct.textContent = "--%";
+      if (el.heroTriagePill) {
+        el.heroTriagePill.textContent = "STANDBY";
+        el.heroTriagePill.style.background = "rgba(148,163,184,0.15)";
+        el.heroTriagePill.style.color = "#64748b";
+      }
+      if (el.heroSpsScore) el.heroSpsScore.textContent = "SPS: -- · Multi-Sensor Weighted Reliability: --";
       return;
     }
 
@@ -410,14 +451,14 @@
         el.heroSpsScore.textContent = `SPS: ${f.sps.toFixed(2)} · Reliability: ${(f.reliability || 0).toFixed(2)} · Hazard: ${f.hazard_multiplier.toFixed(2)}x`;
       }
     } else {
-      if (el.heroConfPct) el.heroConfPct.textContent = "0.0%";
+      if (el.heroConfPct) el.heroConfPct.textContent = "--%";
       if (el.heroTriagePill) {
-        el.heroTriagePill.textContent = "NO SURVIVOR SIGNALS";
+        el.heroTriagePill.textContent = "WAITING FOR TELEMETRY";
         el.heroTriagePill.style.background = "rgba(148,163,184,0.15)";
         el.heroTriagePill.style.color = "#64748b";
       }
       if (el.heroSpsScore) {
-        el.heroSpsScore.textContent = "Awaiting victim node vital telemetry.";
+        el.heroSpsScore.textContent = "Waiting for live victim vital telemetry.";
       }
     }
   }
@@ -462,6 +503,288 @@
     }
 
     el.whySentence.textContent = explanation;
+  }
+
+  // ------------------------------------------------------------------ //
+  // Live Multi-Modal Calculation Workbench
+  // ------------------------------------------------------------------ //
+
+  function renderCalculationWorkbench(f, profile, victim, riskMeta) {
+    if (!el.calcTableBody) return;
+
+    if (!f || !f.score_breakdown) {
+      if (el.calcSumConfidence) el.calcSumConfidence.textContent = "--%";
+      if (el.calcSumHazard) el.calcSumHazard.textContent = "--x";
+      if (el.calcSumSps) el.calcSumSps.textContent = "--";
+      if (el.calcSumRisk) el.calcSumRisk.textContent = riskMeta && profile ? `${riskMeta.score} / 100` : "-- / 100";
+      if (el.calcSumTriage) {
+        el.calcSumTriage.textContent = "STANDBY";
+        el.calcSumTriage.style.color = "#64748b";
+      }
+      el.calcTableBody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--ink-dim); padding: 14px;">Waiting for live victim telemetry…</td></tr>`;
+      if (el.mathConfidenceLine) el.mathConfidenceLine.innerHTML = `100 × (Σ wᵢ · sᵢ) × R = <strong>--%</strong>`;
+      if (el.mathHazardLine) el.mathHazardLine.innerHTML = `Base (1.00) + Σ Hazards = <strong>--x</strong>`;
+      if (el.mathSpsLine) el.mathSpsLine.innerHTML = `Confidence % × Hazard Multiplier = <strong style="color: #2563eb; font-size: 13.5px;">--</strong>`;
+      return;
+    }
+
+    // Populate Calculation Summary Bar
+    if (el.calcSumConfidence) el.calcSumConfidence.textContent = `${f.confidence_pct.toFixed(1)}%`;
+    if (el.calcSumHazard) el.calcSumHazard.textContent = `${f.hazard_multiplier.toFixed(3)}x`;
+    if (el.calcSumSps) el.calcSumSps.textContent = `${f.sps.toFixed(2)}`;
+    if (el.calcSumRisk) el.calcSumRisk.textContent = riskMeta ? `${riskMeta.score} / 100` : "-- / 100";
+    if (el.calcSumTriage) {
+      el.calcSumTriage.textContent = `${TRIAGE_EMOJI[f.triage_class] || ""} ${f.triage_class}`;
+      el.calcSumTriage.style.color = TRIAGE_COLORS[f.triage_class] || "#2563eb";
+    }
+
+    const w = state.config ? state.config.confidence_weights : { radar: 0.35, thermal: 0.25, acoustic: 0.20, co2: 0.10, camera: 0.10 };
+    const sb = f.score_breakdown || {};
+    const rel = f.reliability != null ? f.reliability : 1.0;
+
+    const modalities = [
+      {
+        name: "Radar / Pulse",
+        icon: "💓",
+        weight: w.radar || 0.35,
+        subscore: sb.heart_rate_radar != null ? sb.heart_rate_radar : 0.0,
+        signal: (victim && victim.sensors && victim.sensors.heart_rate_radar && victim.sensors.heart_rate_radar.value != null)
+          ? `${victim.sensors.heart_rate_radar.value.toFixed(0)} BPM`
+          : (victim && victim.raw_sensor_frame && victim.raw_sensor_frame.radar_bpm != null ? `${victim.raw_sensor_frame.radar_bpm.toFixed(0)} BPM` : "Active Signal"),
+        role: "PRIMARY"
+      },
+      {
+        name: "Thermal Imaging",
+        icon: "🌡️",
+        weight: w.thermal || 0.25,
+        subscore: sb.thermal_imaging != null ? sb.thermal_imaging : 0.0,
+        signal: (victim && victim.sensors && victim.sensors.thermal_imaging && victim.sensors.thermal_imaging.value != null)
+          ? `${victim.sensors.thermal_imaging.value.toFixed(1)}°C`
+          : (victim && victim.raw_sensor_frame && victim.raw_sensor_frame.thermal_c != null ? `${victim.raw_sensor_frame.thermal_c.toFixed(1)}°C` : "Active Signal"),
+        role: "PRIMARY"
+      },
+      {
+        name: "Acoustic / Taps",
+        icon: "🔊",
+        weight: w.acoustic || 0.20,
+        subscore: sb.acoustic != null ? sb.acoustic : 0.0,
+        signal: f.tapping_detected
+          ? "👊 Tapping Active"
+          : ((victim && victim.sensors && victim.sensors.acoustic && victim.sensors.acoustic.value != null)
+              ? `${victim.sensors.acoustic.value.toFixed(0)} dB`
+              : (victim && victim.raw_sensor_frame && victim.raw_sensor_frame.acoustic_db != null ? `${victim.raw_sensor_frame.acoustic_db.toFixed(0)} dB` : "Nominal")),
+        role: "SUPPORTING"
+      },
+      {
+        name: "CO₂ Respiration",
+        icon: "💨",
+        weight: w.co2 || 0.10,
+        subscore: sb.co2 != null ? sb.co2 : 0.0,
+        signal: (victim && victim.sensors && victim.sensors.co2 && victim.sensors.co2.value != null)
+          ? `${victim.sensors.co2.value.toFixed(0)} PPM`
+          : (victim && victim.raw_sensor_frame && victim.raw_sensor_frame.co2_ppm != null ? `${victim.raw_sensor_frame.co2_ppm.toFixed(0)} PPM` : "Nominal"),
+        role: "SUPPORTING"
+      },
+      {
+        name: "Optical Camera",
+        icon: "📷",
+        weight: w.camera || 0.10,
+        subscore: sb.rgb_camera != null ? sb.rgb_camera : (sb.optical_camera != null ? sb.optical_camera : 0.0),
+        signal: (() => {
+          const camVal = (victim && victim.sensors && victim.sensors.rgb_camera && victim.sensors.rgb_camera.value != null)
+            ? victim.sensors.rgb_camera.value
+            : ((victim && victim.sensors && victim.sensors.optical_camera && victim.sensors.optical_camera.value != null)
+                ? victim.sensors.optical_camera.value
+                : (victim && victim.raw_sensor_frame ? victim.raw_sensor_frame.camera_confidence : null));
+          if (camVal == null) return "Standard";
+          const pct = camVal <= 1.0 ? Math.round(camVal * 100) : Math.round(camVal);
+          return `${pct}% Conf`;
+        })(),
+        role: "SUPPORTING"
+      }
+    ];
+
+    let sumWeightedScore = 0;
+
+    const rowsHtml = modalities.map(m => {
+      const share = m.weight * m.subscore * rel;
+      sumWeightedScore += m.weight * m.subscore;
+      const isContributing = m.subscore > 0.01;
+      const scoreColor = m.subscore >= 0.7 ? "#16a34a" : (m.subscore >= 0.3 ? "#2563eb" : (m.subscore > 0.05 ? "#ea580c" : "#64748b"));
+      const pctWidth = Math.min(100, Math.max(0, Math.round(m.subscore * 100)));
+
+      return `
+        <tr>
+          <td>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span>${m.icon}</span>
+              <strong>${escapeHtml(m.name)}</strong>
+            </div>
+          </td>
+          <td><span class="ai-calc-pill weight">${(m.weight * 100).toFixed(0)}%</span></td>
+          <td style="font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: ${isContributing ? '#0f2547' : '#8998b8'}; font-weight: 600;">
+            ${escapeHtml(m.signal)}
+          </td>
+          <td>
+            <div style="display: flex; flex-direction: column; gap: 4px; min-width: 100px;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                <span class="ai-calc-pill score" style="color: ${scoreColor}; font-weight: 700;">${m.subscore.toFixed(2)}</span>
+                <span style="font-size: 10.5px; color: var(--ink-dim); font-family: 'JetBrains Mono', monospace;">${pctWidth}%</span>
+              </div>
+              <div class="ai-calc-progress-wrap">
+                <div class="ai-calc-progress-fill" style="width: ${pctWidth}%; background: ${scoreColor};"></div>
+              </div>
+            </div>
+          </td>
+          <td><span class="ai-calc-pill rel">${rel.toFixed(2)}</span></td>
+          <td style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: ${share > 0 ? '#2563eb' : '#8998b8'};">
+            +${share.toFixed(3)}
+          </td>
+        </tr>
+      `;
+    }).join("");
+
+    el.calcTableBody.innerHTML = rowsHtml;
+
+    // Arithmetic lines
+    if (el.mathConfidenceLine) {
+      el.mathConfidenceLine.innerHTML = `100 × (${sumWeightedScore.toFixed(3)} Σ wᵢ · sᵢ) × ${rel.toFixed(2)} = <strong>${f.confidence_pct.toFixed(1)}%</strong>`;
+    }
+    if (el.mathHazardLine) {
+      const hazardBonus = Math.max(0, f.hazard_multiplier - 1.0);
+      el.mathHazardLine.innerHTML = `Base (1.00) + Hazard Bonuses (+${hazardBonus.toFixed(3)}) = <strong>${f.hazard_multiplier.toFixed(3)}x</strong>`;
+    }
+    if (el.mathSpsLine) {
+      el.mathSpsLine.innerHTML = `${f.confidence_pct.toFixed(1)}% × ${f.hazard_multiplier.toFixed(3)} = <strong style="color: #2563eb; font-size: 13.5px;">${f.sps.toFixed(2)} SPS</strong> (${f.triage_class})`;
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Dedicated Earthquake & Geotechnical Intelligence Section
+  // ------------------------------------------------------------------ //
+
+  function renderEarthquakeSection(profile, f, victim, landslideRisk) {
+    if (!el.eqVibVal) return;
+
+    let vibVal = 0.0;
+    let tiltVal = 0.0;
+    let aftershockBonus = 0.0;
+    let kitBonus = 0.0;
+
+    if (f && f.hazard_breakdown) {
+      const hb = f.hazard_breakdown;
+      if (hb.vibration != null && hb.vibration > 0) {
+        vibVal = (hb.vibration / 0.20) * 20.0;
+      }
+      if (hb.tilt != null && hb.tilt > 0) {
+        tiltVal = 5.0 + (hb.tilt / 0.30) * (15.0 - 5.0);
+      }
+      aftershockBonus = hb.aftershock_soil_compound || 0.0;
+      kitBonus = hb.kit_imu || 0.0;
+    }
+
+    if (profile && profile.sensor_matrix) {
+      const vibSensor = profile.sensor_matrix.find(s => (s.sensor_type || "").toLowerCase().includes("vibration") || (s.sensor_type || "").toLowerCase().includes("seismic"));
+      if (vibSensor && vibSensor.current_value != null && vibSensor.current_value > 0) {
+        vibVal = vibSensor.current_value;
+      }
+      const tiltSensor = profile.sensor_matrix.find(s => (s.sensor_type || "").toLowerCase().includes("tilt") || (s.sensor_type || "").toLowerCase().includes("inclinometer"));
+      if (tiltSensor && tiltSensor.current_value != null && tiltSensor.current_value > 0) {
+        tiltVal = tiltSensor.current_value;
+      }
+    }
+
+    if (landslideRisk && landslideRisk.score_breakdown && landslideRisk.score_breakdown.tilt_subscore > 0) {
+      tiltVal = Math.max(tiltVal, (landslideRisk.score_breakdown.tilt_subscore / 25.0) * 15.0);
+    }
+
+    const eqTotalBonus = (f && f.hazard_breakdown ? (f.hazard_breakdown.vibration || 0) + (f.hazard_breakdown.tilt || 0) + aftershockBonus + kitBonus : 0);
+
+    if (el.eqScenarioBadge) {
+      el.eqScenarioBadge.textContent = profile ? `${profile.name} · Geotechnical Core` : "Seismic & Inclinometer Tracking";
+    }
+
+    el.eqVibVal.textContent = `${vibVal.toFixed(1)} mm/s`;
+    if (vibVal >= 10.0) {
+      el.eqVibStatus.textContent = "CRITICAL VIB";
+      el.eqVibStatus.className = "ai-eq-status trend-rising";
+    } else if (vibVal >= 3.0) {
+      el.eqVibStatus.textContent = "ELEVATED";
+      el.eqVibStatus.className = "ai-eq-status trend-abnormal";
+    } else {
+      el.eqVibStatus.textContent = "NOMINAL";
+      el.eqVibStatus.className = "ai-eq-status trend-nominal";
+    }
+
+    el.eqTiltVal.textContent = `${tiltVal.toFixed(1)}°`;
+    if (tiltVal >= 10.0) {
+      el.eqTiltStatus.textContent = "SHEAR FAILURE";
+      el.eqTiltStatus.className = "ai-eq-status trend-rising";
+    } else if (tiltVal >= 4.0) {
+      el.eqTiltStatus.textContent = "UNSTABLE TILT";
+      el.eqTiltStatus.className = "ai-eq-status trend-abnormal";
+    } else {
+      el.eqTiltStatus.textContent = "STABLE";
+      el.eqTiltStatus.className = "ai-eq-status trend-nominal";
+    }
+
+    if (el.eqMultiplierShare) {
+      el.eqMultiplierShare.textContent = `+${eqTotalBonus.toFixed(3)}x`;
+    }
+
+    if (el.eqAftershockStatus) {
+      if (aftershockBonus > 0 || (profile && profile.name.toLowerCase().includes("earthquake"))) {
+        el.eqAftershockStatus.textContent = "ACTIVE TREMOR";
+        if (el.eqAftershockSub) {
+          el.eqAftershockSub.textContent = "COMPOUND SOIL RISK";
+          el.eqAftershockSub.className = "ai-eq-status trend-rising";
+        }
+      } else {
+        el.eqAftershockStatus.textContent = "NO TREMORS";
+        if (el.eqAftershockSub) {
+          el.eqAftershockSub.textContent = "DECAYED / STABLE";
+          el.eqAftershockSub.className = "ai-eq-status trend-nominal";
+        }
+      }
+    }
+
+    if (el.eqKitStatus) {
+      if (kitBonus > 0) {
+        el.eqKitStatus.textContent = "DISTURBANCE DETECTED";
+        if (el.eqKitSub) {
+          el.eqKitSub.textContent = "LOCALIZED JITTER";
+          el.eqKitSub.className = "ai-eq-status trend-abnormal";
+        }
+      } else {
+        el.eqKitStatus.textContent = "QUIESCENT";
+        if (el.eqKitSub) {
+          el.eqKitSub.textContent = "NO JITTER";
+          el.eqKitSub.className = "ai-eq-status trend-nominal";
+        }
+      }
+    }
+
+    // Before vs After Impact on SPS
+    if (f) {
+      const nonSeismicMultiplier = Math.max(1.0, f.hazard_multiplier - eqTotalBonus);
+      const beforeSps = f.confidence_pct * nonSeismicMultiplier;
+      const afterSps = f.sps;
+      const delta = Math.max(0, afterSps - beforeSps);
+
+      if (el.eqBeforeSps) el.eqBeforeSps.textContent = `${beforeSps.toFixed(2)} SPS`;
+      if (el.eqAfterSps) el.eqAfterSps.textContent = `${afterSps.toFixed(2)} SPS`;
+      if (el.eqSpsDelta) {
+        if (delta > 0.001) {
+          el.eqSpsDelta.textContent = `+${delta.toFixed(2)} pts (Seismic Multiplier +${eqTotalBonus.toFixed(3)}x)`;
+        } else {
+          el.eqSpsDelta.textContent = "+0.00 pts (No seismic escalation)";
+        }
+      }
+    } else {
+      if (el.eqBeforeSps) el.eqBeforeSps.textContent = "--";
+      if (el.eqAfterSps) el.eqAfterSps.textContent = "--";
+      if (el.eqSpsDelta) el.eqSpsDelta.textContent = "--";
+    }
   }
 
   // ------------------------------------------------------------------ //
@@ -626,20 +949,21 @@
     if (!el.valPipeEvidence) return;
 
     const primaryCount = profile && profile.sensor_matrix ? profile.sensor_matrix.filter(s => s.role === "PRIMARY" || s.role === "SUPPORTING").length : 0;
-    el.valPipeEvidence.textContent = `${primaryCount} Active Modalities`;
 
     if (f) {
+      el.valPipeEvidence.textContent = `${primaryCount} Active Modalities`;
       el.valPipeConfidence.textContent = `${f.confidence_pct.toFixed(1)}% (Rel: ${(f.reliability || 0).toFixed(2)})`;
-      el.valPipeTriage.textContent = `${TRIAGE_EMOJI[f.triage_class] || ""} ${f.triage_class}`;
-      el.valPipeHazard.textContent = `+${f.hazard_multiplier.toFixed(2)}x Multiplier`;
-      el.valPipeSps.textContent = `${f.sps.toFixed(2)} SPS`;
-      el.valPipePriority.textContent = f.triage_class === "HIGH" ? "🔴 URGENT SAR" : (f.triage_class === "MEDIUM" ? "🟠 PRIORITY" : "🟡 MONITOR");
+      el.valPipeTriage.textContent = `Fused: ${f.confidence_pct.toFixed(1)}%`;
+      el.valPipeHazard.textContent = `Multiplier: ${f.hazard_multiplier.toFixed(2)}x`;
+      if (el.valPipeSps) el.valPipeSps.textContent = `${f.sps.toFixed(2)} SPS`;
+      el.valPipePriority.textContent = `${f.sps.toFixed(1)} SPS · ${TRIAGE_EMOJI[f.triage_class] || ""} ${f.triage_class}`;
     } else {
-      el.valPipeConfidence.textContent = "0.0% (Standby)";
-      el.valPipeTriage.textContent = "NO VITALS";
-      el.valPipeHazard.textContent = "1.00x Base";
-      el.valPipeSps.textContent = "0.00 SPS";
-      el.valPipePriority.textContent = "ROUTINE";
+      el.valPipeEvidence.textContent = primaryCount > 0 ? `${primaryCount} Configured Channels` : "Standby";
+      el.valPipeConfidence.textContent = "Confidence: --%";
+      el.valPipeTriage.textContent = "Fused: --%";
+      el.valPipeHazard.textContent = "Multiplier: --x";
+      if (el.valPipeSps) el.valPipeSps.textContent = "-- SPS";
+      el.valPipePriority.textContent = "-- SPS · STANDBY";
     }
   }
 
@@ -650,44 +974,139 @@
   function renderExplainableChecklist(profile, f, riskMeta, landslide, rain, baro, gas, corr) {
     if (!el.evidenceBullets) return;
 
-    const bullets = [];
+    const sections = [];
 
+    // 1. Which sensors increased confidence
+    const confSensors = [];
+    if (f && f.score_breakdown) {
+      const sb = f.score_breakdown;
+      if (sb.heart_rate_radar > 0.05) confSensors.push(`Radar pulse (score: ${sb.heart_rate_radar.toFixed(2)})`);
+      if (sb.thermal_imaging > 0.05) confSensors.push(`Thermal body heat (score: ${sb.thermal_imaging.toFixed(2)})`);
+      if (sb.acoustic > 0.05 || f.tapping_detected) confSensors.push(`Acoustic vibrations${f.tapping_detected ? ' [Tapping Detected]' : ''} (score: ${(sb.acoustic || 0).toFixed(2)})`);
+      if (sb.co2 > 0.05) confSensors.push(`CO₂ exhalation (score: ${sb.co2.toFixed(2)})`);
+      if (sb.rgb_camera > 0.05 || (sb.optical_camera && sb.optical_camera > 0.05)) confSensors.push(`Optical camera confirmation (score: ${(sb.rgb_camera || sb.optical_camera).toFixed(2)})`);
+    }
+
+    if (confSensors.length) {
+      sections.push({
+        title: "Life-Sign Confidence Contributors",
+        desc: `${confSensors.join(" and ")} actively increased detection confidence to ${f.confidence_pct.toFixed(1)}%.`
+      });
+    } else if (f) {
+      sections.push({
+        title: "Life-Sign Assessment",
+        desc: "All physiological sensor channels currently below critical vital detection thresholds (0.00 subscore)."
+      });
+    }
+
+    // 2. Which hazards increased the multiplier
+    const hazardFactors = [];
+    if (f && f.hazard_breakdown) {
+      const hb = f.hazard_breakdown;
+      if (hb.depth > 0) hazardFactors.push(`Burial depth (+${hb.depth.toFixed(2)}x)`);
+      if (hb.secondary_hazard > 0) hazardFactors.push(`Active secondary hazard path (+${hb.secondary_hazard.toFixed(2)}x)`);
+      if (hb.vibration > 0) hazardFactors.push(`Ground vibration (+${hb.vibration.toFixed(2)}x)`);
+      if (hb.tilt > 0) hazardFactors.push(`Ground tilt (+${hb.tilt.toFixed(2)}x)`);
+      if (hb.rain > 0) hazardFactors.push(`Rainfall rate (+${hb.rain.toFixed(2)}x)`);
+      if (hb.soil > 0) hazardFactors.push(`Saturated soil (+${hb.soil.toFixed(2)}x)`);
+      if (hb.water_level > 0 || hb.water_rising > 0) hazardFactors.push(`Water immersion (+${((hb.water_level || 0) + (hb.water_rising || 0)).toFixed(2)}x)`);
+      if (hb.aftershock_soil_compound > 0) hazardFactors.push(`Compound aftershock × soil (+${hb.aftershock_soil_compound.toFixed(2)}x)`);
+      if (hb.pressure_drop > 0) hazardFactors.push(`Barometric depression (+${hb.pressure_drop.toFixed(2)}x)`);
+      if (hb.kit_imu > 0) hazardFactors.push(`Local kit disturbance (+${hb.kit_imu.toFixed(2)}x)`);
+    }
+
+    if (hazardFactors.length) {
+      sections.push({
+        title: "Situational Hazard Multipliers",
+        desc: `${hazardFactors.join(", ")} raised the hazard multiplier to ${f.hazard_multiplier.toFixed(3)}x.`
+      });
+    } else if (f) {
+      sections.push({
+        title: "Hazard Synthesis",
+        desc: "Environmental threats currently operating at baseline nominal multiplier (1.000x)."
+      });
+    }
+
+    // 3. Which sensors are unavailable or weak / dormant
+    if (f && f.score_breakdown) {
+      const sb = f.score_breakdown;
+      const weakSensors = [];
+
+      if (sb.heart_rate_radar <= 0.05) weakSensors.push("Radar (no rhythmic pulse)");
+      if (sb.thermal_imaging <= 0.05) weakSensors.push("Thermal (within ambient envelope)");
+      if (sb.acoustic <= 0.05 && !f.tapping_detected) weakSensors.push("Acoustic (no resonant tapping detected)");
+      if (sb.co2 <= 0.05) weakSensors.push("CO₂ (baseline ambient ~410 PPM)");
+      if ((sb.rgb_camera || 0) <= 0.05 && (sb.optical_camera || 0) <= 0.05) weakSensors.push("Optical (obscured / dark void)");
+
+      if (profile && profile.sensor_matrix) {
+        profile.sensor_matrix.filter(s => s.role === "INACTIVE").forEach(s => {
+          if (!weakSensors.some(ws => ws.toLowerCase().includes(s.sensor_type.toLowerCase()))) {
+            weakSensors.push(`${s.sensor_type} (de-weighted for ${profile.name || 'scenario'})`);
+          }
+        });
+      }
+
+      if (weakSensors.length) {
+        sections.push({
+          title: "Unavailable or Weak Sensor Modalities",
+          desc: `${weakSensors.join(" · ")} — these channels contributed 0.00 to prevent false-alarm escalation.`
+        });
+      }
+    }
+
+    // 4. Why the final triage level was selected
+    if (f) {
+      const triage = f.triage_class;
+      let rationale = "";
+      if (triage === "HIGH") {
+        rationale = f.tapping_detected
+          ? `Classified as HIGH PRIORITY: Deliberate acoustic tapping detected (lowering high threshold to 15%) combined with verified life signs (Confidence ${f.confidence_pct.toFixed(1)}%).`
+          : `Classified as HIGH PRIORITY: Multi-modal Confidence (${f.confidence_pct.toFixed(1)}% ≥ 30.0%) and SPS (${f.sps.toFixed(2)}) demand immediate tactical SAR extraction.`;
+      } else if (triage === "MEDIUM") {
+        rationale = `Classified as MEDIUM PRIORITY: Confidence (${f.confidence_pct.toFixed(1)}% in 15%–30% window) confirms probable survivor requiring prioritized response.`;
+      } else if (triage === "LOW") {
+        rationale = `Classified as LOW PRIORITY: Confidence (${f.confidence_pct.toFixed(1)}% in 5%–15% range) shows weak physiological signatures requiring secondary sensor passes.`;
+      } else if (triage === "SAFE") {
+        rationale = `Classified as SAFE / SELF-EVACUATING: Visual and thermal motility confirm ambulatory survivor without life-threatening burial.`;
+      } else {
+        rationale = `Classified as NO VITAL SIGNS: Fused confidence (${f.confidence_pct.toFixed(1)}% < 5.0%) confirms absence of detectable vital rhythms.`;
+      }
+
+      sections.push({
+        title: "Triage & Rescue Priority Rationale",
+        desc: rationale
+      });
+    }
+
+    // Geotechnical / Cross-Modal Specifics
     if (landslide && landslide.risk_score >= 50) {
-      bullets.push("Soil moisture saturation exceeded the geotechnical warning threshold (>70%).");
-      bullets.push("Inclinometer ground tilt rate is abnormal (+10.5° vs 3.0° baseline limit).");
-      bullets.push("Geotechnical condition persisted across multiple consecutive observation cycles.");
+      sections.push({
+        title: "Geotechnical Warning",
+        desc: `Soil moisture saturation and inclinometer tilt rate confirm active slope failure vector.`
+      });
     }
 
-    if (rain && rain.rainfall && rain.rainfall.rainfall_rate_mm_h >= 10) {
-      bullets.push(`Active precipitation intensity measured at ${rain.rainfall.rainfall_rate_mm_h.toFixed(1)} mm/h (${rain.rainfall.classification || 'Active'}).`);
+    if (corr && corr.correlation && corr.correlation.synergy_bonus > 0) {
+      sections.push({
+        title: "Optical & Thermal Synergy",
+        desc: `Cross-modal visual and infrared synergy verified (+${Math.round(corr.correlation.synergy_bonus * 100)}% confidence bonus).`
+      });
     }
 
-    if (gas && gas.gas_smoke && gas.gas_smoke.gas_concentration_ppm >= 50) {
-      bullets.push(`Toxic gas concentration at ${gas.gas_smoke.gas_concentration_ppm.toFixed(1)} PPM exceeding ambient safety criteria.`);
+    if (!sections.length) {
+      sections.push({
+        title: "Standby Operational Mode",
+        desc: "AI Decision Center standing by. Multi-modal sensor cross-gating active to prevent single-sensor false alarms."
+      });
     }
 
-    if (corr && corr.correlation) {
-      if (corr.correlation.synergy_bonus > 0) {
-        bullets.push(`Optical and thermal cross-modal synergy verified (+${Math.round(corr.correlation.synergy_bonus * 100)}% confidence bonus).`);
-      }
-      if (corr.correlation.explainable_summary) {
-        bullets.push(corr.correlation.explainable_summary);
-      }
-    }
-
-    if (f && f.contributing_sensors && f.contributing_sensors.length) {
-      bullets.push(`Multi-sensor vital fusion validated across ${f.contributing_sensors.length} independent physical sensors.`);
-    }
-
-    if (!bullets.length) {
-      bullets.push("All monitored channels currently within nominal safety baseline.");
-      bullets.push("Multi-modal sensor cross-gating active to prevent single-sensor false alarms.");
-    }
-
-    el.evidenceBullets.innerHTML = bullets.map(b => `
+    el.evidenceBullets.innerHTML = sections.map(s => `
       <div class="ai-bullet-item">
         <span class="ai-bullet-icon">✓</span>
-        <span>${escapeHtml(b)}</span>
+        <div>
+          <strong style="color: var(--ink, #0f2547); display: block; font-size: 12px; margin-bottom: 2px;">${escapeHtml(s.title)}</strong>
+          <span style="font-size: 11.5px; color: var(--ink-dim, #4d5f80); line-height: 1.4;">${escapeHtml(s.desc)}</span>
+        </div>
       </div>
     `).join("");
 
@@ -710,13 +1129,13 @@
 
   function renderOperationalPanel(riskMeta, f, profile, landslide, rain, gas) {
     // Decision Summary Metrics
-    if (el.summaryRiskScore) el.summaryRiskScore.textContent = `${riskMeta.score} / 100`;
-    if (el.summaryConfidence) el.summaryConfidence.textContent = f ? `${f.confidence_pct.toFixed(1)}%` : "0.0%";
+    if (el.summaryRiskScore) el.summaryRiskScore.textContent = profile ? `${riskMeta.score} / 100` : "-- / 100";
+    if (el.summaryConfidence) el.summaryConfidence.textContent = f ? `${f.confidence_pct.toFixed(1)}%` : "--%";
     if (el.summaryEvidenceStrength) {
       const count = profile && profile.sensor_matrix ? profile.sensor_matrix.filter(s => s.role === "PRIMARY" || s.role === "SUPPORTING").length : 0;
-      el.summaryEvidenceStrength.textContent = `${count} Modalities`;
+      el.summaryEvidenceStrength.textContent = count > 0 ? `${count} Modalities` : "--";
     }
-    if (el.summaryRiskLevel) el.summaryRiskLevel.textContent = riskMeta.level;
+    if (el.summaryRiskLevel) el.summaryRiskLevel.textContent = profile ? riskMeta.level : "STANDBY";
 
     // Active Tactical Alert Card
     if (riskMeta.score >= 50 || (f && f.triage_class === "HIGH")) {
@@ -1370,8 +1789,10 @@
     if (el.statusSub) el.statusSub.textContent = "— STANDBY —";
     if (el.statusMessage) el.statusMessage.textContent = msg;
 
-    const idleRisk = { score: 0, level: "NORMAL", factors: [], trend: "No active hazard detected" };
+    const idleRisk = { score: 0, level: "STANDBY", factors: [], trend: "Waiting for live scenario telemetry…" };
     renderHeroSection(null, null, idleRisk);
+    renderCalculationWorkbench(null, null, null, idleRisk);
+    renderEarthquakeSection(null, null, null, null);
     renderWhyBanner(null, null, idleRisk, null, null, null, null, null);
     renderEvidenceSection(null, null, null, null, null);
     renderFusionDiagram(null, 0, 0);

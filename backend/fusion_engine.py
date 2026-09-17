@@ -115,6 +115,10 @@ WEIGHT_ACOUSTIC = 0.25
 WEIGHT_CO2 = 0.10
 WEIGHT_CAMERA = 0.05
 
+# Configurable Subsurface UWB Bioradar Weight for Landslide Scenario
+# NOTE: This weight is a SIMULATION / DESIGN PARAMETER, not experimentally validated.
+WEIGHT_UWB_LANDSLIDE = 0.40
+
 # Triage confidence-% thresholds
 HIGH_THRESHOLD_PCT = 30.0
 TAP_HIGH_MIN_PCT = 15.0          # lower bar for HIGH when deliberate tapping is present
@@ -570,13 +574,30 @@ def fuse_victim(
     co2_score = _co2_score(co2_ppm)
     camera_score = _camera_score(camera_conf)
 
-    raw_fused = (
-        WEIGHT_RADAR * radar_score
-        + WEIGHT_THERMAL * thermal_score
-        + WEIGHT_ACOUSTIC * acoustic_score
-        + WEIGHT_CO2 * co2_score
-        + WEIGHT_CAMERA * camera_score
-    )
+    has_uwb = SensorType.UWB_BIORADAR in by_sensor
+    uwb_val = value_of(SensorType.UWB_BIORADAR, 0.0)
+    uwb_score = _clamp01(uwb_val / 100.0)
+
+    is_landslide = bool(scenario_id and ("landslide" in str(scenario_id).lower() or "mudslide" in str(scenario_id).lower() or "debris" in str(scenario_id).lower()))
+
+    if is_landslide or has_uwb:
+        # Landslide / Subsurface SAR fusion equation incorporating UWB Bioradar evidence
+        # NOTE: Weight coefficients are configurable simulation parameters.
+        raw_fused = (
+            WEIGHT_UWB_LANDSLIDE * uwb_score
+            + 0.20 * acoustic_score
+            + 0.15 * thermal_score
+            + 0.15 * co2_score
+            + 0.10 * camera_score
+        )
+    else:
+        raw_fused = (
+            WEIGHT_RADAR * radar_score
+            + WEIGHT_THERMAL * thermal_score
+            + WEIGHT_ACOUSTIC * acoustic_score
+            + WEIGHT_CO2 * co2_score
+            + WEIGHT_CAMERA * camera_score
+        )
 
     # measurement reliability = average sensor self-reported confidence
     # (this is where battery/signal degradation from sensor_simulator.py
@@ -628,6 +649,8 @@ def fuse_victim(
         SensorType.CO2.value: co2_score,
         SensorType.RGB_CAMERA.value: camera_score,
     }
+    if SensorType.UWB_BIORADAR in by_sensor or is_landslide:
+        score_breakdown[SensorType.UWB_BIORADAR.value] = uwb_score
     if SensorType.WATER_LEVEL in by_sensor:
         # Display-only: water level is surfaced here so the UI/API can show
         # it alongside the other sensor readings, but it is intentionally

@@ -28,11 +28,17 @@ from backend.notification_dispatch import (
 
 
 @pytest.fixture(autouse=True)
-def setup_test_environment():
-    """Initialize DB and seed teams and scenarios before each test."""
+def setup_test_environment(monkeypatch):
+    """Initialize DB and seed teams and scenarios before each test with isolated SMSGate env."""
     db.init_db()
     db.seed_builtin_teams()
     db.seed_builtin_scenarios()
+    monkeypatch.setenv("SMS_PROVIDER", "SMSGATE")
+    monkeypatch.setenv("SMSGATE_ENABLED", "true")
+    monkeypatch.setenv("SMSGATE_LOCAL_URL", "http://192.168.1.100:8080")
+    monkeypatch.setenv("SMSGATE_USERNAME", "test_user")
+    monkeypatch.setenv("SMSGATE_PASSWORD", "test_password")
+    monkeypatch.setenv("SMSGATE_SIM_NUMBER", "1")
 
 
 # ====================================================================== #
@@ -122,7 +128,7 @@ def test_commander_assign_job_triggers_smsgate_sms():
         assert mock_post.called
         post_kwargs = mock_post.call_args[1]
         sent_payload = post_kwargs["json"]
-        assert sent_payload["phoneNumbers"] == ["+919363879303"]
+        assert sent_payload["phoneNumbers"] == ["+918098897666"]
         msg_text = sent_payload["textMessage"]["text"]
 
         # Verify canonical SMS text content
@@ -151,9 +157,9 @@ def test_dispatch_job_assignment_notifications_dynamic_phone_resolution():
             priority="MEDIUM",
         )
         assert res_alpha["sms_status"] == "SENT"
-        assert res_alpha["recipient_mobile"] == "+919363879303"
+        assert res_alpha["recipient_mobile"] == "+918098897666"
         sent_alpha = mock_post.call_args[1]["json"]
-        assert sent_alpha["phoneNumbers"] == ["+919363879303"]
+        assert sent_alpha["phoneNumbers"] == ["+918098897666"]
 
     # Test for BRAVO member
     with patch("httpx.post", return_value=mock_resp) as mock_post:

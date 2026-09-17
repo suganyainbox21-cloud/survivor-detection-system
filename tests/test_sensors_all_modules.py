@@ -7,7 +7,7 @@ Camera, GPS, and Sensor Health Diagnostics.
 
 import pytest
 import math
-from backend.models import (
+from models import (
     SensorType,
     SensorReading,
     SensorHealthStatus,
@@ -16,8 +16,8 @@ from backend.models import (
     VictimStatus,
     SensorSignatureRange,
 )
-from backend.sensor_simulator import SensorSimulator, SensorNode
-from backend.scenario_loader import SiteEnvironment, load_scenario
+from sensor_simulator import SensorSimulator, SensorNode
+from scenario_loader import SiteEnvironment, load_scenario
 
 
 def test_sensor_types_coverage():

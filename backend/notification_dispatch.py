@@ -54,13 +54,13 @@ def normalize_phone_number_e164(phone_raw: Optional[str]) -> Optional[str]:
     Normalization Rules:
     1. Remove spaces, hyphens, parentheses and other non-digit characters except the leading +.
     3. Indian 10-digit mobile starting with 6, 7, 8, or 9:
-       9363879303 -> +919363879303
+       8098897666 -> +918098897666
     4. Indian number with leading 0 followed by 10 digits starting with 6-9:
-       09363879303 -> +919363879303
+       08098897666 -> +918098897666
     5. Already an Indian E.164 number (+91 followed by 10 digits starting with 6-9):
-       +919363879303 -> +919363879303
+       +918098897666 -> +918098897666
     6. 12-digit Indian number without + (91 followed by 10 digits starting with 6-9):
-       919363879303 -> +919363879303
+       918098897666 -> +918098897666
     7. Preserve valid international E.164 numbers beginning with + instead of blindly adding +91:
        +14155238886 -> +14155238886, +447911123456 -> +447911123456
     8. Reject invalid/ambiguous phone numbers instead of sending malformed values (returns None).
@@ -81,7 +81,7 @@ def normalize_phone_number_e164(phone_raw: Optional[str]) -> Optional[str]:
         return None
 
     # 4. Indian number beginning with 0 followed by 10 digits starting with 6-9
-    # e.g., 09363879303 -> +919363879303
+    # e.g., 08098897666 -> +918098897666
     if not has_plus and len(digits) == 11 and digits.startswith("0"):
         sub = digits[1:]
         if sub[0] in "6789":
@@ -89,14 +89,14 @@ def normalize_phone_number_e164(phone_raw: Optional[str]) -> Optional[str]:
         return None
 
     # 3. Indian 10-digit mobile number starting with 6, 7, 8, or 9
-    # e.g., 9363879303 -> +919363879303
+    # e.g., 8098897666 -> +918098897666
     if not has_plus and len(digits) == 10:
         if digits[0] in "6789":
             return f"+91{digits}"
         return None
 
     # 6. Indian 12-digit number without + (starts with 91 followed by 10 digits starting with 6-9)
-    # e.g., 919363879303 -> +919363879303
+    # e.g., 918098897666 -> +918098897666
     if not has_plus and len(digits) == 12 and digits.startswith("91"):
         sub = digits[2:]
         if sub[0] in "6789":
@@ -123,15 +123,15 @@ def normalize_phone_number_e164(phone_raw: Optional[str]) -> Optional[str]:
 normalize_smsgate_phone = normalize_phone_number_e164
 
 
-def resolve_recipient_mobile(member_id: str, team_id: Optional[str] = None) -> Dict[str, str]:
+def resolve_recipient_mobile(member_id: str, team_id: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, str]:
     """
     Resolves assigned member mobile number from persistent backend personnel database.
     When Commander selects Alpha Team -> Alpha Member 1, resolves:
-    Mobile: 9363879303
-    Normalized: +919363879303
-    Masked: +91 93638****03
+    Mobile: 8098897666
+    Normalized: +918098897666
+    Masked: +91 80988****66
     """
-    return db.resolve_member_contact_info(member_id, team_id=team_id)
+    return db.resolve_member_contact_info(member_id, team_id=team_id, db_path=db_path)
 
 
 def check_smsgate_health(
@@ -326,7 +326,13 @@ def dispatch_smsgate_sms(
     # unless explicitly requested via ALLOW_REAL_SMSGATE_IN_TESTS=true
     try:
         from unittest.mock import Mock, MagicMock
-        is_mocked = isinstance(httpx.post, (Mock, MagicMock))
+        is_mocked = (
+            isinstance(httpx.post, (Mock, MagicMock))
+            or hasattr(httpx.post, "mock_calls")
+            or hasattr(httpx.post, "assert_called")
+            or hasattr(httpx.post, "_mock_return_value")
+            or "mock" in type(httpx.post).__name__.lower()
+        )
     except Exception:
         is_mocked = False
 
@@ -473,6 +479,7 @@ def dispatch_sms_channel(
     phone_normalized: str,
     message_text: str,
     rescue_command_id: str,
+    db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Dispatches SMS alert exclusively through the SMSGate local server gateway layer.
@@ -509,6 +516,60 @@ def dispatch_sms_channel(
     )
 
 
+def parse_sms_acceptance_command(message_text: Optional[str]) -> Optional[str]:
+    """
+    Strictly parses incoming SMS messages for mission or work assignment acceptance.
+    Valid format: ACCEPT <COMMAND_ID_OR_ASSIGNMENT_ID>
+    Case-insensitive keyword ACCEPT.
+    
+    Examples:
+      'ACCEPT CMD-12345' -> 'CMD-12345'
+      'accept cmd-12345' -> 'CMD-12345'
+      '  ACCEPT ASN-9876  ' -> 'ASN-9876'
+    
+    Rejects:
+      'ACCEPT', 'YES', 'OK', 'ACCEPT PLEASE', 'ACCEPT CMD-12345 EXTRA', 'RANDOM TEXT' -> None
+    """
+    if not message_text or not isinstance(message_text, str):
+        return None
+    cleaned = message_text.strip()
+    # Must start with ACCEPT, followed by a valid command/assignment identifier with prefix or hyphen
+    match = re.match(r"^(?i:ACCEPT)\s+((?i:CMD|ASN|JOB|MSN|NOTIF|ALT)[-_][A-Za-z0-9\-_]{2,36}|[A-Za-z0-9]+[-_][A-Za-z0-9\-_]+)$", cleaned)
+    if match:
+        return match.group(1).strip().upper()
+    return None
+
+
+def send_acceptance_confirmation_sms(
+    phone_normalized: str,
+    command_id: str,
+    member_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Sends non-blocking confirmation SMS to rescuer phone after valid acceptance.
+    """
+    msg = (
+        f"RIDGEWATCH\n\n"
+        f"Command {command_id} accepted successfully.\n\n"
+        f"Rescue tracking has been activated."
+    )
+    try:
+        return dispatch_sms_channel(
+            phone_normalized=phone_normalized,
+            message_text=msg,
+            rescue_command_id=f"CONF-{command_id}",
+            db_path=db_path,
+        )
+    except Exception as ex:
+        logger.warning(f"[SMS] Confirmation SMS failed non-blocking: {ex}")
+        return {
+            "status": "FAILED",
+            "error": str(ex),
+            "provider": "SMSGATE",
+        }
+
+
 def dispatch_rescue_command_notifications(
     command_id: str,
     team_id: str,
@@ -527,7 +588,7 @@ def dispatch_rescue_command_notifications(
     """
     Main entrypoint invoked when Commander assigns a rescue command.
     Uses the EXACT SAME rescue_command_id (Single Source Event).
-    Dispatches to SMSGate SMS.
+    Dispatches to SMSGate SMS with explicit acceptance instructions.
     Records truthful channel delivery states in Notification Center.
     """
     effective_mission_id = mission_id or f"MSN-{command_id}"
@@ -540,7 +601,7 @@ def dispatch_rescue_command_notifications(
     phone_normalized = contact["phone_normalized"]
     phone_masked = contact["phone_masked"]
 
-    # 2. Build Message Content
+    # 2. Build Message Content with Two-Way Acceptance Instructions
     msg_body = (
         f"🚨 [RIDGEWATCH RESCUE MISSION]\n"
         f"Command: {command_id}\n"
@@ -549,15 +610,55 @@ def dispatch_rescue_command_notifications(
         f"Priority: {priority} | SPS: {sps}%\n"
         f"Location: {label} ({destination_latitude:.5f}, {destination_longitude:.5f})\n"
         f"Distance: ~{int(distance_m)}m\n"
-        f"Action: {action_text}"
+        f"Action: {action_text}\n\n"
+        f"To accept this mission, reply:\n"
+        f"ACCEPT {command_id}"
     )
 
-    # 3. Independent Dispatch: SMS Channel
-    sms_res = dispatch_sms_channel(
-        phone_normalized=phone_normalized,
-        message_text=msg_body,
-        rescue_command_id=command_id,
-    )
+    # 3. Multi-Channel Dispatch: Failover Layer or Direct SMSGate
+    failover_val = os.getenv("COMMUNICATION_FAILOVER_ENABLED", "false").lower().strip()
+    failover_enabled = failover_val in ("true", "1", "yes", "on")
+
+    if failover_enabled:
+        try:
+            try:
+                from communication import get_communication_router, MessagePriority
+            except ImportError:
+                from backend.communication import get_communication_router, MessagePriority
+            router = get_communication_router(db_path=db_path)
+            prio_enum = getattr(MessagePriority, priority.upper(), MessagePriority.HIGH)
+            routed_msg = router.dispatch_alert(
+                recipient=phone_normalized or contact["full_name"],
+                payload=msg_body,
+                priority=prio_enum,
+                alert_id=f"ALT-{command_id}",
+                rescue_command_id=command_id,
+                mission_id=effective_mission_id,
+                latitude=destination_latitude,
+                longitude=destination_longitude,
+                sps=sps,
+            )
+            sms_status_val = "SENT" if routed_msg.status in ("SENT", "DELIVERED") else ("QUEUED" if routed_msg.status == "OFFLINE_QUEUED" else "FAILED")
+            sms_res = {
+                "status": sms_status_val,
+                "message_id": routed_msg.provider_message_id or routed_msg.message_id,
+                "error": routed_msg.last_error,
+                "dispatched_at": routed_msg.dispatched_at or datetime.now(timezone.utc).isoformat(),
+                "provider": routed_msg.channel.value if hasattr(routed_msg.channel, "value") else str(routed_msg.channel),
+            }
+        except Exception as failover_err:
+            logger.warning(f"[FAILOVER] Error in failover router, falling back to direct SMSGate: {failover_err}")
+            sms_res = dispatch_sms_channel(
+                phone_normalized=phone_normalized,
+                message_text=msg_body,
+                rescue_command_id=command_id,
+            )
+    else:
+        sms_res = dispatch_sms_channel(
+            phone_normalized=phone_normalized,
+            message_text=msg_body,
+            rescue_command_id=command_id,
+        )
 
     # 4. Look up current watch delivery status from DB for this command
     watch_state = "PENDING"
@@ -696,15 +797,52 @@ def dispatch_job_assignment_notifications(
         f"Scenario: {scen_str}\n\n"
         f"Task: {task_desc}\n\n"
         f"Location: {loc_str}\n\n"
-        f"{action_suffix}"
+        f"{action_suffix}\n\n"
+        f"To accept this assignment, reply:\n"
+        f"ACCEPT {assignment_id}"
     )
 
-    # 3. Independent Dispatch: SMS Channel via SMSGate
-    sms_res = dispatch_sms_channel(
-        phone_normalized=phone_normalized,
-        message_text=msg_body,
-        rescue_command_id=assignment_id,
-    )
+    # 3. Multi-Channel Dispatch: Failover Layer or Direct SMSGate via SMSGate
+    failover_val = os.getenv("COMMUNICATION_FAILOVER_ENABLED", "false").lower().strip()
+    failover_enabled = failover_val in ("true", "1", "yes", "on")
+
+    if failover_enabled:
+        try:
+            try:
+                from communication import get_communication_router, MessagePriority
+            except ImportError:
+                from backend.communication import get_communication_router, MessagePriority
+            router = get_communication_router(db_path=db_path)
+            prio_enum = getattr(MessagePriority, priority.upper(), MessagePriority.HIGH)
+            routed_msg = router.dispatch_alert(
+                recipient=phone_normalized or rescuer_name,
+                payload=msg_body,
+                priority=prio_enum,
+                alert_id=f"ALT-{assignment_id}",
+                rescue_command_id=assignment_id,
+                mission_id=f"JOB-{assignment_id}",
+            )
+            sms_status_val = "SENT" if routed_msg.status in ("SENT", "DELIVERED") else ("QUEUED" if routed_msg.status == "OFFLINE_QUEUED" else "FAILED")
+            sms_res = {
+                "status": sms_status_val,
+                "message_id": routed_msg.provider_message_id or routed_msg.message_id,
+                "error": routed_msg.last_error,
+                "dispatched_at": routed_msg.dispatched_at or datetime.now(timezone.utc).isoformat(),
+                "provider": routed_msg.channel.value if hasattr(routed_msg.channel, "value") else str(routed_msg.channel),
+            }
+        except Exception as failover_err:
+            logger.warning(f"[FAILOVER] Error in failover router, falling back to direct SMSGate: {failover_err}")
+            sms_res = dispatch_sms_channel(
+                phone_normalized=phone_normalized,
+                message_text=msg_body,
+                rescue_command_id=assignment_id,
+            )
+    else:
+        sms_res = dispatch_sms_channel(
+            phone_normalized=phone_normalized,
+            message_text=msg_body,
+            rescue_command_id=assignment_id,
+        )
 
     # 4. Upsert into Notification Center
     notif_payload = {
@@ -754,4 +892,310 @@ def dispatch_job_assignment_notifications(
         "sms_error": sms_res.get("error"),
         "record": record,
     }
+
+
+async def poll_smsgate_inbound_messages(
+    local_url: Optional[str] = None,
+    username: Optional[str] = None,
+    password: Optional[str] = None,
+    timeout: float = 4.0,
+    db_path: Optional[str] = None,
+    client: Optional[httpx.AsyncClient] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Polls SMSGate Android Local Server endpoint (GET {SMSGATE_LOCAL_URL}/inbox)
+    to discover and process incoming SMS acceptance messages.
+
+    Guarantees:
+    1. 100% LAN-safe pulling: Bypasses Android Webhook LAN cleartext restrictions.
+    2. Deduplicates messages using SQLite processed_inbound_sms table.
+    3. Reuses strict parse_sms_acceptance_command() parser.
+    4. Calls authoritative accept_rescue_assignment() with acceptance_source="SMS".
+    5. Masked logging: Never leaks credentials.
+    """
+    enabled_val = os.getenv("SMSGATE_ENABLED", "false").lower().strip()
+    inbound_enabled = os.getenv("SMSGATE_INBOUND_ENABLED", "true").lower().strip()
+    if enabled_val not in ("true", "1", "yes", "on") or inbound_enabled not in ("true", "1", "yes", "on"):
+        return []
+
+    base_url = local_url.strip() if local_url is not None else os.getenv("SMSGATE_LOCAL_URL", "").strip()
+    user = username.strip() if username is not None else os.getenv("SMSGATE_USERNAME", "").strip()
+    pwd = password if password is not None else os.getenv("SMSGATE_PASSWORD", "")
+
+    if not base_url or not user or not pwd:
+        return []
+
+    clean_url = base_url.rstrip("/")
+    if not clean_url.startswith("http://") and not clean_url.startswith("https://"):
+        clean_url = f"http://{clean_url}"
+    url = f"{clean_url}/inbox"
+
+    auth = (user, pwd)
+    raw_messages: List[Dict[str, Any]] = []
+
+    try:
+        if client is not None:
+            resp = await client.get(url, auth=auth, timeout=timeout)
+        else:
+            async with httpx.AsyncClient() as http_client:
+                resp = await http_client.get(url, auth=auth, timeout=timeout)
+
+        if resp.status_code in (200, 201, 202):
+            try:
+                data = resp.json()
+                if isinstance(data, list):
+                    raw_messages = data
+                elif isinstance(data, dict) and "messages" in data and isinstance(data["messages"], list):
+                    raw_messages = data["messages"]
+            except Exception as parse_ex:
+                logger.warning(f"[SMSGATE-INBOUND] Failed to parse JSON response from {url}: {parse_ex}")
+                return []
+        elif resp.status_code in (401, 403):
+            logger.error("[SMSGATE-INBOUND] SMSGate authentication failed during inbox poll")
+            return []
+        else:
+            logger.warning(f"[SMSGATE-INBOUND] SMSGate /inbox returned HTTP {resp.status_code}")
+            return []
+    except (httpx.ConnectError, ConnectionRefusedError):
+        # Expected if phone is temporarily unreachable / sleeping; do not spam error logs
+        return []
+    except (httpx.TimeoutException, TimeoutError):
+        return []
+    except Exception as ex:
+        ex_str = str(ex)
+        if pwd and pwd in ex_str:
+            ex_str = ex_str.replace(pwd, "******")
+        logger.warning(f"[SMSGATE-INBOUND] Inbox poll exception: {ex_str}")
+        return []
+
+    if not raw_messages:
+        return []
+
+    # Late import to prevent circular dependencies
+    accept_fn = None
+    try:
+        from api import accept_rescue_assignment
+        accept_fn = accept_rescue_assignment
+    except ImportError:
+        try:
+            from backend.api import accept_rescue_assignment
+            accept_fn = accept_rescue_assignment
+        except ImportError:
+            pass
+
+    processed_results: List[Dict[str, Any]] = []
+
+    for item in raw_messages:
+        if not isinstance(item, dict):
+            continue
+
+        msg_id = str(item.get("id") or "").strip()
+        text = str(
+            item.get("contentPreview")
+            or item.get("message")
+            or item.get("text")
+            or item.get("content")
+            or ""
+        ).strip()
+        sender = str(
+            item.get("sender")
+            or item.get("phoneNumber")
+            or item.get("phone_number")
+            or item.get("from")
+            or ""
+        ).strip()
+
+        if not msg_id:
+            msg_id = f"gen:{abs(hash((sender, text, item.get('createdAt'))))}"
+
+        # 1. Deduplication check
+        if db.is_inbound_sms_processed(msg_id, db_path=db_path):
+            continue
+
+        sender_normalized = normalize_phone_number_e164(sender) or sender
+        cmd_id = parse_sms_acceptance_command(text)
+
+        if not cmd_id:
+            # Mark non-acceptance message as IGNORED so it won't be re-evaluated
+            db.record_processed_inbound_sms(
+                message_id=msg_id,
+                sender=sender_normalized,
+                content=text[:160],
+                parsed_command_id=None,
+                status="IGNORED",
+                db_path=db_path,
+            )
+            continue
+
+        safe_sender = (
+            sender_normalized[:6] + "****" + sender_normalized[-2:]
+            if len(sender_normalized) > 8
+            else sender_normalized
+        )
+        logger.info(
+            f"[SMSGATE-INBOUND] Received acceptance command '{cmd_id}' from {safe_sender} (msg_id={msg_id})"
+        )
+
+        # 2. Invoke authoritative acceptance engine
+        res: Dict[str, Any] = {"success": False, "status": "ENGINE_UNAVAILABLE"}
+        if accept_fn is not None:
+            try:
+                res = accept_fn(
+                    command_or_assignment_id=cmd_id,
+                    sender_phone=sender_normalized,
+                    acceptance_source="SMS",
+                    db_path=db_path,
+                )
+            except Exception as accept_ex:
+                logger.error(f"[SMSGATE-INBOUND] Error executing acceptance for {cmd_id}: {accept_ex}")
+                res = {"success": False, "status": "EXCEPTION", "error": str(accept_ex)}
+
+        res_status = res.get("status") or ("ACCEPTED" if res.get("success") else "FAILED")
+        db.record_processed_inbound_sms(
+            message_id=msg_id,
+            sender=sender_normalized,
+            content=text[:160],
+            parsed_command_id=cmd_id,
+            status=res_status,
+            db_path=db_path,
+        )
+
+        processed_results.append({
+            "message_id": msg_id,
+            "command_id": cmd_id,
+            "sender": sender_normalized,
+            "result": res,
+        })
+
+    return processed_results
+
+
+def poll_smsgate_inbound_messages_sync(
+    local_url: Optional[str] = None,
+    username: Optional[str] = None,
+    password: Optional[str] = None,
+    timeout: float = 4.0,
+    db_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Synchronous wrapper for poll_smsgate_inbound_messages (for tests / CLI)."""
+    enabled_val = os.getenv("SMSGATE_ENABLED", "false").lower().strip()
+    inbound_enabled = os.getenv("SMSGATE_INBOUND_ENABLED", "true").lower().strip()
+    if enabled_val not in ("true", "1", "yes", "on") or inbound_enabled not in ("true", "1", "yes", "on"):
+        return []
+
+    base_url = local_url.strip() if local_url is not None else os.getenv("SMSGATE_LOCAL_URL", "").strip()
+    user = username.strip() if username is not None else os.getenv("SMSGATE_USERNAME", "").strip()
+    pwd = password if password is not None else os.getenv("SMSGATE_PASSWORD", "")
+
+    if not base_url or not user or not pwd:
+        return []
+
+    clean_url = base_url.rstrip("/")
+    if not clean_url.startswith("http://") and not clean_url.startswith("https://"):
+        clean_url = f"http://{clean_url}"
+    url = f"{clean_url}/inbox"
+
+    auth = (user, pwd)
+    raw_messages: List[Dict[str, Any]] = []
+
+    try:
+        resp = httpx.get(url, auth=auth, timeout=timeout)
+        if resp.status_code in (200, 201, 202):
+            try:
+                data = resp.json()
+                if isinstance(data, list):
+                    raw_messages = data
+                elif isinstance(data, dict) and "messages" in data and isinstance(data["messages"], list):
+                    raw_messages = data["messages"]
+            except Exception:
+                return []
+        else:
+            return []
+    except Exception:
+        return []
+
+    accept_fn = None
+    try:
+        from api import accept_rescue_assignment
+        accept_fn = accept_rescue_assignment
+    except ImportError:
+        try:
+            from backend.api import accept_rescue_assignment
+            accept_fn = accept_rescue_assignment
+        except ImportError:
+            pass
+
+    processed_results: List[Dict[str, Any]] = []
+
+    for item in raw_messages:
+        if not isinstance(item, dict):
+            continue
+
+        msg_id = str(item.get("id") or "").strip()
+        text = str(
+            item.get("contentPreview")
+            or item.get("message")
+            or item.get("text")
+            or item.get("content")
+            or ""
+        ).strip()
+        sender = str(
+            item.get("sender")
+            or item.get("phoneNumber")
+            or item.get("phone_number")
+            or item.get("from")
+            or ""
+        ).strip()
+
+        if not msg_id:
+            msg_id = f"gen:{abs(hash((sender, text, item.get('createdAt'))))}"
+
+        if db.is_inbound_sms_processed(msg_id, db_path=db_path):
+            continue
+
+        sender_normalized = normalize_phone_number_e164(sender) or sender
+        cmd_id = parse_sms_acceptance_command(text)
+
+        if not cmd_id:
+            db.record_processed_inbound_sms(
+                message_id=msg_id,
+                sender=sender_normalized,
+                content=text[:160],
+                parsed_command_id=None,
+                status="IGNORED",
+                db_path=db_path,
+            )
+            continue
+
+        res = {"success": False, "status": "ENGINE_UNAVAILABLE"}
+        if accept_fn is not None:
+            try:
+                res = accept_fn(
+                    command_or_assignment_id=cmd_id,
+                    sender_phone=sender_normalized,
+                    acceptance_source="SMS",
+                    db_path=db_path,
+                )
+            except Exception as accept_ex:
+                res = {"success": False, "status": "EXCEPTION", "error": str(accept_ex)}
+
+        res_status = res.get("status") or ("ACCEPTED" if res.get("success") else "FAILED")
+        db.record_processed_inbound_sms(
+            message_id=msg_id,
+            sender=sender_normalized,
+            content=text[:160],
+            parsed_command_id=cmd_id,
+            status=res_status,
+            db_path=db_path,
+        )
+
+        processed_results.append({
+            "message_id": msg_id,
+            "command_id": cmd_id,
+            "sender": sender_normalized,
+            "result": res,
+        })
+
+    return processed_results
+
 

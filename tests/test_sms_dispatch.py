@@ -47,7 +47,7 @@ def test_sms_unsupported_provider_fails():
     """Verify that unsupported providers or invalid ones fail explicitly."""
     for unsupported in ["EXOTEL", "GSM_SIMULATED", "INVALID_PROVIDER", "UNKNOWN"]:
         with patch.dict(os.environ, {"SMS_PROVIDER": unsupported}):
-            res = dispatch_sms_channel("+919363879303", "Test Alert", "CMD-UNSUP-01")
+            res = dispatch_sms_channel("+918098897666", "Test Alert", "CMD-UNSUP-01")
             assert res["status"] == "FAILED"
             assert f"Unsupported SMS provider: {unsupported}" in res["error"]
             assert "Only SMSGATE is supported" in res["error"]
@@ -56,8 +56,8 @@ def test_sms_unsupported_provider_fails():
 def test_sms_dynamic_recipient_resolution_contact_resolver():
     """Verify dynamic recipient mobile resolution for ALPHA and BRAVO members without hardcoding."""
     contact_alpha = db.resolve_member_contact_info("ALPHA-M001", team_id="ALPHA")
-    assert contact_alpha["phone_normalized"] == "+919363879303"
-    assert contact_alpha["phone_masked"] == "+91 93638****03"
+    assert contact_alpha["phone_normalized"] == "+918098897666"
+    assert contact_alpha["phone_masked"] == "+91 80988****66"
 
     contact_bravo = db.resolve_member_contact_info("BRAVO-M001", team_id="BRAVO")
     assert contact_bravo["phone_normalized"] == "+919876502001"
@@ -201,7 +201,7 @@ def test_smsgate_success_mocked():
     }):
         with patch("httpx.post", return_value=mock_resp) as mock_post:
             res = dispatch_sms_channel(
-                phone_normalized="+919363879303",
+                phone_normalized="+918098897666",
                 message_text="🚨 Emergency Dispatch: Alpha 1",
                 rescue_command_id="CMD-SG-01",
             )
@@ -218,7 +218,7 @@ def test_smsgate_success_mocked():
 
             json_payload = call_kwargs["json"]
             assert json_payload["textMessage"]["text"] == "🚨 Emergency Dispatch: Alpha 1"
-            assert json_payload["phoneNumbers"] == ["+919363879303"]
+            assert json_payload["phoneNumbers"] == ["+918098897666"]
             assert json_payload["simNumber"] == 1
 
 
@@ -238,7 +238,7 @@ def test_smsgate_configurable_sim_number():
     }):
         with patch("httpx.post", return_value=mock_resp) as mock_post:
             res = dispatch_sms_channel(
-                phone_normalized="+919363879303",
+                phone_normalized="+918098897666",
                 message_text="Testing SIM slot 2",
                 rescue_command_id="CMD-SG-SIM2",
             )
@@ -310,7 +310,7 @@ def test_smsgate_disabled():
         "SMSGATE_PASSWORD": "pwd",
     }):
         res = dispatch_sms_channel(
-            phone_normalized="+919363879303",
+            phone_normalized="+918098897666",
             message_text="Emergency",
             rescue_command_id="CMD-SG-DIS",
         )
@@ -328,7 +328,7 @@ def test_smsgate_missing_configuration():
         "SMSGATE_USERNAME": "user",
         "SMSGATE_PASSWORD": "pwd",
     }):
-        res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-NO-URL")
+        res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-NO-URL")
         assert res["status"] == "FAILED"
         assert "SMSGATE_LOCAL_URL" in res["error"]
 
@@ -340,7 +340,7 @@ def test_smsgate_missing_configuration():
         "SMSGATE_USERNAME": "",
         "SMSGATE_PASSWORD": "",
     }):
-        res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-NO-CREDS")
+        res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-NO-CREDS")
         assert res["status"] == "FAILED"
         assert "credentials" in res["error"].lower()
 
@@ -355,7 +355,7 @@ def test_smsgate_connection_refused():
         "SMSGATE_PASSWORD": "super_secret_password_xyz",
     }):
         with patch("httpx.post", side_effect=httpx.ConnectError("Connection refused")):
-            res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-CONN-ERR")
+            res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-CONN-ERR")
             assert res["status"] == "FAILED"
             assert "SMSGate local server unreachable" in res["error"]
             assert "Connection refused" in res["error"]
@@ -372,7 +372,7 @@ def test_smsgate_timeout():
         "SMSGATE_PASSWORD": "super_secret_password_xyz",
     }):
         with patch("httpx.post", side_effect=httpx.TimeoutException("Request timed out")):
-            res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-TO-ERR")
+            res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-TO-ERR")
             assert res["status"] == "FAILED"
             assert "SMSGate local server unreachable" in res["error"]
             assert "Request timed out" in res["error"]
@@ -395,7 +395,7 @@ def test_smsgate_http_401_403_auth_failure():
         "SMSGATE_PASSWORD": "wrong_password",
     }):
         with patch("httpx.post", return_value=mock_401):
-            res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-401")
+            res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-401")
             assert res["status"] == "FAILED"
             assert res["error"] == "SMSGate authentication failed"
             assert "wrong_password" not in res["error"]
@@ -414,7 +414,7 @@ def test_smsgate_http_401_403_auth_failure():
         "SMSGATE_PASSWORD": "wrong_password",
     }):
         with patch("httpx.post", return_value=mock_403):
-            res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-403")
+            res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-403")
             assert res["status"] == "FAILED"
             assert res["error"] == "SMSGate authentication failed"
 
@@ -433,7 +433,7 @@ def test_smsgate_http_4xx_5xx_failure():
         "SMSGATE_PASSWORD": "pwd",
     }):
         with patch("httpx.post", return_value=mock_500):
-            res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-500")
+            res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-500")
             assert res["status"] == "FAILED"
             assert "SMSGate SMS request failed: HTTP 500 - SIM 1 device not ready" in res["error"]
 
@@ -453,7 +453,7 @@ def test_smsgate_invalid_json_response():
         "SMSGATE_PASSWORD": "pwd",
     }):
         with patch("httpx.post", return_value=mock_bad_json):
-            res = dispatch_sms_channel("+919363879303", "Test", "CMD-SG-BAD-JSON")
+            res = dispatch_sms_channel("+918098897666", "Test", "CMD-SG-BAD-JSON")
             assert res["status"] == "FAILED"
             assert "Invalid JSON response" in res["error"]
 
@@ -613,45 +613,45 @@ def test_smsgate_frontend_ui_provider_aware_text():
 def test_phone_number_normalization_indian_numbers():
     """
     Verify phone normalization rules for Indian mobile numbers:
-    1. 10-digit mobile starting with 6,7,8,9: 9363879303 -> +919363879303
-    2. 11-digit starting with 0: 09363879303 -> +919363879303
-    3. 12-digit without +: 919363879303 -> +919363879303
-    4. Already Indian E.164: +919363879303 -> +919363879303
+    1. 10-digit mobile starting with 6,7,8,9: 8098897666 -> +918098897666
+    2. 11-digit starting with 0: 08098897666 -> +918098897666
+    3. 12-digit without +: 918098897666 -> +918098897666
+    4. Already Indian E.164: +918098897666 -> +918098897666
     """
     # 1. 10-digit mobile
-    assert normalize_phone_number_e164("9363879303") == "+919363879303"
+    assert normalize_phone_number_e164("8098897666") == "+918098897666"
     assert normalize_phone_number_e164("8877665544") == "+918877665544"
     assert normalize_phone_number_e164("7766554433") == "+917766554433"
     assert normalize_phone_number_e164("6655443322") == "+916655443322"
 
     # 2. Leading 0 with 10 digits
-    assert normalize_phone_number_e164("09363879303") == "+919363879303"
+    assert normalize_phone_number_e164("08098897666") == "+918098897666"
     assert normalize_phone_number_e164("08877665544") == "+918877665544"
 
     # 3. 12-digit without +
-    assert normalize_phone_number_e164("919363879303") == "+919363879303"
+    assert normalize_phone_number_e164("918098897666") == "+918098897666"
     assert normalize_phone_number_e164("918877665544") == "+918877665544"
 
     # 4. Already Indian E.164
-    assert normalize_phone_number_e164("+919363879303") == "+919363879303"
+    assert normalize_phone_number_e164("+918098897666") == "+918098897666"
     assert normalize_phone_number_e164("+918877665544") == "+918877665544"
 
     # Backward compatibility alias
-    assert normalize_smsgate_phone("9363879303") == "+919363879303"
+    assert normalize_smsgate_phone("8098897666") == "+918098897666"
 
 
 def test_phone_number_normalization_whitespace_and_hyphens():
     """Verify phone normalization with various spacing, hyphens, and parentheses."""
-    assert normalize_phone_number_e164(" 9363879303 ") == "+919363879303"
-    assert normalize_phone_number_e164("+91 93638 79303") == "+919363879303"
-    assert normalize_phone_number_e164("+91-93638-79303") == "+919363879303"
-    assert normalize_phone_number_e164("93638-79303") == "+919363879303"
-    assert normalize_phone_number_e164("0 93638 79303") == "+919363879303"
-    assert normalize_phone_number_e164("0-93638-79303") == "+919363879303"
-    assert normalize_phone_number_e164("91 93638 79303") == "+919363879303"
-    assert normalize_phone_number_e164("91-93638-79303") == "+919363879303"
-    assert normalize_phone_number_e164("+91 (936) 387-9303") == "+919363879303"
-    assert normalize_phone_number_e164("(09363) 879303") == "+919363879303"
+    assert normalize_phone_number_e164(" 8098897666 ") == "+918098897666"
+    assert normalize_phone_number_e164("+91 80988 97666") == "+918098897666"
+    assert normalize_phone_number_e164("+91-80988-97666") == "+918098897666"
+    assert normalize_phone_number_e164("80988-97666") == "+918098897666"
+    assert normalize_phone_number_e164("0 80988 97666") == "+918098897666"
+    assert normalize_phone_number_e164("0-80988-97666") == "+918098897666"
+    assert normalize_phone_number_e164("91 80988 97666") == "+918098897666"
+    assert normalize_phone_number_e164("91-80988-97666") == "+918098897666"
+    assert normalize_phone_number_e164("+91 (809) 889-7666") == "+918098897666"
+    assert normalize_phone_number_e164("(08098) 897666") == "+918098897666"
 
 
 def test_phone_number_normalization_preserves_international_e164():
@@ -683,11 +683,11 @@ def test_smsgate_dispatch_phone_number_normalization_in_payload():
     in the JSON payload sent to the SMSGate endpoint.
     """
     test_inputs = [
-        ("9363879303", "+919363879303"),
-        ("09363879303", "+919363879303"),
-        ("919363879303", "+919363879303"),
-        ("+919363879303", "+919363879303"),
-        (" +91 93638-79303 ", "+919363879303"),
+        ("8098897666", "+918098897666"),
+        ("08098897666", "+918098897666"),
+        ("918098897666", "+918098897666"),
+        ("+918098897666", "+918098897666"),
+        (" +91 80988-97666 ", "+918098897666"),
         ("+14155238886", "+14155238886"),
     ]
 

@@ -368,6 +368,7 @@
       <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
       <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
       <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="doppler.html" class="sidebar-link">💓 <span>Doppler HR</span></a>
       <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
       <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
       <a href="notification.html" class="sidebar-link is-active" id="navNotification">🔔 <span>Notification</span></a>
@@ -482,6 +483,163 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- ============================================================ -->
+      <!-- RESILIENT OFFLINE COMMUNICATION & LORA MESH SUBSYSTEM       -->
+      <!-- ============================================================ -->
+      <section class="notif-panel" style="border: 1px solid rgba(59, 130, 246, 0.3); background: var(--bg-panel);">
+        <div class="notif-toolbar" style="background: linear-gradient(90deg, rgba(37,99,235,0.08), transparent);">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span style="font-size: 1.25rem;">📡</span>
+            <div>
+              <h3 style="margin: 0; font-size: 1rem; font-weight: 700; color: var(--ink);">Resilient Offline Communication &amp; LoRa Mesh</h3>
+              <p style="margin: 0; font-size: 0.75rem; color: var(--ink-dim);">Sub-GHz RF store-and-forward routing with automatic Cloud/SMS synchronization upon reconnect</p>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <div id="offlineNetBadge" style="display: flex; align-items: center; gap: 6px; font-size: 0.75rem; background: rgba(16, 185, 129, 0.15); color: #10b981; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(16, 185, 129, 0.3);">
+              <span id="offlineNetDot" style="width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block;"></span>
+              <span id="offlineNetText">INTERNET ONLINE</span>
+            </div>
+            <button type="button" id="offlineSyncBtn" class="btn btn-primary btn-small" style="padding: 5px 14px; font-size: 0.8rem;">
+              🔄 Sync Queue Now
+            </button>
+          </div>
+        </div>
+
+        <!-- OFFLINE KPI METRICS -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border-soft); background: var(--bg-panel-raised);">
+          <div class="notif-kpi-card" style="padding: 12px 14px; cursor: default;">
+            <div class="notif-kpi-info">
+              <span class="notif-kpi-label">Local Queue</span>
+              <span class="notif-kpi-value" id="kpiOfflineQueuePending" style="font-size: 1.4rem;">0</span>
+              <span class="notif-kpi-sub">Pending / Stored Local</span>
+            </div>
+          </div>
+          <div class="notif-kpi-card" style="padding: 12px 14px; cursor: default;">
+            <div class="notif-kpi-info">
+              <span class="notif-kpi-label">Synced to Cloud</span>
+              <span class="notif-kpi-value" id="kpiOfflineQueueSynced" style="font-size: 1.4rem; color: #10b981;">0</span>
+              <span class="notif-kpi-sub" id="kpiOfflineLastSyncTime">Last: -</span>
+            </div>
+          </div>
+          <div class="notif-kpi-card" style="padding: 12px 14px; cursor: default;">
+            <div class="notif-kpi-info">
+              <span class="notif-kpi-label">LoRa Gateway Mode</span>
+              <span class="notif-kpi-value" id="kpiLoraMode" style="font-size: 1.15rem; color: var(--accent-ice);">SIMULATOR</span>
+              <span class="notif-kpi-sub" id="kpiLoraFreq">868.0 MHz (SF8)</span>
+            </div>
+          </div>
+          <div class="notif-kpi-card" style="padding: 12px 14px; cursor: default;">
+            <div class="notif-kpi-info">
+              <span class="notif-kpi-label">Mesh Topology</span>
+              <span class="notif-kpi-value" id="kpiRegisteredNodes" style="font-size: 1.4rem;">1</span>
+              <span class="notif-kpi-sub">Active Field Nodes</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2-COLUMN SPLIT: QUEUE TABLE + SIMULATOR CONTROLS -->
+        <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 0; min-height: 380px;">
+          
+          <!-- LEFT: OFFLINE QUEUE TABLE -->
+          <div style="border-right: 1px solid var(--border-soft); padding: 16px 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <h4 style="margin: 0; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; color: var(--ink-dim);">
+                Offline Message Buffer
+              </h4>
+              <span id="offlineQueueCount" style="font-size: 0.75rem; color: var(--ink-faint);">0 records</span>
+            </div>
+
+            <div class="notif-table-wrap" style="max-height: 320px; overflow-y: auto;">
+              <table class="notif-table" style="font-size: 0.78rem;">
+                <thead>
+                  <tr>
+                    <th>Message ID</th>
+                    <th>Type</th>
+                    <th>Priority</th>
+                    <th>Hops</th>
+                    <th>Status</th>
+                    <th>Retries</th>
+                  </tr>
+                </thead>
+                <tbody id="offlineQueueTableBody">
+                  <tr>
+                    <td colspan="6" style="text-align: center; padding: 24px; color: var(--ink-faint);">
+                      Queue is currently empty.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- RIGHT: LORA SIMULATOR CONSOLE -->
+          <div style="padding: 16px 20px; background: var(--bg-panel-raised); display: flex; flex-direction: column; gap: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <h4 style="margin: 0; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; color: var(--ink-dim);">
+                LoRa Packet Simulator
+              </h4>
+              <span style="font-size: 0.7rem; background: rgba(245, 158, 11, 0.15); color: #d97706; padding: 2px 8px; border-radius: 4px; font-weight: 700;">
+                SIMULATOR ONLY
+              </span>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <div>
+                <label style="font-size: 0.7rem; color: var(--ink-faint); font-weight: 600;">SOURCE NODE</label>
+                <select id="simSourceNode" class="notif-search-input" style="padding: 6px 8px; font-size: 0.78rem;">
+                  <option value="NODE-SURVIVOR-ALPHA">NODE-SURVIVOR-ALPHA (Relay 1)</option>
+                  <option value="SENSOR-VALLEY-03">SENSOR-VALLEY-03 (Debris Node)</option>
+                  <option value="RESCUER-WRIST-07">RESCUER-WRIST-07 (Wearable)</option>
+                  <option value="DRONE-SCOUT-02">DRONE-SCOUT-02 (Airborne)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size: 0.7rem; color: var(--ink-faint); font-weight: 600;">DESTINATION</label>
+                <select id="simDestNode" class="notif-search-input" style="padding: 6px 8px; font-size: 0.78rem;">
+                  <option value="GATEWAY-01">GATEWAY-01 (RidgeWatch Base)</option>
+                  <option value="BROADCAST">BROADCAST (All Nodes)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 8px;">
+              <div>
+                <label style="font-size: 0.7rem; color: var(--ink-faint); font-weight: 600;">MESSAGE TYPE</label>
+                <select id="simMessageType" class="notif-search-input" style="padding: 6px 8px; font-size: 0.78rem;">
+                  <option value="SURVIVOR_DETECTED">SURVIVOR_DETECTED</option>
+                  <option value="MEDICAL_EMERGENCY">MEDICAL_EMERGENCY</option>
+                  <option value="EARTHQUAKE_ALERT">EARTHQUAKE_ALERT</option>
+                  <option value="FLOOD_ALERT">FLOOD_ALERT</option>
+                  <option value="LANDSLIDE_ALERT">LANDSLIDE_ALERT</option>
+                  <option value="RESCUE_ACK">RESCUE_ACK</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size: 0.7rem; color: var(--ink-faint); font-weight: 600;">DISTANCE (METERS)</label>
+                <input type="number" id="simDistanceM" value="450" min="10" max="10000" class="notif-search-input" style="padding: 6px 8px; font-size: 0.78rem;">
+              </div>
+            </div>
+
+            <div>
+              <label style="font-size: 0.7rem; color: var(--ink-faint); font-weight: 600;">ALERT PAYLOAD (JSON / TEXT)</label>
+              <input type="text" id="simPayloadText" value='{"victim_id": "V-901", "triage": "CRITICAL", "sps": 0.94, "lat": 32.374, "lon": 77.249}' class="notif-search-input" style="padding: 6px 8px; font-size: 0.78rem; font-family: var(--font-mono);">
+            </div>
+
+            <button type="button" id="simSendBtn" class="btn btn-secondary" style="width: 100%; padding: 8px; font-size: 0.82rem; font-weight: 700; background: var(--accent-ice); color: #fff; border: none; border-radius: var(--radius); cursor: pointer;">
+              🚀 Inject Simulated LoRa Packet
+            </button>
+
+            <!-- SIMULATION RF OUTPUT LOG -->
+            <div id="simOutputLog" style="background: #0f172a; color: #38bdf8; font-family: var(--font-mono); font-size: 0.72rem; padding: 10px; border-radius: var(--radius); max-height: 100px; overflow-y: auto; border: 1px solid rgba(56, 189, 248, 0.2);">
+              [RF Terminal Ready] Waiting for packet transmission...
+            </div>
+
+          </div>
+
         </div>
       </section>
 

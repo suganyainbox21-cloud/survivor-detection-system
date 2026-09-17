@@ -60,17 +60,11 @@ def test_visual_html_structure_and_4d_elements():
     for cid in conn_inspector_ids:
         assert f'id="{cid}"' in html, f"Missing Connection Inspector element id='{cid}'"
 
-    # 4. 4D Live Timeline
-    timeline_ids = [
-        "dtLiveTimelineBar",
-        "dtSimClock",
-        "btnTlLive",
-        "btnTlPause",
-        "btnTlClear",
-        "dtTimelineStream",
-    ]
-    for tid in timeline_ids:
-        assert f'id="{tid}"' in html, f"Missing Timeline element id='{tid}'"
+    # 4. Verify 4D Live Timeline has been removed
+    assert 'id="dtLiveTimelineBar"' not in html, "Timeline bar should be removed from visual.html"
+    assert 'id="btnTlLive"' not in html, "btnTlLive should be removed from visual.html"
+    assert 'id="btnTlPause"' not in html, "btnTlPause should be removed from visual.html"
+    assert 'id="btnTlClear"' not in html, "btnTlClear should be removed from visual.html"
 
     # 5. Fit All Hardware Camera Button
     assert 'id="btnCamFitAll"' in html, "Missing Fit All camera button"
@@ -126,9 +120,9 @@ def test_visual_js_4d_digital_twin_engine():
     assert "function fitAllHardware()" in js
     assert "THREE.Box3" in js
 
-    # 7. Verify 4D Live Timeline logger
-    assert "function logTimelineEvent(" in js
-    assert "function renderTimeline()" in js
+    # 7. Verify 4D Live Timeline logger removed cleanly
+    assert "logTimelineEvent" not in js
+    assert "renderTimeline" not in js
 
     # 8. Verify Panel Close Buttons & Deselection Logic
     assert "el.btnDetailClose.onclick" in js
@@ -137,10 +131,9 @@ def test_visual_js_4d_digital_twin_engine():
     assert "function deselectHardware()" in js
     assert "function deselectConnection()" in js
 
-    # 9. Verify 3D vs 4D Mode Separation
+    # 9. Verify 2D, 3D vs 4D Mode Separation
     assert 'state.visualMode = mode' in js
-    assert 'el.dtLiveTimelineBar.hidden = true' in js  # 3D hides timeline
-    assert 'el.dtLiveTimelineBar.hidden = false' in js  # 4D shows timeline
+    assert 'state.visualMode = mode' in js
 
 
 def test_visual_css_classes():

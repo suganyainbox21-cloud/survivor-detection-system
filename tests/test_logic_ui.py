@@ -98,6 +98,27 @@ def test_logic_html_ai_decision_center_elements():
     assert 'id="logicBaroFormula"' in content
     assert 'id="logicGasSmokeFormula"' in content
 
+    # Live Calculation Workbench & Arithmetic Bar
+    assert 'id="aiCalcWorkbench"' in content
+    assert 'id="aiCalcTableBody"' in content
+    assert 'id="aiCalcArithmeticBar"' in content
+    assert 'id="aiMathConfidenceLine"' in content
+    assert 'id="aiMathHazardLine"' in content
+    assert 'id="aiMathSpsLine"' in content
+
+    # Formula Cards Box
+    assert 'id="aiFormulaCardsBox"' in content
+
+    # Earthquake & Geotechnical Intelligence
+    assert 'id="aiEarthquakeBox"' in content
+    assert 'id="logicEqVibVal"' in content
+    assert 'id="logicEqVibStatus"' in content
+    assert 'id="logicEqTiltVal"' in content
+    assert 'id="logicEqTiltStatus"' in content
+    assert 'id="logicEqMultiplierShare"' in content
+    assert 'id="logicEqAftershockStatus"' in content
+    assert 'id="logicEqKitStatus"' in content
+
 
 def test_logic_css_ai_decision_center_rules():
     """Verify style.css contains all styling classes for AI Decision Center."""
@@ -107,6 +128,13 @@ def test_logic_css_ai_decision_center_rules():
     assert ".ai-hero-card" in content
     assert ".ai-why-banner" in content
     assert ".ai-center-layout" in content
+    assert ".ai-calc-box" in content
+    assert ".ai-calc-table" in content
+    assert ".ai-calc-arithmetic-bar" in content
+    assert ".ai-formula-grid" in content
+    assert ".ai-formula-card" in content
+    assert ".ai-earthquake-box" in content
+    assert ".ai-eq-grid" in content
     assert ".ai-evidence-section" in content
     assert ".ai-evidence-grid" in content
     assert ".ai-fusion-svg-container" in content
@@ -127,6 +155,8 @@ def test_logic_js_engine_functions():
     # Composite Risk and Executive Layer Functions
     assert "calculateCompositeRisk" in content
     assert "renderHeroSection" in content
+    assert "renderCalculationWorkbench" in content
+    assert "renderEarthquakeSection" in content
     assert "renderWhyBanner" in content
     assert "renderEvidenceSection" in content
     assert "renderFusionDiagram" in content

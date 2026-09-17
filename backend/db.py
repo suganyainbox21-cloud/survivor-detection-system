@@ -67,7 +67,7 @@ import uuid
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Iterable, Optional, Any, List, Dict
+from typing import Iterable, Optional, Any, List, Dict, Tuple
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -92,12 +92,20 @@ DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "surv
 
 @contextmanager
 def _connect(db_path: Optional[str] = None):
-    conn = sqlite3.connect(db_path or DEFAULT_DB_PATH)
+    conn = sqlite3.connect(db_path or DEFAULT_DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 10000")
     try:
         yield conn
         conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     finally:
         conn.close()
 
@@ -636,6 +644,110 @@ CREATE INDEX IF NOT EXISTS idx_rejected_sensor_type
     ON rejected_sensor_readings(sensor_type);
 CREATE INDEX IF NOT EXISTS idx_rejected_timestamp
     ON rejected_sensor_readings(timestamp);
+
+CREATE TABLE IF NOT EXISTS flood_risk_assessments (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id                 TEXT NOT NULL,
+    assessment_id              TEXT UNIQUE NOT NULL,
+    water_depth_m              REAL NOT NULL,
+    measured_distance_m        REAL NOT NULL,
+    rise_rate_mps              REAL NOT NULL,
+    estimated_pressure_kpa     REAL NOT NULL,
+    rainfall_intensity_mmh     REAL NOT NULL,
+    risk_score                 REAL NOT NULL,
+    risk_level                 TEXT NOT NULL,
+    warning_issued             INTEGER NOT NULL DEFAULT 0,
+    evacuation_recommended     INTEGER NOT NULL DEFAULT 0,
+    time_to_inundation_minutes REAL,
+    reading_quality            TEXT NOT NULL DEFAULT 'VALID',
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_flood_assess_session
+    ON flood_risk_assessments(session_id);
+CREATE INDEX IF NOT EXISTS idx_flood_assess_timestamp
+    ON flood_risk_assessments(timestamp);
+
+CREATE TABLE IF NOT EXISTS evacuation_recommendations (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    recommendation_id          TEXT UNIQUE NOT NULL,
+    zone_id                    TEXT NOT NULL,
+    zone_name                  TEXT NOT NULL,
+    assembly_point_id          TEXT NOT NULL,
+    assembly_point_name        TEXT NOT NULL,
+    urgency                    TEXT NOT NULL,
+    route_confidence           TEXT NOT NULL,
+    transit_minutes            REAL NOT NULL,
+    safety_margin_minutes      REAL,
+    avoided_hazards_json       TEXT,
+    instructions_json          TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evac_rec_timestamp
+    ON evacuation_recommendations(timestamp);
+
+CREATE TABLE IF NOT EXISTS communication_queue (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id                 TEXT UNIQUE NOT NULL,
+    recipient                  TEXT NOT NULL,
+    payload                    TEXT NOT NULL,
+    priority                   TEXT NOT NULL,
+    active_bearer              TEXT,
+    status                     TEXT NOT NULL,
+    retry_count                INTEGER NOT NULL DEFAULT 0,
+    idempotency_key            TEXT,
+    created_at                 TEXT NOT NULL,
+    delivered_at               TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_comm_queue_status
+    ON communication_queue(status);
+
+CREATE TABLE IF NOT EXISTS communication_delivery (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id                 TEXT UNIQUE NOT NULL,
+    alert_id                   TEXT,
+    rescue_command_id          TEXT,
+    mission_id                 TEXT,
+    channel                    TEXT NOT NULL,
+    recipient                  TEXT NOT NULL,
+    recipient_masked           TEXT NOT NULL,
+    priority                   TEXT NOT NULL DEFAULT 'HIGH',
+    status                     TEXT NOT NULL DEFAULT 'QUEUED',
+    retry_count                INTEGER NOT NULL DEFAULT 0,
+    max_retries                INTEGER NOT NULL DEFAULT 3,
+    provider_message_id        TEXT,
+    idempotency_key            TEXT NOT NULL,
+    error                      TEXT,
+    payload                    TEXT NOT NULL,
+    compact_payload            TEXT,
+    created_at                 TEXT NOT NULL,
+    updated_at                 TEXT NOT NULL,
+    dispatched_at              TEXT,
+    delivered_at               TEXT,
+    acknowledged_at            TEXT,
+    expires_at                 TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_comm_delivery_msg_id
+    ON communication_delivery(message_id);
+CREATE INDEX IF NOT EXISTS idx_comm_delivery_status
+    ON communication_delivery(status);
+CREATE INDEX IF NOT EXISTS idx_comm_delivery_alert
+    ON communication_delivery(alert_id);
+CREATE INDEX IF NOT EXISTS idx_comm_delivery_idem
+    ON communication_delivery(idempotency_key);
+
+CREATE TABLE IF NOT EXISTS sensor_health_audit_log (
+    id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id                  TEXT NOT NULL,
+    sensor_type                TEXT NOT NULL,
+    battery_volts              REAL,
+    battery_pct                INTEGER,
+    rssi_dbm                   INTEGER,
+    health_status              TEXT NOT NULL,
+    diagnostics_json           TEXT,
+    timestamp                  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sensor_health_audit_dev
+    ON sensor_health_audit_log(device_id);
 """
 
 
@@ -907,7 +1019,7 @@ def _ensure_admin_registry_tables(conn) -> None:
         pass
 
     try:
-        conn.execute("UPDATE personnel SET phone = '+91-93638-79303' WHERE person_id = 'P-ALPHA-01' OR full_name = 'Alpha Member 1'")
+        conn.execute("UPDATE personnel SET phone = '+91-80988-97666' WHERE person_id = 'P-ALPHA-01' OR full_name = 'Alpha Member 1'")
     except Exception:
         pass
 
@@ -942,11 +1054,22 @@ def _ensure_admin_registry_tables(conn) -> None:
             status TEXT NOT NULL DEFAULT 'ASSIGNED',
             progress_pct INTEGER NOT NULL DEFAULT 0,
             result_notes TEXT,
+            acceptance_source TEXT,
+            accepted_at TEXT,
             assigned_at TEXT NOT NULL,
             updated_at TEXT,
             FOREIGN KEY(job_id) REFERENCES commander_jobs(job_id)
         )
     """)
+
+    # Migration for existing job_assignments tables
+    existing_job_assign_cols = {row["name"] for row in conn.execute("PRAGMA table_info(job_assignments)")}
+    for col, ctype in [
+        ("acceptance_source", "TEXT"),
+        ("accepted_at", "TEXT"),
+    ]:
+        if col not in existing_job_assign_cols:
+            conn.execute(f"ALTER TABLE job_assignments ADD COLUMN {col} {ctype}")
 
 
 def seed_builtin_scenarios(db_path=None) -> None:
@@ -979,7 +1102,7 @@ def seed_builtin_teams(db_path=None) -> None:
             "ALPHA", "Rescue Team Alpha", "USAR / Structural Collapse",
             "Specialized in structural collapse, void search, and confined-space extraction.",
             [
-                ("P-ALPHA-01", "Alpha Member 1", "Team Leader", "+91-93638-79303", [
+                ("P-ALPHA-01", "Alpha Member 1", "Team Leader", "+91-80988-97666", [
                     "earthquake", "building_collapse", "avalanche", "landslide", "flood", "wildfire",
                     "chemical_leak", "tsunami", "cyclone", "urban_fire", "industrial_accident",
                     "dam_failure", "drought", "heatwave", "cloudburst", "stampede",
@@ -1620,6 +1743,8 @@ def update_job_assignment_status(
     status: str,
     progress_pct: Optional[int] = None,
     result_notes: Optional[str] = None,
+    acceptance_source: Optional[str] = None,
+    accepted_at: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> bool:
     now_ts = _now()
@@ -1633,6 +1758,15 @@ def update_job_assignment_status(
         if result_notes is not None:
             updates.append("result_notes = ?")
             params.append(result_notes)
+        if acceptance_source is not None:
+            updates.append("acceptance_source = ?")
+            params.append(acceptance_source)
+        if accepted_at is not None:
+            updates.append("accepted_at = ?")
+            params.append(accepted_at)
+        elif status in ("ACCEPTED", "IN_PROGRESS"):
+            updates.append("accepted_at = COALESCE(accepted_at, ?)")
+            params.append(now_ts)
         params.append(assignment_id)
 
         cur = conn.execute(
@@ -1872,7 +2006,7 @@ def resolve_active_alert(alert_key: str, db_path: Optional[str] = None) -> bool:
 
 
 def normalize_phone_number(phone_raw: Optional[str]) -> str:
-    """Normalizes phone number to international E.164-like standard (+919363879303)."""
+    """Normalizes phone number to international E.164-like standard (+918098897666)."""
     if not phone_raw:
         return ""
     digits = re.sub(r"\D", "", phone_raw)
@@ -1886,7 +2020,7 @@ def normalize_phone_number(phone_raw: Optional[str]) -> str:
 
 
 def mask_phone_number(normalized: str) -> str:
-    """Masks phone number (e.g. +91 93638****03) so full number is never unnecessarily exposed in UI."""
+    """Masks phone number (e.g. +91 80988****66) so full number is never unnecessarily exposed in UI."""
     if not normalized:
         return "Unknown"
     digits = re.sub(r"\D", "", normalized)
@@ -1904,8 +2038,8 @@ def mask_phone_number(normalized: str) -> str:
 def resolve_member_contact_info(member_id: str, team_id: Optional[str] = None, db_path: Optional[str] = None) -> dict:
     """
     Resolves personnel phone number and details from persistent database registry.
-    When Commander selects Alpha Team -> Alpha Member 1, resolves Mobile: 9363879303,
-    Normalized: +919363879303, Masked: +91 93638****03.
+    When Commander selects Alpha Team -> Alpha Member 1, resolves Mobile: 8098897666,
+    Normalized: +918098897666, Masked: +91 80988****66.
     """
     with _connect(db_path) as conn:
         _ensure_admin_registry_tables(conn)
@@ -1944,7 +2078,7 @@ def resolve_member_contact_info(member_id: str, team_id: Optional[str] = None, d
                 (f"%{member_id}%", f"%{member_id}%")
             ).fetchone()
 
-        raw_phone = row["phone"] if (row and row["phone"]) else ("+91-93638-79303" if "ALPHA" in (member_id or "").upper() else "+91-98765-01001")
+        raw_phone = row["phone"] if (row and row["phone"]) else ("+91-80988-97666" if "ALPHA" in (member_id or "").upper() else "+91-98765-01001")
         normalized = normalize_phone_number(raw_phone)
         masked = mask_phone_number(normalized)
         member_name = row["full_name"] if (row and row["full_name"]) else ("Alpha Member 1" if "ALPHA" in (member_id or "").upper() else member_id)
@@ -4639,6 +4773,16 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
             timestamp                  TEXT NOT NULL
         );
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS processed_inbound_sms (
+            message_id                 TEXT PRIMARY KEY,
+            sender                     TEXT,
+            content                    TEXT,
+            parsed_command_id          TEXT,
+            processed_at               TEXT NOT NULL,
+            status                     TEXT NOT NULL
+        );
+    """)
 
     # Ensure all columns exist for existing tables
     existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(wearable_devices)")}
@@ -4669,6 +4813,7 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         ("created_at", "TEXT"), ("delivered_at", "TEXT"), ("acknowledged_at", "TEXT"), ("completed_at", "TEXT"),
         ("phone_number", "TEXT"), ("phone_number_masked", "TEXT"),
         ("sms_status", "TEXT DEFAULT 'QUEUED'"), ("sms_error", "TEXT"),
+        ("acceptance_source", "TEXT"), ("accepted_at", "TEXT"),
     ]:
         if col not in existing_cmd_cols:
             conn.execute(f"ALTER TABLE rescue_commands ADD COLUMN {col} {ctype}")
@@ -4685,6 +4830,8 @@ def _ensure_wearable_tables(conn: sqlite3.Connection) -> None:
         ("latitude", "REAL DEFAULT 0.0"),
         ("longitude", "REAL DEFAULT 0.0"),
         ("required_action", "TEXT"),
+        ("acceptance_source", "TEXT"),
+        ("accepted_at", "TEXT"),
     ]:
         if col not in existing_notif_cols:
             conn.execute(f"ALTER TABLE notification_center ADD COLUMN {col} {ctype}")
@@ -4957,6 +5104,8 @@ def update_rescue_command_status(
     status: str,
     delivery_error: Optional[str] = None,
     watch_delivery_status: Optional[str] = None,
+    acceptance_source: Optional[str] = None,
+    accepted_at: Optional[str] = None,
     db_path: Optional[str] = None,
 ) -> Optional[dict]:
     with _connect(db_path) as conn:
@@ -5022,10 +5171,57 @@ def update_rescue_command_status(
         if delivery_error:
             updates.append("delivery_error = ?")
             params.append(delivery_error)
+        if acceptance_source is not None:
+            updates.append("acceptance_source = ?")
+            params.append(acceptance_source)
+        if accepted_at is not None:
+            updates.append("accepted_at = ?")
+            params.append(accepted_at)
+        elif status in ("ACCEPTED", "USER_ACCEPTED"):
+            updates.append("accepted_at = COALESCE(accepted_at, ?)")
+            params.append(now)
+
         params.append(command_id)
         conn.execute(f"UPDATE rescue_commands SET {', '.join(updates)} WHERE command_id = ?", params)
         row = conn.execute("SELECT * FROM rescue_commands WHERE command_id = ?", (command_id,)).fetchone()
         return dict(row) if row else None
+
+
+def get_rescue_command_or_job(
+    identifier: str,
+    db_path: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[dict]]:
+    """
+    Looks up a rescue command or work assignment by ID.
+    Returns ('RESCUE_COMMAND', cmd_dict) or ('JOB_ASSIGNMENT', job_dict) or (None, None).
+    """
+    if not identifier:
+        return None, None
+    clean_id = identifier.strip()
+    # Check rescue_commands table
+    cmd = get_rescue_command(clean_id, db_path=db_path)
+    if cmd:
+        return "RESCUE_COMMAND", cmd
+    # Check if prefixed with NOTIF- or ALT-
+    if clean_id.startswith("NOTIF-"):
+        cmd = get_rescue_command(clean_id[6:], db_path=db_path)
+        if cmd:
+            return "RESCUE_COMMAND", cmd
+    elif clean_id.startswith("ALT-"):
+        cmd = get_rescue_command(clean_id[4:], db_path=db_path)
+        if cmd:
+            return "RESCUE_COMMAND", cmd
+
+    # Check job_assignments table
+    job = get_job_assignment(clean_id, db_path=db_path)
+    if job:
+        return "JOB_ASSIGNMENT", job
+    if clean_id.startswith("NOTIF-"):
+        job = get_job_assignment(clean_id[6:], db_path=db_path)
+        if job:
+            return "JOB_ASSIGNMENT", job
+
+    return None, None
 
 
 def update_rescue_command_navigation(
@@ -5189,6 +5385,271 @@ def get_latest_team_wearable_location(team_id: str, db_path: Optional[str] = Non
             (team_id,),
         ).fetchone()
         return dict(row) if row else None
+
+
+def is_inbound_sms_processed(message_id: str, db_path: Optional[str] = None) -> bool:
+    """Check if an inbound SMS message ID has already been recorded/processed."""
+    if not message_id:
+        return False
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        row = conn.execute("SELECT 1 FROM processed_inbound_sms WHERE message_id = ?", (str(message_id),)).fetchone()
+        return bool(row)
+
+
+def record_processed_inbound_sms(
+    message_id: str,
+    sender: Optional[str] = None,
+    content: Optional[str] = None,
+    parsed_command_id: Optional[str] = None,
+    status: str = "PROCESSED",
+    db_path: Optional[str] = None,
+) -> None:
+    """Record processed inbound SMS message ID to prevent duplicate processing across polls."""
+    if not message_id:
+        return
+    now = _now()
+    with _connect(db_path) as conn:
+        _ensure_wearable_tables(conn)
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO processed_inbound_sms (
+                message_id, sender, content, parsed_command_id, processed_at, status
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (str(message_id), sender, content, parsed_command_id, now, status),
+        )
+
+
+def log_flood_risk_assessment(
+    session_id: str,
+    assessment_id: str,
+    water_depth_m: float,
+    measured_distance_m: float,
+    rise_rate_mps: float,
+    estimated_pressure_kpa: float,
+    rainfall_intensity_mmh: float,
+    risk_score: float,
+    risk_level: str,
+    warning_issued: bool = False,
+    evacuation_recommended: bool = False,
+    time_to_inundation_minutes: Optional[float] = None,
+    reading_quality: str = "VALID",
+    timestamp: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """Logs a calculated flood risk assessment record into SQLite."""
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO flood_risk_assessments (
+                session_id, assessment_id, water_depth_m, measured_distance_m,
+                rise_rate_mps, estimated_pressure_kpa, rainfall_intensity_mmh,
+                risk_score, risk_level, warning_issued, evacuation_recommended,
+                time_to_inundation_minutes, reading_quality, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                assessment_id,
+                float(water_depth_m),
+                float(measured_distance_m),
+                float(rise_rate_mps),
+                float(estimated_pressure_kpa),
+                float(rainfall_intensity_mmh),
+                float(risk_score),
+                str(risk_level),
+                int(bool(warning_issued)),
+                int(bool(evacuation_recommended)),
+                float(time_to_inundation_minutes) if time_to_inundation_minutes is not None else None,
+                str(reading_quality),
+                timestamp or _now(),
+            ),
+        )
+
+
+def get_latest_flood_risk_assessments(limit: int = 20, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Retrieves recent flood risk assessments ordered by timestamp descending."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM flood_risk_assessments ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def log_evacuation_recommendation(
+    recommendation_id: str,
+    zone_id: str,
+    zone_name: str,
+    assembly_point_id: str,
+    assembly_point_name: str,
+    urgency: str,
+    route_confidence: str,
+    transit_minutes: float,
+    safety_margin_minutes: Optional[float] = None,
+    avoided_hazards: Optional[List[str]] = None,
+    instructions: Optional[List[str]] = None,
+    timestamp: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """Logs an evacuation route recommendation into SQLite."""
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO evacuation_recommendations (
+                recommendation_id, zone_id, zone_name, assembly_point_id,
+                assembly_point_name, urgency, route_confidence, transit_minutes,
+                safety_margin_minutes, avoided_hazards_json, instructions_json, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                recommendation_id,
+                zone_id,
+                zone_name,
+                assembly_point_id,
+                assembly_point_name,
+                urgency,
+                route_confidence,
+                float(transit_minutes),
+                float(safety_margin_minutes) if safety_margin_minutes is not None else None,
+                json.dumps(avoided_hazards or []),
+                json.dumps(instructions or []),
+                timestamp or _now(),
+            ),
+        )
+
+
+def get_latest_evacuation_recommendations(limit: int = 10, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Retrieves recent evacuation recommendations ordered by timestamp descending."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM evacuation_recommendations ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        result = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["avoided_hazards"] = json.loads(d.get("avoided_hazards_json") or "[]")
+            except Exception:
+                d["avoided_hazards"] = []
+            try:
+                d["instructions"] = json.loads(d.get("instructions_json") or "[]")
+            except Exception:
+                d["instructions"] = []
+            result.append(d)
+        return result
+
+
+# --------------------------------------------------------------------------- #
+# Multi-Channel Emergency Communication Delivery Ledger
+# --------------------------------------------------------------------------- #
+
+def log_communication_delivery(delivery: Dict[str, Any], db_path: Optional[str] = None) -> int:
+    """Logs an emergency communication delivery record into SQLite."""
+    now_ts = _now()
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT OR REPLACE INTO communication_delivery (
+                message_id, alert_id, rescue_command_id, mission_id,
+                channel, recipient, recipient_masked, priority, status,
+                retry_count, max_retries, provider_message_id, idempotency_key,
+                error, payload, compact_payload, created_at, updated_at,
+                dispatched_at, delivered_at, acknowledged_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                delivery.get("message_id"),
+                delivery.get("alert_id"),
+                delivery.get("rescue_command_id"),
+                delivery.get("mission_id"),
+                delivery.get("channel", "SMS_GATEWAY"),
+                delivery.get("recipient", "Unknown"),
+                delivery.get("recipient_masked", "Unknown"),
+                delivery.get("priority", "HIGH"),
+                delivery.get("status", "QUEUED"),
+                int(delivery.get("retry_count", 0)),
+                int(delivery.get("max_retries", 3)),
+                delivery.get("provider_message_id"),
+                delivery.get("idempotency_key", f"IDEM-{uuid.uuid4().hex[:12]}"),
+                delivery.get("last_error") or delivery.get("error"),
+                delivery.get("payload", ""),
+                delivery.get("compact_payload"),
+                delivery.get("created_at") or now_ts,
+                now_ts,
+                delivery.get("dispatched_at"),
+                delivery.get("delivered_at"),
+                delivery.get("acknowledged_at"),
+                delivery.get("expires_at"),
+            ),
+        )
+        return cur.lastrowid if cur.lastrowid is not None else 0
+
+
+def get_communication_delivery(message_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Retrieves a communication delivery record by message_id."""
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM communication_delivery WHERE message_id = ?", (message_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_communication_delivery_by_idempotency(idempotency_key: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Retrieves an existing communication delivery record by idempotency_key."""
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM communication_delivery WHERE idempotency_key = ?", (idempotency_key,)).fetchone()
+        return dict(row) if row else None
+
+
+def update_communication_delivery_status(
+    message_id: str,
+    status: str,
+    error: Optional[str] = None,
+    provider_message_id: Optional[str] = None,
+    dispatched_at: Optional[str] = None,
+    delivered_at: Optional[str] = None,
+    acknowledged_at: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
+    """Updates status and timestamp attributes for an existing communication delivery record."""
+    now_ts = _now()
+    with _connect(db_path) as conn:
+        updates = ["status = ?", "updated_at = ?"]
+        params: List[Any] = [status, now_ts]
+
+        if error is not None:
+            updates.append("error = ?")
+            params.append(error)
+        if provider_message_id is not None:
+            updates.append("provider_message_id = ?")
+            params.append(provider_message_id)
+        if dispatched_at is not None:
+            updates.append("dispatched_at = ?")
+            params.append(dispatched_at)
+        if delivered_at is not None:
+            updates.append("delivered_at = ?")
+            params.append(delivered_at)
+        if acknowledged_at is not None:
+            updates.append("acknowledged_at = ?")
+            params.append(acknowledged_at)
+
+        params.append(message_id)
+        cur = conn.execute(
+            f"UPDATE communication_delivery SET {', '.join(updates)} WHERE message_id = ?",
+            params,
+        )
+        return cur.rowcount > 0
+
+
+def list_communication_deliveries(limit: int = 50, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Retrieves recent communication delivery ledger entries ordered by id descending."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM communication_delivery ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 if __name__ == "__main__":

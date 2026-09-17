@@ -695,6 +695,131 @@
     return clusters;
   }
 
+  // ------------------------------------------------------------------ //
+  // Feature #15: Tactical Road Route Asynchronous Fetch & Render Helpers
+  // ------------------------------------------------------------------ //
+
+  async function fetchRouteForMember(member, targetVictim) {
+    if (!member || !member.location || !targetVictim || !targetVictim.location) return;
+    const cacheKey = `${member.member_id}:${member.location.latitude.toFixed(5)},${member.location.longitude.toFixed(5)}->${targetVictim.location.latitude.toFixed(5)},${targetVictim.location.longitude.toFixed(5)}`;
+    mapState.activeRouteKeys = mapState.activeRouteKeys || {};
+    if (mapState.activeRouteKeys[member.member_id] === cacheKey) {
+      return;
+    }
+    mapState.activeRouteKeys[member.member_id] = cacheKey;
+
+    try {
+      let url = `${apiBase}/api/dispatch/route?start_lat=${member.location.latitude}&start_lon=${member.location.longitude}&target_lat=${targetVictim.location.latitude}&target_lon=${targetVictim.location.longitude}&command_id=${member.active_command_id || ''}&team_id=${member.team_id || ''}&victim_id=${member.assigned_victim_id || ''}`;
+      if (member.active_command_id) {
+        url = `${apiBase}/api/dispatch/route/${member.active_command_id}`;
+      }
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        mapState.cachedRoutes = mapState.cachedRoutes || {};
+        mapState.cachedRoutes[member.member_id] = data;
+        renderPathsOnly();
+      }
+    } catch (e) {
+      /* transient route query failure -> falls back cleanly to direct line */
+    }
+  }
+
+  function renderPathsOnly() {
+    const pathsLayer = document.getElementById("cmdPathsLayer");
+    if (!pathsLayer || !mapState.lastMembers || !mapState.lastVictims) return;
+    pathsLayer.innerHTML = "";
+    const validMembers = (mapState.lastMembers || []).filter(m => m.location);
+    const dispersedMembers = disperseWorldMarkers(validMembers, 24);
+    const dispersedVictims = disperseWorldMarkers(mapState.lastVictims || []);
+
+    for (const m of dispersedMembers) {
+      if (m.status === "hold" || !m.assigned_victim_id) continue;
+      const targetVictim = dispersedVictims.find(v => v.victim_id === m.assigned_victim_id);
+      if (targetVictim) {
+        const isAlpha1 = m.member_id === "ALPHA-M001" || m.location_source === "PHONE_GPS";
+        const isWrongDir = isAlpha1 && m.navigation_status === "WRONG_DIRECTION";
+        const isArrived = m.status === "arrived" || m.navigation_status === "ARRIVED";
+
+        const cachedRoute = mapState.cachedRoutes && mapState.cachedRoutes[m.member_id];
+        const hasWaypoints = cachedRoute && Array.isArray(cachedRoute.waypoints) && cachedRoute.waypoints.length > 2;
+
+        let pathStroke = isArrived ? "#22c55e" : (isWrongDir ? "#ef4444" : (isAlpha1 ? "#00f0ff" : "#38bdf8"));
+        let pathDash = isWrongDir ? "5,3" : (isAlpha1 ? "4,2" : "none");
+
+        if (cachedRoute && cachedRoute.routing_mode === "DETOUR_DYNAMIC" && !isArrived && !isWrongDir) {
+          pathStroke = "#f59e0b";
+          pathDash = "6,3";
+        } else if (cachedRoute && cachedRoute.route_status === "NO_VIABLE_ROAD_ROUTE" && !isArrived) {
+          pathStroke = "#ef4444";
+          pathDash = "4,4";
+        }
+
+        if (hasWaypoints && !isArrived) {
+          const pts = [];
+          pts.push(`${m.renderX},${m.renderY}`);
+          for (let i = 1; i < cachedRoute.waypoints.length - 1; i++) {
+            const wp = cachedRoute.waypoints[i];
+            const svgPt = locToWorldSvg(wp);
+            pts.push(`${svgPt.x},${svgPt.y}`);
+
+            const wpDot = svgEl("circle", {
+              cx: svgPt.x,
+              cy: svgPt.y,
+              r: "2.5",
+              fill: cachedRoute.routing_mode === "DETOUR_DYNAMIC" ? "#f59e0b" : "#00f0ff",
+              stroke: "#ffffff",
+              "stroke-width": "0.75",
+              opacity: "0.85",
+            });
+            pathsLayer.appendChild(wpDot);
+          }
+          pts.push(`${targetVictim.renderX},${targetVictim.renderY}`);
+
+          const polyline = svgEl("polyline", {
+            class: "cmd-path cmd-road-route",
+            points: pts.join(" "),
+            fill: "none",
+            stroke: pathStroke,
+            "stroke-width": isAlpha1 ? "2.5" : "2",
+            "stroke-dasharray": pathDash,
+          });
+          pathsLayer.appendChild(polyline);
+
+          if (cachedRoute.avoided_hazards && cachedRoute.avoided_hazards.length > 0) {
+            const firstHaz = cachedRoute.avoided_hazards[0];
+            const labelGroup = svgEl("g", {
+              transform: `translate(${(m.renderX + targetVictim.renderX) / 2}, ${(m.renderY + targetVictim.renderY) / 2 - 12})`,
+              class: "cmd-hazard-route-badge",
+            });
+            const hazPill = svgEl("rect", {
+              x: "-50", y: "-8", width: "100", height: "16", rx: "4",
+              fill: "rgba(15, 23, 42, 0.85)", stroke: "#f59e0b", "stroke-width": "1"
+            });
+            const hazTxt = svgEl("text", {
+              x: "0", y: "3", "text-anchor": "middle",
+              fill: "#fbbf24", "font-size": "8", "font-weight": "700", "font-family": "monospace"
+            });
+            hazTxt.textContent = `DETOUR: ${firstHaz.hazard_type.replace(/_/g, " ").substring(0, 14)}`;
+            labelGroup.appendChild(hazPill);
+            labelGroup.appendChild(hazTxt);
+            pathsLayer.appendChild(labelGroup);
+          }
+        } else {
+          const path = svgEl("line", {
+            class: "cmd-path",
+            x1: m.renderX, y1: m.renderY,
+            x2: targetVictim.renderX, y2: targetVictim.renderY,
+            stroke: pathStroke,
+            "stroke-width": isAlpha1 ? "2.5" : "2",
+            "stroke-dasharray": pathDash,
+          });
+          pathsLayer.appendChild(path);
+        }
+      }
+    }
+  }
+
   function renderMap(victims, members, jobs) {
     mapState.lastVictims = victims || [];
     mapState.lastMembers = members || [];
@@ -741,7 +866,7 @@
               isStale = true;
               copy.gps_status = "STALE";
             }
-          } catch (e) {}
+          } catch (e) { }
         }
         copy.isStale = isStale;
       }
@@ -770,7 +895,7 @@
     const baseMarker = document.getElementById("cmdBaseMarker");
     if (baseMarker) baseMarker.style.display = mapLayers.base ? "" : "none";
 
-    // 2. Rescue Paths Layer
+    // 2. Rescue Paths Layer (Feature #15 Tactical Multi-Waypoint Road Detour Routing)
     if (pathsLayer) {
       for (const m of dispersedMembers) {
         if (m.status === "hold" || !m.assigned_victim_id) continue;
@@ -779,18 +904,90 @@
           const isAlpha1 = m.member_id === "ALPHA-M001" || m.location_source === "PHONE_GPS";
           const isWrongDir = isAlpha1 && m.navigation_status === "WRONG_DIRECTION";
           const isArrived = m.status === "arrived" || m.navigation_status === "ARRIVED";
-          const pathStroke = isArrived ? "#22c55e" : (isWrongDir ? "#ef4444" : (isAlpha1 ? "#00f0ff" : "#38bdf8"));
-          const pathDash = isWrongDir ? "5,3" : (isAlpha1 ? "3,2" : "none");
 
-          const path = svgEl("line", {
-            class: "cmd-path",
-            x1: m.renderX, y1: m.renderY,
-            x2: targetVictim.renderX, y2: targetVictim.renderY,
-            stroke: pathStroke,
-            "stroke-width": isAlpha1 ? "2.5" : "2",
-            "stroke-dasharray": pathDash,
-          });
-          pathsLayer.appendChild(path);
+          // Request tactical route in background if available
+          if (m.location && targetVictim.location) {
+            fetchRouteForMember(m, targetVictim);
+          }
+
+          const cachedRoute = mapState.cachedRoutes && mapState.cachedRoutes[m.member_id];
+          const hasWaypoints = cachedRoute && Array.isArray(cachedRoute.waypoints) && cachedRoute.waypoints.length > 2;
+
+          let pathStroke = isArrived ? "#22c55e" : (isWrongDir ? "#ef4444" : (isAlpha1 ? "#00f0ff" : "#38bdf8"));
+          let pathDash = isWrongDir ? "5,3" : (isAlpha1 ? "4,2" : "none");
+
+          if (cachedRoute && cachedRoute.routing_mode === "DETOUR_DYNAMIC" && !isArrived && !isWrongDir) {
+            pathStroke = "#f59e0b"; // Detour amber
+            pathDash = "6,3";
+          } else if (cachedRoute && cachedRoute.route_status === "NO_VIABLE_ROAD_ROUTE" && !isArrived) {
+            pathStroke = "#ef4444"; // Fallback direct red
+            pathDash = "4,4";
+          }
+
+          if (hasWaypoints && !isArrived) {
+            const pts = [];
+            pts.push(`${m.renderX},${m.renderY}`);
+            for (let i = 1; i < cachedRoute.waypoints.length - 1; i++) {
+              const wp = cachedRoute.waypoints[i];
+              const svgPt = locToWorldSvg(wp);
+              pts.push(`${svgPt.x},${svgPt.y}`);
+
+              // Tactical waypoint marker dot
+              const wpDot = svgEl("circle", {
+                cx: svgPt.x,
+                cy: svgPt.y,
+                r: "2.5",
+                fill: cachedRoute.routing_mode === "DETOUR_DYNAMIC" ? "#f59e0b" : "#00f0ff",
+                stroke: "#ffffff",
+                "stroke-width": "0.75",
+                opacity: "0.85",
+              });
+              pathsLayer.appendChild(wpDot);
+            }
+            pts.push(`${targetVictim.renderX},${targetVictim.renderY}`);
+
+            const polyline = svgEl("polyline", {
+              class: "cmd-path cmd-road-route",
+              points: pts.join(" "),
+              fill: "none",
+              stroke: pathStroke,
+              "stroke-width": isAlpha1 ? "2.5" : "2",
+              "stroke-dasharray": pathDash,
+            });
+            pathsLayer.appendChild(polyline);
+
+            // Concise Tactical Hazard Warning Badge on detour
+            if (cachedRoute.avoided_hazards && cachedRoute.avoided_hazards.length > 0) {
+              const firstHaz = cachedRoute.avoided_hazards[0];
+              const labelGroup = svgEl("g", {
+                transform: `translate(${(m.renderX + targetVictim.renderX) / 2}, ${(m.renderY + targetVictim.renderY) / 2 - 12})`,
+                class: "cmd-hazard-route-badge",
+              });
+              const hazPill = svgEl("rect", {
+                x: "-50", y: "-8", width: "100", height: "16", rx: "4",
+                fill: "rgba(15, 23, 42, 0.85)", stroke: "#f59e0b", "stroke-width": "1"
+              });
+              const hazTxt = svgEl("text", {
+                x: "0", y: "3", "text-anchor": "middle",
+                fill: "#fbbf24", "font-size": "8", "font-weight": "700", "font-family": "monospace"
+              });
+              hazTxt.textContent = `DETOUR: ${firstHaz.hazard_type.replace(/_/g, " ").substring(0, 14)}`;
+              labelGroup.appendChild(hazPill);
+              labelGroup.appendChild(hazTxt);
+              pathsLayer.appendChild(labelGroup);
+            }
+          } else {
+            // Straight line fallback
+            const path = svgEl("line", {
+              class: "cmd-path",
+              x1: m.renderX, y1: m.renderY,
+              x2: targetVictim.renderX, y2: targetVictim.renderY,
+              stroke: pathStroke,
+              "stroke-width": isAlpha1 ? "2.5" : "2",
+              "stroke-dasharray": pathDash,
+            });
+            pathsLayer.appendChild(path);
+          }
         }
       }
     }
@@ -1398,11 +1595,11 @@
     el.memberList.innerHTML = members.map(m => {
       const isAlpha1 = m.member_id === "ALPHA-M001" || m.location_source === "PHONE_GPS";
       const navStatus = m.navigation_status || (m.status === "arrived" ? "ARRIVED" : (m.status === "en_route" ? "ON_TRACK" : null));
-      const gpsPill = isAlpha1 
-        ? `<span class="status-pill" style="background:rgba(0, 240, 255, 0.15); color:#0284c7; font-weight:700; font-size:10px; border:1px solid rgba(0, 240, 255, 0.4);">📡 REAL GPS</span>` 
+      const gpsPill = isAlpha1
+        ? `<span class="status-pill" style="background:rgba(0, 240, 255, 0.15); color:#0284c7; font-weight:700; font-size:10px; border:1px solid rgba(0, 240, 255, 0.4);">📡 REAL GPS</span>`
         : `<span class="status-pill" style="font-size:10px; color:#64748b; background:rgba(148, 163, 184, 0.12); border:1px solid rgba(148, 163, 184, 0.25);">⚙️ SIMULATED</span>`;
-      const navPill = (isAlpha1 && navStatus && m.assigned_victim_id) 
-        ? `<span class="status-pill" style="font-size:10px; font-weight:700; color:${navStatus === 'WRONG_DIRECTION' ? '#ef4444' : '#16a34a'}; background:${navStatus === 'WRONG_DIRECTION' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(34, 197, 94, 0.15)'}; border:1px solid ${navStatus === 'WRONG_DIRECTION' ? '#ef444466' : '#22c55e66'};">${navStatus}</span>` 
+      const navPill = (isAlpha1 && navStatus && m.assigned_victim_id)
+        ? `<span class="status-pill" style="font-size:10px; font-weight:700; color:${navStatus === 'WRONG_DIRECTION' ? '#ef4444' : '#16a34a'}; background:${navStatus === 'WRONG_DIRECTION' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(34, 197, 94, 0.15)'}; border:1px solid ${navStatus === 'WRONG_DIRECTION' ? '#ef444466' : '#22c55e66'};">${navStatus}</span>`
         : "";
 
       return `
@@ -1577,9 +1774,9 @@
           el.pressureTrend.textContent = tr.replace(/_/g, " ");
           el.pressureTrend.className = "badge-pressure-trend " + (
             tr === "RAPIDLY_FALLING" ? "trend-rapidly-falling" :
-            tr === "FALLING" ? "trend-falling" :
-            tr === "RAPIDLY_RISING" ? "trend-rapidly-rising" :
-            tr === "RISING" ? "trend-rising" : "trend-stable"
+              tr === "FALLING" ? "trend-falling" :
+                tr === "RAPIDLY_RISING" ? "trend-rapidly-rising" :
+                  tr === "RISING" ? "trend-rising" : "trend-stable"
           );
         }
 
@@ -1807,9 +2004,9 @@
         const elTokens = document.getElementById("cmdCorrelationTokens");
 
         const caseColor = corr.correlation_case === "CASE_4_QUAD_SENSOR_CORROBORATED" ? "#22c55e" :
-                          corr.correlation_case === "CASE_1_STRONG_SURVIVOR" ? "#38bdf8" :
-                          corr.correlation_case === "CASE_2_POSSIBLE_FALSE_POSITIVE" ? "#f97316" :
-                          corr.correlation_case === "CASE_3_HIDDEN_OBSCURED_SURVIVOR" ? "#a855f7" : "#64748b";
+          corr.correlation_case === "CASE_1_STRONG_SURVIVOR" ? "#38bdf8" :
+            corr.correlation_case === "CASE_2_POSSIBLE_FALSE_POSITIVE" ? "#f97316" :
+              corr.correlation_case === "CASE_3_HIDDEN_OBSCURED_SURVIVOR" ? "#a855f7" : "#64748b";
 
         if (elCase) {
           elCase.textContent = `${corr.correlation_case || "CORRELATION_ANALYZING"} (${Math.round((corr.combined_confidence || 0) * 100)}%)`;
@@ -1837,10 +2034,10 @@
         const trend = r.trend || "STABLE";
 
         const clsColor = cls === "EXTREME" ? "#ef4444" :
-                         cls === "VERY_HEAVY" ? "#f43f5e" :
-                         cls === "HEAVY" ? "#f97316" :
-                         cls === "MODERATE" ? "#eab308" :
-                         cls === "LIGHT" ? "#38bdf8" : "#94a3b8";
+          cls === "VERY_HEAVY" ? "#f43f5e" :
+            cls === "HEAVY" ? "#f97316" :
+              cls === "MODERATE" ? "#eab308" :
+                cls === "LIGHT" ? "#38bdf8" : "#94a3b8";
 
         const elRate = document.getElementById("cmdRainfallRate");
         const elRiskBadge = document.getElementById("cmdRainfallRiskBadge");
@@ -1918,6 +2115,631 @@
       }
     } catch (err) {
       /* ignore transient errors */
+    }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Subsurface UWB Bioradar Simulation Handler
+  // ------------------------------------------------------------------ //
+  let subsurfaceConfig = {
+    preset_id: "preset_2",
+    soil_type: "wet_soil",
+    soil_moisture_pct: 55,
+    burial_depth_m: 1.2,
+    survivor_mode: "one",
+    survivor_alive: true,
+  };
+  let subsurfaceTelemetry = null;
+  let selectedSubsurfaceTargetId = null;
+
+  async function pollSubsurfaceTelemetry() {
+    try {
+      const res = await fetch(`${apiBase}/api/subsurface/status`);
+      if (res.ok) {
+        const data = await res.json();
+        subsurfaceTelemetry = data.telemetry;
+        subsurfaceConfig = data.config || subsurfaceConfig;
+        renderSubsurfaceUI(data);
+      }
+    } catch (err) {
+      /* ignore transient error */
+    }
+  }
+
+  function renderSubsurfaceUI(data) {
+    const tel = data.telemetry || {};
+    const targets = tel.targets || [];
+    const humanTargets = targets.filter(t => t.is_human);
+
+    // Resolve selectedTarget: match selectedSubsurfaceTargetId, or primary_target, or first human target
+    let selectedTarget = null;
+    if (selectedSubsurfaceTargetId && humanTargets.length > 0) {
+      selectedTarget = humanTargets.find(t => t.target_id === selectedSubsurfaceTargetId) || null;
+    }
+    if (!selectedTarget) {
+      selectedTarget = tel.primary_target || humanTargets[0] || targets[0] || null;
+      if (selectedTarget && selectedTarget.target_id) {
+        selectedSubsurfaceTargetId = selectedTarget.target_id;
+      }
+    }
+
+    const status = tel.status || "SCANNING";
+    const sigQuality = tel.signal_quality || "GOOD";
+
+    // Status Badge
+    const elBadge = document.getElementById("cmdUwbStatusBadge");
+    if (elBadge) {
+      elBadge.textContent = status.replace("_", " ");
+      if (status === "TARGET_DETECTED") {
+        elBadge.style.background = "rgba(34, 197, 94, 0.25)";
+        elBadge.style.color = "#4ade80";
+        elBadge.style.borderColor = "rgba(34, 197, 94, 0.5)";
+      } else if (status === "NO_TARGET") {
+        elBadge.style.background = "rgba(148, 163, 184, 0.2)";
+        elBadge.style.color = "#94a3b8";
+        elBadge.style.borderColor = "#64748b";
+      } else {
+        elBadge.style.background = "rgba(56, 189, 248, 0.2)";
+        elBadge.style.color = "#38bdf8";
+        elBadge.style.borderColor = "rgba(56, 189, 248, 0.4)";
+      }
+    }
+
+    // Signal Quality Badge
+    const elSigBadge = document.getElementById("cmdUwbSignalQualityBadge");
+    if (elSigBadge) {
+      elSigBadge.textContent = `QUALITY: ${sigQuality}`;
+      if (sigQuality === "EXCELLENT") {
+        elSigBadge.style.background = "rgba(16, 185, 129, 0.25)";
+        elSigBadge.style.color = "#34d399";
+        elSigBadge.style.borderColor = "rgba(16, 185, 129, 0.5)";
+      } else if (sigQuality === "GOOD") {
+        elSigBadge.style.background = "rgba(56, 189, 248, 0.2)";
+        elSigBadge.style.color = "#38bdf8";
+        elSigBadge.style.borderColor = "rgba(56, 189, 248, 0.4)";
+      } else if (sigQuality === "DEGRADED") {
+        elSigBadge.style.background = "rgba(234, 179, 8, 0.2)";
+        elSigBadge.style.color = "#facc15";
+        elSigBadge.style.borderColor = "rgba(234, 179, 8, 0.4)";
+      } else if (sigQuality === "POOR") {
+        elSigBadge.style.background = "rgba(249, 115, 22, 0.2)";
+        elSigBadge.style.color = "#fb923c";
+        elSigBadge.style.borderColor = "rgba(249, 115, 22, 0.4)";
+      } else {
+        elSigBadge.style.background = "rgba(239, 68, 68, 0.2)";
+        elSigBadge.style.color = "#f87171";
+        elSigBadge.style.borderColor = "rgba(239, 68, 68, 0.4)";
+      }
+    }
+
+    // Simulation Seed Badge
+    const elSeedBadge = document.getElementById("subSeedBadge");
+    if (elSeedBadge && tel.simulation_seed !== undefined) {
+      elSeedBadge.textContent = `Seed: #${tel.simulation_seed}`;
+    }
+
+    // Render Dynamic Soil Layer Strata Bar
+    renderSubsurfaceLayerBar(tel.layer_strata || []);
+
+    // Multi-Survivor Target Selector rendering
+    const elMultiContainer = document.getElementById("subMultiTargetSelectorContainer");
+    const elTargetCount = document.getElementById("subTargetCount");
+    const elChipsList = document.getElementById("subTargetChipsList");
+
+    if (elMultiContainer && elChipsList) {
+      if (humanTargets.length > 1) {
+        elMultiContainer.style.display = "flex";
+        if (elTargetCount) elTargetCount.textContent = humanTargets.length;
+        elChipsList.innerHTML = "";
+
+        humanTargets.forEach(t => {
+          const isSelected = selectedTarget && (t.target_id === selectedTarget.target_id);
+          const triageCls = t.triage_class || "HIGH";
+          const isCritOrHigh = triageCls === "CRITICAL" || triageCls === "HIGH";
+          const isMed = triageCls === "MEDIUM";
+          const triageBg = isCritOrHigh ? "rgba(220,38,38,0.1)" : (isMed ? "rgba(217,119,6,0.1)" : "rgba(22,163,74,0.1)");
+          const triageCol = isCritOrHigh ? "#dc2626" : (isMed ? "#d97706" : "#16a34a");
+          const triageBrd = isCritOrHigh ? "rgba(220,38,38,0.3)" : (isMed ? "rgba(217,119,6,0.3)" : "rgba(22,163,74,0.3)");
+
+          const card = document.createElement("div");
+          card.className = "sub-target-card";
+          card.style.padding = "6px 8px";
+          card.style.borderRadius = "6px";
+          card.style.cursor = "pointer";
+          card.style.transition = "all 0.15s ease";
+          card.style.fontSize = "10px";
+          card.style.fontFamily = "var(--font-mono, monospace)";
+
+          if (isSelected) {
+            card.style.background = "#eff6ff";
+            card.style.border = "2px solid #2563eb";
+            card.style.boxShadow = "0 1px 4px rgba(37,99,235,0.2)";
+          } else {
+            card.style.background = "#ffffff";
+            card.style.border = "1px solid var(--border, #d3e1f5)";
+            card.style.boxShadow = "0 1px 2px rgba(15,37,71,0.03)";
+          }
+
+          card.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
+              <strong style="color: ${isSelected ? '#1d4ed8' : '#0f2547'}; font-size: 11px;">${isSelected ? '▶ ' : ''}${t.target_id}</strong>
+              <span style="padding: 1px 4px; border-radius: 3px; font-size: 8px; font-weight: 700; color: ${triageCol}; background: ${triageBg}; border: 1px solid ${triageBrd};">${triageCls}</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2px 4px; font-size: 9px; color: var(--ink-dim, #4d5f80);">
+              <div>Depth: <strong style="color: #2563eb;">${t.estimated_depth_m.toFixed(1)}m</strong></div>
+              <div>Resp: <strong style="color: #16a34a;">${t.respiration_rate_rpm > 0 ? t.respiration_rate_rpm.toFixed(1) : '--'}</strong></div>
+              <div>HR: <strong style="color: #dc2626;">${t.heart_rate_bpm > 0 ? t.heart_rate_bpm.toFixed(1) : '--'}</strong></div>
+              <div>SNR: <strong style="color: #2563eb;">+${t.snr_db.toFixed(1)}dB</strong></div>
+            </div>
+            <div style="margin-top: 3px; font-size: 8px; color: var(--ink-faint, #64748b); display: flex; justify-content: space-between; align-items: center;">
+              <span>Conf: ${Math.round((t.survivor_confidence || 0) * 100)}%</span>
+              <span style="color: ${isSelected ? '#2563eb' : '#64748b'}; font-weight: ${isSelected ? '700' : '500'};">${isSelected ? '● ACTIVE' : 'Click to View'}</span>
+            </div>
+          `;
+
+          card.addEventListener("click", () => {
+            selectedSubsurfaceTargetId = t.target_id;
+            if (subsurfaceTelemetry) {
+              renderSubsurfaceUI({ telemetry: subsurfaceTelemetry, config: subsurfaceConfig });
+            }
+          });
+          elChipsList.appendChild(card);
+        });
+      } else {
+        elMultiContainer.style.display = "none";
+        elChipsList.innerHTML = "";
+      }
+    }
+
+    // Selected Survivor Banner Elements
+    const elSelectedTargetId = document.getElementById("subSelectedTargetId");
+    const elSelectedTargetType = document.getElementById("subSelectedTargetType");
+    const elSelectedTargetTriage = document.getElementById("subSelectedTargetTriage");
+    const elWaveformTargetLabel = document.getElementById("subWaveformTargetLabel");
+
+    // Key Metrics Elements
+    const elEstDepth = document.getElementById("subEstDepth");
+    const elDepthUncert = document.getElementById("subDepthUncert");
+    const elTrueDepth = document.getElementById("subTrueDepth");
+    const elRespRate = document.getElementById("subRespRate");
+    const elHeartRate = document.getElementById("subHeartRate");
+    const elSnrDb = document.getElementById("subSnrDb");
+    const elConfPct = document.getElementById("subConfPct");
+    const elTriageBadge = document.getElementById("subTriageBadge");
+    const elSpsVal = document.getElementById("subSpsVal");
+    const elMicroMotion = document.getElementById("subMicroMotion");
+    const elDepthGaugeText = document.getElementById("subDepthGaugeText");
+
+    if (selectedTarget && selectedTarget.is_human && selectedTarget.survivor_confidence > 0.20) {
+      if (elSelectedTargetId) elSelectedTargetId.textContent = selectedTarget.target_id;
+      if (elSelectedTargetType) elSelectedTargetType.textContent = "MONITORED SURVIVOR";
+      if (elSelectedTargetTriage) {
+        const trClass = selectedTarget.triage_class || "HIGH";
+        elSelectedTargetTriage.textContent = trClass;
+        elSelectedTargetTriage.style.color = (trClass === "HIGH" || trClass === "CRITICAL") ? "#dc2626" : (trClass === "MEDIUM" ? "#d97706" : "#16a34a");
+        elSelectedTargetTriage.style.background = (trClass === "HIGH" || trClass === "CRITICAL") ? "rgba(220, 38, 38, 0.1)" : (trClass === "MEDIUM" ? "rgba(217, 119, 6, 0.1)" : "rgba(22, 163, 74, 0.1)");
+        elSelectedTargetTriage.style.borderColor = (trClass === "HIGH" || trClass === "CRITICAL") ? "rgba(220, 38, 38, 0.25)" : (trClass === "MEDIUM" ? "rgba(217, 119, 6, 0.25)" : "rgba(22, 163, 74, 0.25)");
+      }
+      if (elWaveformTargetLabel) elWaveformTargetLabel.textContent = selectedTarget.target_id;
+
+      if (elEstDepth) elEstDepth.textContent = `${selectedTarget.estimated_depth_m.toFixed(2)} m`;
+      if (elDepthUncert) elDepthUncert.textContent = `(±${selectedTarget.depth_uncertainty_m.toFixed(2)}m)`;
+      if (elTrueDepth) elTrueDepth.textContent = `${selectedTarget.ground_truth_depth_m.toFixed(2)} m`;
+      if (elRespRate) elRespRate.textContent = selectedTarget.respiration_rate_rpm > 0 ? selectedTarget.respiration_rate_rpm.toFixed(1) : "--";
+      if (elHeartRate) elHeartRate.textContent = selectedTarget.heart_rate_bpm > 0 ? selectedTarget.heart_rate_bpm.toFixed(1) : "--";
+      if (elMicroMotion) {
+        elMicroMotion.textContent = selectedTarget.micro_motion_detected ? "● Micro-Motion Active" : "○ Low Motion";
+        elMicroMotion.style.color = selectedTarget.micro_motion_detected ? "#16a34a" : "#94a3b8";
+      }
+      if (elDepthGaugeText) {
+        elDepthGaugeText.textContent = `Est: ${selectedTarget.estimated_depth_m.toFixed(2)}m ±${selectedTarget.depth_uncertainty_m.toFixed(2)}m (${selectedTarget.target_id})`;
+      }
+      if (elSnrDb) elSnrDb.textContent = `+${(selectedTarget.snr_db !== undefined ? selectedTarget.snr_db : (tel.snr_db || 0)).toFixed(1)} dB`;
+      if (elConfPct) elConfPct.textContent = `${Math.round((selectedTarget.survivor_confidence !== undefined ? selectedTarget.survivor_confidence * 100 : (tel.overall_confidence_pct || 0)))}%`;
+      if (elTriageBadge) {
+        elTriageBadge.textContent = selectedTarget.triage_class || tel.triage_class || "HIGH";
+        const cls = selectedTarget.triage_class || tel.triage_class || "LOW";
+        elTriageBadge.style.color = (cls === "HIGH" || cls === "CRITICAL") ? "#dc2626" : (cls === "MEDIUM" ? "#d97706" : "#16a34a");
+        elTriageBadge.style.background = (cls === "HIGH" || cls === "CRITICAL") ? "rgba(220, 38, 38, 0.1)" : (cls === "MEDIUM" ? "rgba(217, 119, 6, 0.1)" : "rgba(22, 163, 74, 0.1)");
+        elTriageBadge.style.borderColor = (cls === "HIGH" || cls === "CRITICAL") ? "rgba(220, 38, 38, 0.25)" : (cls === "MEDIUM" ? "rgba(217, 119, 6, 0.25)" : "rgba(22, 163, 74, 0.25)");
+      }
+    } else {
+      if (elSelectedTargetId) elSelectedTargetId.textContent = "NO TARGET";
+      if (elSelectedTargetType) elSelectedTargetType.textContent = "STANDBY";
+      if (elSelectedTargetTriage) {
+        elSelectedTargetTriage.textContent = "NO DETECTION";
+        elSelectedTargetTriage.style.color = "#94a3b8";
+        elSelectedTargetTriage.style.background = "rgba(148, 163, 184, 0.1)";
+        elSelectedTargetTriage.style.borderColor = "rgba(148, 163, 184, 0.2)";
+      }
+      if (elWaveformTargetLabel) elWaveformTargetLabel.textContent = "NO TARGET";
+
+      if (elEstDepth) elEstDepth.textContent = "NO TARGET";
+      if (elDepthUncert) elDepthUncert.textContent = "";
+      if (elTrueDepth) elTrueDepth.textContent = "--";
+      if (elRespRate) elRespRate.textContent = "--";
+      if (elHeartRate) elHeartRate.textContent = "--";
+      if (elMicroMotion) elMicroMotion.textContent = "○ No Coherent Vitals";
+      if (elDepthGaugeText) elDepthGaugeText.textContent = "NO RELIABLE SURVIVOR DETECTION";
+      if (elSnrDb) elSnrDb.textContent = `+${(tel.snr_db || 0).toFixed(1)} dB`;
+      if (elConfPct) elConfPct.textContent = `${Math.round(tel.overall_confidence_pct || 0)}%`;
+      if (elTriageBadge) {
+        elTriageBadge.textContent = tel.triage_class || "NO_VITAL_SIGNS";
+        elTriageBadge.style.color = "#94a3b8";
+        elTriageBadge.style.background = "rgba(148, 163, 184, 0.1)";
+        elTriageBadge.style.borderColor = "rgba(148, 163, 184, 0.2)";
+      }
+    }
+
+    if (elSpsVal) elSpsVal.textContent = (tel.sps_score || 0).toFixed(1);
+
+    // Render Canvas Visualizations
+    renderSubsurfaceRadargram(tel.radargram_profile || [], selectedTarget, humanTargets, tel.obstacles_detected || []);
+    renderSubsurfaceDepthGauge(humanTargets, selectedTarget, tel.obstacles_detected || []);
+    renderSubsurfaceWaveforms(tel.respiration_waveform || [], tel.cardiac_waveform || [], selectedTarget);
+  }
+
+  function renderSubsurfaceLayerBar(strata) {
+    const bar = document.getElementById("subLayerStrataBar");
+    if (!bar) return;
+    if (!strata || strata.length === 0) {
+      bar.innerHTML = `<div style="flex: 1; background: #334155; color: #cbd5e1; display: flex; align-items: center; justify-content: center;">0–6m UNIFORM MEDIUM</div>`;
+      return;
+    }
+    const colorMap = {
+      dry_soil: { bg: "#854d0e", text: "#fef08a" },
+      sandy_soil: { bg: "#78350f", text: "#fde68a" },
+      clay_soil: { bg: "#701a75", text: "#f5d0fe" },
+      wet_soil: { bg: "#1e3a8a", text: "#93c5fd" },
+      saturated_mud: { bg: "#14532d", text: "#86efac" },
+      mixed_debris_soil: { bg: "#374151", text: "#e5e7eb" },
+    };
+
+    let html = "";
+    strata.forEach((s, idx) => {
+      const c = colorMap[s.soil_type] || { bg: "#1e293b", text: "#94a3b8" };
+      const flexVal = Math.max(0.5, s.thickness_m);
+      const borderLeft = idx > 0 ? "border-left: 1px solid #0f172a;" : "";
+      html += `<div style="flex: ${flexVal}; background: ${c.bg}; color: ${c.text}; display: flex; align-items: center; justify-content: center; ${borderLeft}" title="${s.name} (${s.depth_start_m}m to ${s.depth_end_m}m)">${s.depth_start_m}–${s.depth_end_m}m ${s.soil_type.replace('_', ' ').toUpperCase()}</div>`;
+    });
+    bar.innerHTML = html;
+  }
+
+  function renderSubsurfaceRadargram(profile, selectedTarget, allTargets, obstacles) {
+    const canvas = document.getElementById("subRadargramCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Grid lines (0 to 6.0 m)
+    ctx.strokeStyle = "#e2ecfa";
+    ctx.lineWidth = 1;
+    for (let d = 1.0; d <= 6.0; d += 1.0) {
+      const x = (d / 6.0) * w;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+
+    // Selected Target Region Indicator (Subtle shaded column)
+    if (selectedTarget && selectedTarget.estimated_depth_m > 0) {
+      const xStart = Math.max(0, ((selectedTarget.estimated_depth_m - 0.25) / 6.0) * w);
+      const xWidth = (0.5 / 6.0) * w;
+      ctx.fillStyle = "rgba(37, 99, 235, 0.08)";
+      ctx.fillRect(xStart, 0, xWidth, h);
+    }
+
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    if (!profile || profile.length === 0) return;
+
+    // Draw Raw Fast-Time Signal (Blue wave across 0-6m)
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let i = 0; i < profile.length; i++) {
+      const p = profile[i];
+      const x = (p.depth_m / 6.0) * w;
+      const y = (h / 2) - p.raw_amplitude * (h * 0.4);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Draw Processed Envelope (Green curve across 0-6m)
+    ctx.strokeStyle = "#16a34a";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i < profile.length; i++) {
+      const p = profile[i];
+      const x = (p.depth_m / 6.0) * w;
+      const y = h - 10 - p.processed_envelope * (h * 0.75);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Draw Obstacle Clutter Markers (Amber vertical dotted lines)
+    if (obstacles && obstacles.length > 0) {
+      obstacles.forEach(obs => {
+        const ox = (obs.depth_m / 6.0) * w;
+        ctx.strokeStyle = obs.is_metallic ? "#d97706" : "#64748b";
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(ox, h / 2 - 25);
+        ctx.lineTo(ox, h - 10);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      });
+    }
+
+    // Draw Secondary Target Echo Markers if multiple targets
+    if (allTargets && allTargets.length > 1) {
+      allTargets.forEach(t => {
+        if (!selectedTarget || t.target_id !== selectedTarget.target_id) {
+          const tx = (t.estimated_depth_m / 6.0) * w;
+          ctx.strokeStyle = "#93c5fd";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          ctx.moveTo(tx, 0);
+          ctx.lineTo(tx, h);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = "#64748b";
+          ctx.font = "bold 9px JetBrains Mono, monospace";
+          ctx.fillText(`${t.target_id}`, Math.min(w - 65, Math.max(4, tx - 15)), 28);
+        }
+      });
+    }
+
+    // Draw Selected Target Echo Peak Marker (Bold Red marker)
+    if (selectedTarget && selectedTarget.is_human && selectedTarget.estimated_depth_m > 0) {
+      const tx = (selectedTarget.estimated_depth_m / 6.0) * w;
+      ctx.strokeStyle = "#dc2626";
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(tx, 0);
+      ctx.lineTo(tx, h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = "#dc2626";
+      ctx.font = "bold 10px JetBrains Mono, monospace";
+      ctx.fillText(`TARGET [${selectedTarget.target_id}]: ${selectedTarget.estimated_depth_m.toFixed(2)}m`, Math.min(w - 140, Math.max(4, tx - 30)), 14);
+    }
+  }
+
+  function renderSubsurfaceDepthGauge(allTargets, selectedTarget, obstacles) {
+    const canvas = document.getElementById("subDepthGaugeCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Soil column background gradient (0 to 6.0 m)
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, "#f8fafc");
+    grad.addColorStop(0.3, "#f1f5f9");
+    grad.addColorStop(0.8, "#e2e8f0");
+    grad.addColorStop(1, "#cbd5e1");
+    ctx.fillStyle = grad;
+    ctx.fillRect(40, 10, 36, h - 20);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.strokeRect(40, 10, 36, h - 20);
+
+    // Surface line (0m)
+    ctx.fillStyle = "#16a34a";
+    ctx.fillRect(38, 10, 40, 3);
+
+    // Depth ticks (0m to 6.0m)
+    ctx.fillStyle = "#475569";
+    ctx.font = "9px JetBrains Mono, monospace";
+    ctx.textAlign = "right";
+    for (let d = 0.0; d <= 6.0; d += 1.0) {
+      const y = 10 + (d / 6.0) * (h - 20);
+      ctx.fillText(`${d.toFixed(0)}m`, 34, y + 3);
+      ctx.strokeStyle = "#94a3b8";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(38, y);
+      ctx.lineTo(44, y);
+      ctx.stroke();
+    }
+
+    // Render Obstacles on Depth Gauge
+    if (obstacles && obstacles.length > 0) {
+      obstacles.forEach(obs => {
+        const oy = 10 + (obs.depth_m / 6.0) * (h - 20);
+        ctx.fillStyle = obs.is_metallic ? "#d97706" : "#64748b";
+        ctx.beginPath();
+        ctx.arc(58, Math.min(h - 12, Math.max(12, oy)), 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    // Render other targets on depth gauge
+    if (allTargets && allTargets.length > 0) {
+      allTargets.forEach(t => {
+        if (!selectedTarget || t.target_id !== selectedTarget.target_id) {
+          const ty = 10 + (t.estimated_depth_m / 6.0) * (h - 20);
+          ctx.fillStyle = "#93c5fd";
+          ctx.beginPath();
+          ctx.arc(58, Math.min(h - 12, Math.max(12, ty)), 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+    }
+
+    if (selectedTarget && selectedTarget.is_human && selectedTarget.survivor_confidence > 0.20) {
+      // Ground Truth Marker (Amber circle)
+      const gtY = 10 + (selectedTarget.ground_truth_depth_m / 6.0) * (h - 20);
+      ctx.fillStyle = "#d97706";
+      ctx.beginPath();
+      ctx.arc(58, Math.min(h - 12, Math.max(12, gtY)), 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Estimated Depth Marker + Uncertainty Error Bar (Blue)
+      const estY = 10 + (selectedTarget.estimated_depth_m / 6.0) * (h - 20);
+      const uncertPx = (selectedTarget.depth_uncertainty_m / 6.0) * (h - 20);
+
+      ctx.strokeStyle = "#2563eb";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(58, Math.max(10, estY - uncertPx));
+      ctx.lineTo(58, Math.min(h - 10, estY + uncertPx));
+      ctx.moveTo(50, Math.max(10, estY - uncertPx));
+      ctx.lineTo(66, Math.max(10, estY - uncertPx));
+      ctx.moveTo(50, Math.min(h - 10, estY + uncertPx));
+      ctx.lineTo(66, Math.min(h - 10, estY + uncertPx));
+      ctx.stroke();
+
+      ctx.fillStyle = "#2563eb";
+      ctx.beginPath();
+      ctx.arc(58, Math.min(h - 12, Math.max(12, estY)), 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legend / Tag on right
+      ctx.textAlign = "left";
+      ctx.font = "bold 9px JetBrains Mono, monospace";
+      ctx.fillStyle = "#2563eb";
+      ctx.fillText(`● ${selectedTarget.target_id}`, 78, Math.min(h - 12, Math.max(12, estY - 2)));
+      ctx.fillStyle = "#d97706";
+      ctx.fillText(`★ GT`, 78, Math.min(h - 6, Math.max(20, gtY + 8)));
+    }
+  }
+
+  function renderSubsurfaceWaveforms(respWave, cardWave, selectedTarget) {
+    const canvas = document.getElementById("subWaveformsCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Center divider
+    ctx.strokeStyle = "#e2ecfa";
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    // Respiration Waveform (Top half, green)
+    if (respWave && respWave.length > 1) {
+      ctx.strokeStyle = "#16a34a";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < respWave.length; i++) {
+        const x = (i / (respWave.length - 1)) * w;
+        const y = (h * 0.25) - respWave[i] * (h * 0.22);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // Cardiac Pulse Waveform (Bottom half, red)
+    if (cardWave && cardWave.length > 1) {
+      ctx.strokeStyle = "#dc2626";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < cardWave.length; i++) {
+        const x = (i / (cardWave.length - 1)) * w;
+        const y = (h * 0.75) - cardWave[i] * (h * 0.22);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function setupSubsurfaceControls() {
+    const presetSelect = document.getElementById("subPresetSelect");
+    const soilSelect = document.getElementById("subSoilTypeSelect");
+    const moistureSlider = document.getElementById("subMoistureSlider");
+    const moistureVal = document.getElementById("subMoistureVal");
+    const depthSlider = document.getElementById("subDepthSlider");
+    const depthVal = document.getElementById("subDepthVal");
+    const btnDispatch = document.getElementById("subBtnDispatchRescue");
+
+    if (presetSelect) {
+      presetSelect.addEventListener("change", async () => {
+        selectedSubsurfaceTargetId = null; // Reset selection so it defaults to primary of new preset
+        const res = await apiPost("/api/subsurface/simulate", { preset_id: presetSelect.value });
+        if (res) {
+          if (moistureSlider) moistureSlider.value = res.config.soil_moisture_pct;
+          if (moistureVal) moistureVal.textContent = `${res.config.soil_moisture_pct}%`;
+          if (depthSlider) depthSlider.value = res.config.burial_depth_m;
+          if (depthVal) depthVal.textContent = `${res.config.burial_depth_m.toFixed(1)} m`;
+          if (soilSelect) soilSelect.value = res.config.soil_type;
+          subsurfaceTelemetry = res.telemetry;
+          subsurfaceConfig = res.config || subsurfaceConfig;
+          renderSubsurfaceUI(res);
+        }
+      });
+    }
+
+    if (soilSelect) {
+      soilSelect.addEventListener("change", async () => {
+        const res = await apiPost("/api/subsurface/config", { soil_type: soilSelect.value });
+        if (res) {
+          subsurfaceTelemetry = res.telemetry;
+          subsurfaceConfig = res.config || subsurfaceConfig;
+          renderSubsurfaceUI(res);
+        }
+      });
+    }
+
+    if (moistureSlider) {
+      moistureSlider.addEventListener("input", () => {
+        if (moistureVal) moistureVal.textContent = `${moistureSlider.value}%`;
+      });
+      moistureSlider.addEventListener("change", async () => {
+        const res = await apiPost("/api/subsurface/config", { soil_moisture_pct: parseFloat(moistureSlider.value) });
+        if (res) {
+          subsurfaceTelemetry = res.telemetry;
+          subsurfaceConfig = res.config || subsurfaceConfig;
+          renderSubsurfaceUI(res);
+        }
+      });
+    }
+
+    if (depthSlider) {
+      depthSlider.addEventListener("input", () => {
+        if (depthVal) depthVal.textContent = `${parseFloat(depthSlider.value).toFixed(1)} m`;
+      });
+      depthSlider.addEventListener("change", async () => {
+        const res = await apiPost("/api/subsurface/config", { burial_depth_m: parseFloat(depthSlider.value) });
+        if (res) {
+          subsurfaceTelemetry = res.telemetry;
+          subsurfaceConfig = res.config || subsurfaceConfig;
+          renderSubsurfaceUI(res);
+        }
+      });
+    }
+
+    if (btnDispatch) {
+      btnDispatch.addEventListener("click", () => {
+        const assignSection = document.getElementById("cmdAssignFormPanel");
+        if (assignSection) {
+          assignSection.scrollIntoView({ behavior: "smooth" });
+          showArrivalToast("🚨 Subsurface survivor prioritized for extraction. Select rescue team member below.");
+        }
+      });
     }
   }
 
@@ -2055,7 +2877,7 @@
         }
         formAssignBtn.textContent = "✅ Confirm & Assign";
         formAssignBtn.disabled = false;
-        
+
         // Immediate refresh
         poll();
       } catch (err) {
@@ -2116,6 +2938,7 @@
       await pollLandslideTelemetry();
       await pollCameraThermalTelemetry();
       await pollRainfallTelemetry();
+      await pollSubsurfaceTelemetry();
       await pollWearableBadges();
     } catch (e) {
       /* transient poll failure — retry next cycle */
@@ -2154,5 +2977,6 @@
   // Initialize interactivity and start polling
   setupMapInteractivity();
   setupAssignFormListeners();
+  setupSubsurfaceControls();
   poll();
 })();

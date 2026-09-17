@@ -41,6 +41,7 @@ class SensorType(str, Enum):
     TEMPERATURE = "temperature"                  # deg C, ambient air temperature
     HUMIDITY = "humidity"                        # %, relative atmospheric humidity
     GPS = "gps"                                  # GNSS geospatial coordinate, fix, and movement tracking
+    UWB_BIORADAR = "uwb_bioradar"                # %, subsurface bioradar life-sign confidence / signal strength
 
 
 class SensorHealthStatus(str, Enum):
@@ -670,6 +671,7 @@ class SensorValidator:
         SensorType.TEMPERATURE: (-100.0, 150.0, False),
         SensorType.HUMIDITY: (0.0, 100.0, True),
         SensorType.GPS: (0.0, 64.0, True),   # GPS value is locked satellites
+        SensorType.UWB_BIORADAR: (0.0, 100.0, True),  # % confidence or reflection energy
     }
 
     @classmethod
@@ -1540,8 +1542,25 @@ class WaterLevelReading:
     quality: float = 0.98                # 0.0 - 1.0
     raw_data: Dict[str, Any] = field(default_factory=dict)
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # Non-contact radar / ultrasonic hydrostatic pressure estimation fields
+    sensor_type: str = "ultrasonic"
+    measured_surface_distance_m: Optional[float] = None
+    water_depth_m: Optional[float] = None
+    estimated_pressure_pa: Optional[float] = None
+    estimated_pressure_kpa: Optional[float] = None
+    reading_timestamp: Optional[str] = None
+    reading_quality: str = "EXCELLENT"
+    pressure_source: str = "non_contact_sensor_estimation"
 
     def __post_init__(self):
+        if self.water_depth_m is None and self.water_level_cm is not None:
+            self.water_depth_m = round(max(0.0, self.water_level_cm / 100.0), 4)
+        if self.estimated_pressure_pa is None and self.water_depth_m is not None and self.water_depth_m >= 0.0:
+            self.estimated_pressure_pa = round(1000.0 * 9.80665 * self.water_depth_m, 3)
+            self.estimated_pressure_kpa = round(self.estimated_pressure_pa / 1000.0, 5)
+        if self.reading_timestamp is None:
+            self.reading_timestamp = self.timestamp
+
         if self.classification == WaterLevelClassification.NORMAL and self.water_level_cm > 0.0:
             if self.water_level_cm >= WATER_LEVEL_CONFIG.critical_threshold_cm:
                 self.classification = WaterLevelClassification.CRITICAL
@@ -1588,6 +1607,14 @@ class WaterLevelReading:
             "status": self.status.value if hasattr(self.status, "value") else str(self.status),
             "confidence": round(self.confidence, 2),
             "quality": round(self.quality, 2),
+            "sensor_type": self.sensor_type,
+            "measured_surface_distance_m": self.measured_surface_distance_m,
+            "water_depth_m": self.water_depth_m,
+            "estimated_pressure_pa": self.estimated_pressure_pa,
+            "estimated_pressure_kpa": self.estimated_pressure_kpa,
+            "reading_timestamp": self.reading_timestamp,
+            "reading_quality": self.reading_quality,
+            "pressure_source": self.pressure_source,
             "raw_data": self.raw_data,
             "metadata": self.metadata,
         }
@@ -2272,7 +2299,278 @@ ADMIN_PRIORITY_TEMPLATES: dict = {
 }
 
 
-if __name__ == "__main__":
+# --------------------------------------------------------------------------- #
+# Subsurface UWB Bioradar Simulation Models (RIDGEWATCH Landslide Module)
+# --------------------------------------------------------------------------- #
+
+class SubsurfaceSoilType(str, Enum):
+    DRY_SOIL = "dry_soil"
+    SANDY_SOIL = "sandy_soil"
+    CLAY_SOIL = "clay_soil"
+    WET_SOIL = "wet_soil"
+    SATURATED_MUD = "saturated_mud"
+    MIXED_DEBRIS_SOIL = "mixed_debris_soil"
+
+
+class SignalQuality(str, Enum):
+    EXCELLENT = "EXCELLENT"
+    GOOD = "GOOD"
+    DEGRADED = "DEGRADED"
+    POOR = "POOR"
+    UNRELIABLE = "UNRELIABLE"
+    NO_DETECTION = "NO_DETECTION"
+
+
+class TargetOrientation(str, Enum):
+    FACING_SENSOR = "FACING_SENSOR"
+    SIDEWAYS = "SIDEWAYS"
+    AWAY_FROM_SENSOR = "AWAY_FROM_SENSOR"
+    UNKNOWN = "UNKNOWN"
+
+
+class TargetMovement(str, Enum):
+    STATIONARY = "STATIONARY"
+    MINOR_MOVEMENT = "MINOR_MOVEMENT"
+    STRUGGLING = "STRUGGLING"
+    IRREGULAR_MICRO_MOVEMENT = "IRREGULAR_MICRO_MOVEMENT"
+
+
+class RespirationPattern(str, Enum):
+    NORMAL = "NORMAL"              # 12-24 RPM steady
+    SLOW = "SLOW"                  # 6-12 RPM
+    FAST = "FAST"                  # 24-35 RPM
+    IRREGULAR = "IRREGULAR"        # Variable rhythm
+    VERY_WEAK = "VERY_WEAK"        # Extremely faint chest displacement
+    INTERMITTENT = "INTERMITTENT"  # Periodic pauses / apnea
+
+
+class HeartbeatPattern(str, Enum):
+    NORMAL = "NORMAL"              # 60-80 BPM
+    ELEVATED = "ELEVATED"          # 90-130 BPM
+    WEAK = "WEAK"                  # 40-60 BPM
+    INTERMITTENT = "INTERMITTENT"
+    UNDETECTABLE = "UNDETECTABLE"  # Faded / below noise floor
+
+
+class MicroMotionLevel(str, Enum):
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    VERY_LOW = "VERY_LOW"
+    NONE = "NONE"
+
+
+class ObstacleType(str, Enum):
+    ROCK = "ROCK"
+    ROOT = "ROOT"
+    METALLIC_DEBRIS = "METALLIC_DEBRIS"
+    CONCRETE_FRAGMENT = "CONCRETE_FRAGMENT"
+    PIPE = "PIPE"
+    LAYER_BOUNDARY = "LAYER_BOUNDARY"
+    SURFACE_REFLECTION = "SURFACE_REFLECTION"
+    RANDOM_CLUTTER = "RANDOM_CLUTTER"
+    VOID = "VOID"
+    PERIODIC_VIBRATION = "PERIODIC_VIBRATION"
+
+
+@dataclass
+class SubsurfaceTargetState:
+    """
+    Subsurface target state maintaining strict isolation between
+    Ground Truth (simulation only) and Estimated DSP outputs.
+    """
+    target_id: str
+    is_human: bool = True
+    is_alive: bool = True
+    ground_truth_depth_m: float = 1.0  # GROUND TRUTH - SIMULATION ONLY
+    estimated_depth_m: float = 1.0     # DSP ESTIMATED FROM SYNTHETIC RADAR SIGNAL
+    depth_uncertainty_m: float = 0.1   # Estimated measurement uncertainty
+    depth_confidence: float = 0.85
+    respiration_rate_rpm: float = 16.0 # Extracted from slow-time spectrum
+    heart_rate_bpm: float = 72.0       # Extracted from slow-time spectrum
+    micro_motion_detected: bool = True
+    survivor_confidence: float = 0.85  # 0.0 to 1.0
+    snr_db: float = 18.0
+    triage_class: str = "HIGH"
+    signal_quality: str = "GOOD"
+    target_type: str = "HUMAN_SURVIVOR"
+    orientation: str = "FACING_SENSOR"
+    is_shadowed: bool = False
+    rcs_m2: float = 0.85
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "target_id": self.target_id,
+            "is_human": self.is_human,
+            "is_alive": self.is_alive,
+            "ground_truth_depth_m": round(self.ground_truth_depth_m, 2),
+            "estimated_depth_m": round(self.estimated_depth_m, 2),
+            "depth_uncertainty_m": round(self.depth_uncertainty_m, 2),
+            "depth_confidence": round(self.depth_confidence, 3),
+            "respiration_rate_rpm": round(self.respiration_rate_rpm, 1),
+            "heart_rate_bpm": round(self.heart_rate_bpm, 1),
+            "micro_motion_detected": self.micro_motion_detected,
+            "survivor_confidence": round(self.survivor_confidence, 3),
+            "snr_db": round(self.snr_db, 1),
+            "triage_class": self.triage_class,
+            "signal_quality": self.signal_quality,
+            "target_type": self.target_type,
+            "orientation": self.orientation,
+            "is_shadowed": self.is_shadowed,
+            "rcs_m2": round(self.rcs_m2, 2),
+        }
+
+
+@dataclass
+class SubsurfaceSimulationConfig:
+    """Configurable simulation parameters for subsurface radar environment."""
+    scenario_id: str = "landslide"
+    soil_type: SubsurfaceSoilType = SubsurfaceSoilType.WET_SOIL
+    soil_moisture_pct: float = 55.0
+    clay_fraction: float = 0.25
+    soil_density_g_cm3: float = 1.6
+    clutter_level: str = "medium"           # low, medium, high
+    sensor_noise: str = "medium"            # low, medium, high
+    survivor_mode: str = "one"              # none, one, multiple, challenge, metallic_obstacle
+    survivor_alive: bool = True
+    burial_depth_m: float = 1.5             # Ground truth burial depth for primary victim
+    breathing_rate_rpm: float = 16.0
+    heart_rate_bpm: float = 72.0
+    micro_motion: bool = True
+    micro_motion_level: str = "medium"      # high, medium, low, very_low, none
+    respiration_pattern: str = "normal"     # normal, slow, fast, irregular, very_weak, intermittent
+    heartbeat_pattern: str = "normal"       # normal, elevated, weak, intermittent, undetectable
+    target_orientation: str = "facing_sensor" # facing_sensor, sideways, away_from_sensor, unknown
+    target_movement: str = "stationary"     # stationary, minor_movement, struggling, irregular_micro_movement
+    obstacles: Optional[List[Dict[str, Any]]] = None
+    enable_layer_interfaces: bool = True
+    enable_shadowing: bool = True
+    enable_ringing: bool = True
+    signal_strength_db: float = 20.0
+    layered_profile: Optional[List[Dict[str, Any]]] = None
+    preset_id: Optional[str] = None
+    is_running: bool = True
+    seed: Optional[int] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scenario_id": self.scenario_id,
+            "soil_type": self.soil_type.value if isinstance(self.soil_type, SubsurfaceSoilType) else str(self.soil_type),
+            "soil_moisture_pct": self.soil_moisture_pct,
+            "clay_fraction": self.clay_fraction,
+            "soil_density_g_cm3": self.soil_density_g_cm3,
+            "clutter_level": self.clutter_level,
+            "sensor_noise": self.sensor_noise,
+            "survivor_mode": self.survivor_mode,
+            "survivor_alive": self.survivor_alive,
+            "burial_depth_m": self.burial_depth_m,
+            "breathing_rate_rpm": self.breathing_rate_rpm,
+            "heart_rate_bpm": self.heart_rate_bpm,
+            "micro_motion": self.micro_motion,
+            "micro_motion_level": self.micro_motion_level,
+            "respiration_pattern": self.respiration_pattern,
+            "heartbeat_pattern": self.heartbeat_pattern,
+            "target_orientation": self.target_orientation,
+            "target_movement": self.target_movement,
+            "obstacles": self.obstacles,
+            "enable_layer_interfaces": self.enable_layer_interfaces,
+            "enable_shadowing": self.enable_shadowing,
+            "enable_ringing": self.enable_ringing,
+            "signal_strength_db": self.signal_strength_db,
+            "layered_profile": self.layered_profile,
+            "preset_id": self.preset_id,
+            "is_running": self.is_running,
+            "seed": self.seed,
+        }
+
+
+@dataclass
+class SubsurfaceRadarTelemetry:
+    """
+    Subsurface UWB bioradar telemetry package.
+    Clearly marked as SIMULATED data with no physical hardware claims.
+    """
+    device_id: str = "DEV-UWB-RADAR-01"
+    is_simulated: bool = True
+    simulation_label: str = "SIMULATION MODE — NO PHYSICAL UWB HARDWARE"
+    status: str = "SCANNING"  # SCANNING, TARGET_DETECTED, NO_TARGET, OFFLINE
+    signal_quality: str = "GOOD"  # EXCELLENT, GOOD, DEGRADED, POOR, UNRELIABLE, NO_DETECTION
+    scenario_state: str = "LANDSLIDE_OCCURRED"
+    soil_type: str = "wet_soil"
+    soil_moisture_pct: float = 55.0
+    estimated_permittivity: float = 18.5
+    soil_model_status: str = "SIMULATED SOIL MODEL (0–6.0m)"
+    max_depth_m: float = 6.0
+    targets: list[SubsurfaceTargetState] = field(default_factory=list)
+    primary_target: Optional[SubsurfaceTargetState] = None
+    radargram_profile: list[dict[str, float]] = field(default_factory=list)
+    respiration_waveform: list[float] = field(default_factory=list)
+    cardiac_waveform: list[float] = field(default_factory=list)
+    obstacles_detected: list[dict[str, Any]] = field(default_factory=list)
+    layer_strata: list[dict[str, Any]] = field(default_factory=list)
+    simulation_seed: int = 42
+    snr_db: float = 16.5
+    overall_confidence_pct: float = 85.0
+    triage_class: str = "HIGH"
+    sps_score: float = 145.0
+    simulated_latitude: float = 32.2435
+    simulated_longitude: float = 77.1895
+    timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    @property
+    def survivor_confidence(self) -> float:
+        return round(self.overall_confidence_pct / 100.0, 3)
+
+    @property
+    def burial_depth_m(self) -> float:
+        return self.primary_target.ground_truth_depth_m if self.primary_target else 0.0
+
+    @property
+    def depth_uncertainty_m(self) -> float:
+        return self.primary_target.depth_uncertainty_m if self.primary_target else 0.0
+
+    @property
+    def survivor_present(self) -> bool:
+        return len(self.targets) > 0 and any(t.is_human and t.is_alive for t in self.targets)
+
+    @property
+    def all_targets(self) -> list[SubsurfaceTargetState]:
+        return self.targets
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "device_id": self.device_id,
+            "is_simulated": self.is_simulated,
+            "simulation_label": self.simulation_label,
+            "status": self.status,
+            "signal_quality": self.signal_quality,
+            "scenario_state": self.scenario_state,
+            "soil_type": self.soil_type,
+            "soil_moisture_pct": self.soil_moisture_pct,
+            "estimated_permittivity": round(self.estimated_permittivity, 2),
+            "soil_model_status": self.soil_model_status,
+            "max_depth_m": self.max_depth_m,
+            "targets": [t.to_dict() for t in self.targets],
+            "primary_target": self.primary_target.to_dict() if self.primary_target else None,
+            "radargram_profile": self.radargram_profile,
+            "respiration_waveform": self.respiration_waveform,
+            "cardiac_waveform": self.cardiac_waveform,
+            "obstacles_detected": self.obstacles_detected,
+            "layer_strata": self.layer_strata,
+            "simulation_seed": self.simulation_seed,
+            "snr_db": round(self.snr_db, 1),
+            "overall_confidence_pct": round(self.overall_confidence_pct, 1),
+            "triage_class": self.triage_class,
+            "sps_score": round(self.sps_score, 1),
+            "simulated_location": {
+                "latitude": self.simulated_latitude,
+                "longitude": self.simulated_longitude,
+                "is_simulated": True,
+                "label": "SIMULATED LOCATION",
+            },
+            "timestamp": self.timestamp,
+        }
+
     # quick self-test / demo when run directly: python models.py
     for v in HIMALAYA_VICTIMS:
         print(v.label, "->", v.status.value, "@", v.location.as_tuple())

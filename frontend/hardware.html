@@ -29,6 +29,7 @@
       <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
       <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
       <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="doppler.html" class="sidebar-link">💓 <span>Doppler HR</span></a>
       <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
       <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
       <a href="notification.html" class="sidebar-link">🔔 <span>Notification</span></a>
@@ -82,8 +83,7 @@
         </div>
       </div>
       <div class="topbar-right">
-        <input type="text" class="topbar-search" placeholder="Search…" disabled>
-        <span class="topbar-bell" aria-hidden="true">🔔</span>
+        <a href="notification.html" class="topbar-bell" title="Notification Center" aria-label="Notification Center">🔔</a>
         <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
       </div>
     </header>
@@ -284,6 +284,61 @@
           <span style="color: #34d399;">✓ Battery Service (0x180F)</span> ·
           <span style="color: #38bdf8;">✓ Companion Push Relay</span> ·
           <span style="color: #f59e0b;">⚠️ Direct GATT Write: Unsupported (Proprietary RTOS)</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6.6 NON-CONTACT HYDROSTATIC & FLASH-FLOOD EARLY WARNING INTELLIGENCE -->
+    <section class="hw-visual-section" style="margin-top: 12px;" id="hwFloodSection">
+      <div class="hw-visual-card" style="grid-column: 1 / -1; border-color: #0284c7; background: linear-gradient(135deg, rgba(2, 132, 199, 0.03) 0%, rgba(56, 189, 248, 0.08) 100%);">
+        <div class="hw-visual-head" style="border-bottom: 1px solid rgba(2, 132, 199, 0.2);">
+          <div class="hw-visual-title">
+            <span>🌊</span> <span style="font-weight: 700; color: #0369a1;">NON-CONTACT FLASH-FLOOD INTELLIGENCE &amp; HYDROSTATIC PRESSURE</span>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <span class="hw-role-tag" id="hwFloodSourceBadge" style="background: rgba(2, 132, 199, 0.15); color: #0284c7; font-weight: 700; border: 1px solid rgba(2, 132, 199, 0.3);">SIMULATION DATA</span>
+            <span class="hw-status-indicator" id="hwFloodStatusBadge">
+              <span class="hw-dot is-online" id="hwFloodDot"></span> <span id="hwFloodStatusText">MONITORING</span>
+            </span>
+          </div>
+        </div>
+        <div class="hw-visual-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-top: 10px;">
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Measured Surface Distance (d)</div>
+            <div class="hw-visual-stat-val" id="hwFloodDist" style="color: #0284c7; font-family: var(--font-mono);">4.80 m</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Water Column Depth (h)</div>
+            <div class="hw-visual-stat-val" id="hwFloodDepth" style="color: #0369a1; font-family: var(--font-mono);">1.20 m</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Hydrostatic Pressure (P=ρgh)</div>
+            <div class="hw-visual-stat-val" id="hwFloodPressure" style="color: #0c4a6e; font-family: var(--font-mono);">11.77 kPa</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Water Level Rise Rate</div>
+            <div class="hw-visual-stat-val" id="hwFloodRiseRate" style="color: #0284c7; font-family: var(--font-mono);">+0.12 m/min</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Time to Critical Inundation</div>
+            <div class="hw-visual-stat-val" id="hwFloodTimeToInund" style="color: #ea580c; font-weight: 700;">6.7 min</div>
+          </div>
+          <div class="hw-visual-stat">
+            <div class="hw-visual-stat-label">Evacuation Assembly Refuge</div>
+            <div class="hw-visual-stat-val" id="hwFloodAssemblyPoint" style="font-size: 12px; color: #15803d; font-weight: 600;">Melamchi Upper Ridge (4,120m)</div>
+          </div>
+        </div>
+        <div style="margin-top: 10px; padding: 10px 14px; background: rgba(2, 132, 199, 0.08); border: 1px solid rgba(2, 132, 199, 0.2); border-radius: 6px; font-size: 11.5px; color: var(--ink-dim); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <strong style="color: #0369a1;">Physical Principle:</strong>
+            <span style="font-family: var(--font-mono); color: #0284c7; margin-left: 6px;">P = ρ · g · h</span>
+            <span style="color: var(--ink-dim); margin-left: 6px;">(Derived from top-mounted non-contact radar/ultrasonic ranging; ρ=1000 kg/m³, g=9.80665 m/s²)</span>
+          </div>
+          <div>
+            <span style="color: #16a34a; font-weight: 600;">✓ Swiftwater SAR Ready</span> ·
+            <span style="color: #0284c7; font-weight: 600;">✓ Zero-Submersion Gauge</span> ·
+            <span style="color: #0284c7; font-weight: 600;">✓ Multi-Bearer Mesh Enabled</span>
+          </div>
         </div>
       </div>
     </section>

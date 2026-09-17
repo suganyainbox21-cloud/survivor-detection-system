@@ -22,6 +22,7 @@ import math
 import time
 import asyncio
 import sys
+import os
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Union
 from collections import defaultdict, deque
@@ -136,6 +137,13 @@ from fusion_engine import (
 from dataclasses import replace as _dataclass_replace
 from rescue_dispatch import RescueDispatchAgent, SECONDS_PER_ADVANCE_STEP, haversine_distance_m, EARTH_RADIUS_M
 from alert_dispatch import NetworkAlertDispatcher
+from non_contact_pressure import (
+    NonContactPressureEngine,
+    NonContactPressureConfig,
+    NonContactPressureEstimate,
+    NonContactSensorReading,
+    get_non_contact_pressure_engine,
+)
 import db
 from wearable_gateway import global_wearable_gateway
 import scenario_loader
@@ -160,6 +168,35 @@ from scenario_sensor_profiles import (
     get_scenario_sensor_state_map,
 )
 import hardware_registry
+import road_network
+from road_network import global_road_network, RouteResult
+from flood_intelligence_engine import (
+    FloodIntelligenceEngine,
+    get_flood_intelligence_engine,
+    FloodRiskLevel,
+    FloodIntelligenceReport,
+    FloodRiskAssessment,
+)
+from landslide_detector import LandslideDetector, get_landslide_detector
+from debris_flow_detector import DebrisFlowDetector, get_debris_flow_detector
+from evacuation_engine import (
+    EvacuationEngine,
+    get_evacuation_engine,
+    ZoneDangerLevel,
+    RouteSafetyConfidence,
+    EvacuationRouteRecommendation,
+)
+from communication_fallback import (
+    CommunicationManager,
+    get_communication_manager,
+    BearerType,
+    MessagePriority,
+    MessageStatus,
+)
+from sensor_health_monitor import (
+    SensorHealthMonitor,
+    get_sensor_health_monitor,
+)
 
 
 class IngestGasSmokeReadingRequest(BaseModel):
@@ -391,6 +428,26 @@ class IngestWaterLevelReadingRequest(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     altitude_m: Optional[float] = None
+
+
+class EvaluateFloodRequest(BaseModel):
+    measured_surface_distance_m: Optional[float] = None
+    water_depth_m: Optional[float] = None
+    sensor_mount_height_m: Optional[float] = 6.0
+    rainfall_rate_mmh: Optional[float] = 0.0
+    flow_velocity_mps: Optional[float] = 0.0
+    upstream_surge_active: Optional[bool] = False
+    soil_moisture_pct: Optional[float] = 40.0
+    slope_tilt_deg: Optional[float] = 0.0
+    acoustic_rumble_db: Optional[float] = 30.0
+    is_live_sensor: Optional[bool] = False
+
+
+class SendEmergencyAlertRequest(BaseModel):
+    recipient: Optional[str] = "BROADCAST"
+    payload: str
+    priority: Optional[str] = "WARNING"
+    idempotency_key: Optional[str] = None
 
 
 # --------------------------------------------------------------------------- #
@@ -986,39 +1043,42 @@ class ScenarioState:
                 # Stage 3, 4 & 5 Real GPS Authority vs Simulation Isolation:
                 # Alpha Member 1 only gets real GPS tracking; when active or stale, no synthetic movement is applied.
                 if m.member_id == "ALPHA-M001":
-                    has_real_gps = (ALPHA_M001_LATEST_GPS.get("latitude") is not None and ALPHA_M001_LATEST_GPS.get("longitude") is not None and (m.location_source == "PHONE_GPS" or ALPHA_M001_LATEST_GPS.get("location_source") == "PHONE_GPS"))
-                    if has_real_gps or m.location_source == "PHONE_GPS" or m.gps_status in ("TRACKING", "STALE", "GPS_UNAVAILABLE", "PERMISSION_DENIED"):
-                        if has_real_gps:
-                            m.location = GPSCoordinate(
-                                latitude=ALPHA_M001_LATEST_GPS["latitude"],
-                                longitude=ALPHA_M001_LATEST_GPS["longitude"],
-                                altitude_m=ALPHA_M001_LATEST_GPS.get("altitude_m") if ALPHA_M001_LATEST_GPS.get("altitude_m") is not None else m.location.altitude_m,
-                            )
-                            m.location_source = "PHONE_GPS"
-                            if ALPHA_M001_LATEST_GPS.get("accuracy_m") is not None:
-                                m.accuracy_m = ALPHA_M001_LATEST_GPS["accuracy_m"]
-                            if ALPHA_M001_LATEST_GPS.get("speed_mps") is not None:
-                                m.speed_mps = ALPHA_M001_LATEST_GPS["speed_mps"]
-                            if ALPHA_M001_LATEST_GPS.get("heading_deg") is not None:
-                                m.heading_deg = ALPHA_M001_LATEST_GPS["heading_deg"]
-                            if ALPHA_M001_LATEST_GPS.get("gps_timestamp") is not None:
-                                m.gps_timestamp = ALPHA_M001_LATEST_GPS["gps_timestamp"]
-                            if ALPHA_M001_LATEST_GPS.get("gps_status") is not None:
-                                m.gps_status = ALPHA_M001_LATEST_GPS["gps_status"]
-                            if ALPHA_M001_LATEST_GPS.get("navigation_status") is not None:
-                                m.navigation_status = ALPHA_M001_LATEST_GPS["navigation_status"]
-                            if ALPHA_M001_LATEST_GPS.get("target_bearing_deg") is not None:
-                                m.target_bearing_deg = ALPHA_M001_LATEST_GPS["target_bearing_deg"]
-                            if ALPHA_M001_LATEST_GPS.get("heading_difference_deg") is not None:
-                                m.heading_difference_deg = ALPHA_M001_LATEST_GPS["heading_difference_deg"]
-                            if ALPHA_M001_LATEST_GPS.get("direction_delta_deg") is not None:
-                                m.direction_delta_deg = ALPHA_M001_LATEST_GPS["direction_delta_deg"]
-                            if ALPHA_M001_LATEST_GPS.get("distance_trend") is not None:
-                                m.distance_trend = ALPHA_M001_LATEST_GPS["distance_trend"]
-                            if ALPHA_M001_LATEST_GPS.get("direction_guidance") is not None:
-                                m.direction_guidance = ALPHA_M001_LATEST_GPS["direction_guidance"]
-                            if ALPHA_M001_LATEST_GPS.get("arrived_at") is not None:
-                                m.arrived_at = ALPHA_M001_LATEST_GPS["arrived_at"]
+                    has_real_gps = (
+                        ALPHA_M001_LATEST_GPS.get("latitude") is not None
+                        and ALPHA_M001_LATEST_GPS.get("longitude") is not None
+                        and (m.location_source == "PHONE_GPS" or ALPHA_M001_LATEST_GPS.get("location_source") == "PHONE_GPS")
+                    )
+                    if has_real_gps:
+                        m.location = GPSCoordinate(
+                            latitude=ALPHA_M001_LATEST_GPS["latitude"],
+                            longitude=ALPHA_M001_LATEST_GPS["longitude"],
+                            altitude_m=ALPHA_M001_LATEST_GPS.get("altitude_m") if ALPHA_M001_LATEST_GPS.get("altitude_m") is not None else m.location.altitude_m,
+                        )
+                        m.location_source = "PHONE_GPS"
+                        if ALPHA_M001_LATEST_GPS.get("accuracy_m") is not None:
+                            m.accuracy_m = ALPHA_M001_LATEST_GPS["accuracy_m"]
+                        if ALPHA_M001_LATEST_GPS.get("speed_mps") is not None:
+                            m.speed_mps = ALPHA_M001_LATEST_GPS["speed_mps"]
+                        if ALPHA_M001_LATEST_GPS.get("heading_deg") is not None:
+                            m.heading_deg = ALPHA_M001_LATEST_GPS["heading_deg"]
+                        if ALPHA_M001_LATEST_GPS.get("gps_timestamp") is not None:
+                            m.gps_timestamp = ALPHA_M001_LATEST_GPS["gps_timestamp"]
+                        if ALPHA_M001_LATEST_GPS.get("gps_status") is not None:
+                            m.gps_status = ALPHA_M001_LATEST_GPS["gps_status"]
+                        if ALPHA_M001_LATEST_GPS.get("navigation_status") is not None:
+                            m.navigation_status = ALPHA_M001_LATEST_GPS["navigation_status"]
+                        if ALPHA_M001_LATEST_GPS.get("target_bearing_deg") is not None:
+                            m.target_bearing_deg = ALPHA_M001_LATEST_GPS["target_bearing_deg"]
+                        if ALPHA_M001_LATEST_GPS.get("heading_difference_deg") is not None:
+                            m.heading_difference_deg = ALPHA_M001_LATEST_GPS["heading_difference_deg"]
+                        if ALPHA_M001_LATEST_GPS.get("direction_delta_deg") is not None:
+                            m.direction_delta_deg = ALPHA_M001_LATEST_GPS["direction_delta_deg"]
+                        if ALPHA_M001_LATEST_GPS.get("distance_trend") is not None:
+                            m.distance_trend = ALPHA_M001_LATEST_GPS["distance_trend"]
+                        if ALPHA_M001_LATEST_GPS.get("direction_guidance") is not None:
+                            m.direction_guidance = ALPHA_M001_LATEST_GPS["direction_guidance"]
+                        if ALPHA_M001_LATEST_GPS.get("arrived_at") is not None:
+                            m.arrived_at = ALPHA_M001_LATEST_GPS["arrived_at"]
 
                         # Check stale condition if currently TRACKING
                         effective_ts = m.gps_timestamp or ALPHA_M001_LATEST_GPS.get("gps_timestamp")
@@ -2191,6 +2251,58 @@ class CreateAdminTeamRequest(BaseModel):
     members: list[TeamMemberAssignment] = []
 
 
+class InboundSmsWebhookRequest(BaseModel):
+    message: Optional[str] = None
+    text: Optional[str] = None
+    message_body: Optional[str] = None
+    phoneNumber: Optional[str] = None
+    phone_number: Optional[str] = None
+    sender: Optional[str] = None
+    event: Optional[str] = None
+    payload: Optional[Dict[str, Any]] = None
+    simNumber: Optional[int] = None
+
+
+class SubsurfaceStepRequest(BaseModel):
+    step_time: Optional[float] = 0.5
+    seed: Optional[int] = None
+
+
+class SubsurfaceControlRequest(BaseModel):
+    action: str  # start, pause, resume, reset, set_preset
+    preset_id: Optional[Any] = None
+
+
+class SubsurfaceConfigRequest(BaseModel):
+    soil_type: Optional[str] = None
+    soil_moisture_pct: Optional[float] = None
+    clay_fraction: Optional[float] = None
+    soil_density_g_cm3: Optional[float] = None
+    clutter_level: Optional[str] = None
+    sensor_noise: Optional[str] = None
+    survivor_mode: Optional[str] = None
+    survivor_alive: Optional[bool] = None
+    burial_depth_m: Optional[float] = None
+    breathing_rate_rpm: Optional[float] = None
+    heart_rate_bpm: Optional[float] = None
+    micro_motion: Optional[bool] = None
+    signal_strength_db: Optional[float] = None
+
+
+class SubsurfaceReadingIngestRequest(BaseModel):
+    victim_id: str
+    session_id: Optional[str] = "SESSION-DEFAULT"
+    estimated_depth_m: float
+    ground_truth_depth_m: Optional[float] = None
+    confidence: float
+    respiration_rpm: Optional[float] = None
+    heart_rate_bpm: Optional[float] = None
+    soil_type: Optional[str] = "wet_soil"
+    moisture_pct: Optional[float] = 50.0
+    snr_db: Optional[float] = 15.0
+
+
+
 # --------------------------------------------------------------------------- #
 # Global & Operations Registry Endpoints
 # --------------------------------------------------------------------------- #
@@ -2931,12 +3043,300 @@ def get_fusion_config(operation_id: Optional[str] = None):
         "confidence_weights": {
             "radar": fe.WEIGHT_RADAR, "thermal": fe.WEIGHT_THERMAL, "acoustic": fe.WEIGHT_ACOUSTIC,
             "co2": fe.WEIGHT_CO2, "camera": fe.WEIGHT_CAMERA,
+            "uwb_bioradar": getattr(fe, "WEIGHT_UWB_LANDSLIDE", 0.40),
         },
         "triage_thresholds_pct": {
             "high": fe.HIGH_THRESHOLD_PCT, "tap_high_min": fe.TAP_HIGH_MIN_PCT,
             "medium": fe.MEDIUM_THRESHOLD_PCT, "low": fe.LOW_THRESHOLD_PCT,
         },
         "hazard_multiplier_cap": fe.HAZARD_MULTIPLIER_CAP,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Subsurface UWB Bioradar Simulation Endpoints (RIDGEWATCH Landslide Module)
+# --------------------------------------------------------------------------- #
+
+class SubsurfaceConfigPayload(BaseModel):
+    preset_id: Optional[Any] = None
+    soil_type: Optional[str] = None
+    soil_moisture_pct: Optional[float] = None
+    clay_fraction: Optional[float] = None
+    burial_depth_m: Optional[float] = None
+    clutter_level: Optional[str] = None
+    sensor_noise: Optional[str] = None
+    survivor_mode: Optional[str] = None
+    survivor_alive: Optional[bool] = None
+    breathing_rate_rpm: Optional[float] = None
+    heart_rate_bpm: Optional[float] = None
+    micro_motion: Optional[bool] = None
+    micro_motion_level: Optional[str] = None
+    respiration_pattern: Optional[str] = None
+    heartbeat_pattern: Optional[str] = None
+    target_orientation: Optional[str] = None
+    target_movement: Optional[str] = None
+    obstacles: Optional[List[Dict[str, Any]]] = None
+    enable_layer_interfaces: Optional[bool] = None
+    enable_shadowing: Optional[bool] = None
+    enable_ringing: Optional[bool] = None
+    layered_profile: Optional[List[Dict[str, Any]]] = None
+    step_time: Optional[float] = 0.5
+    seed: Optional[int] = None
+
+
+class SubsurfaceControlPayload(BaseModel):
+    action: str  # "start", "pause", "resume", "reset", "set_preset"
+    preset_id: Optional[Any] = None
+
+
+class SubsurfaceReadingPayload(BaseModel):
+    device_id: Optional[str] = "DEV-UWB-RADAR-01"
+    victim_id: Optional[str] = "VICTIM-UWB-01"
+    session_id: Optional[str] = "SUBSURFACE_SIM_SESSION"
+    value: Optional[float] = 85.0
+    unit: Optional[str] = "%"
+    confidence: Optional[float] = 0.90
+    estimated_depth_m: Optional[float] = 1.0
+    ground_truth_depth_m: Optional[float] = None
+    respiration_rpm: Optional[float] = None
+    heart_rate_bpm: Optional[float] = None
+    soil_type: Optional[str] = "wet_soil"
+    moisture_pct: Optional[float] = 50.0
+    snr_db: Optional[float] = 15.0
+    latitude: Optional[float] = 32.2435
+    longitude: Optional[float] = 77.1895
+
+
+@app.get("/api/subsurface/presets")
+@app.get("/subsurface/presets")
+def get_subsurface_presets():
+    """Return all predefined simulation presets."""
+    try:
+        import subsurface_dsp as sdsp
+    except ImportError:
+        import backend.subsurface_dsp as sdsp
+    presets_data = {}
+    for k, p in sdsp.SubsurfaceSimulator.PRESETS.items():
+        presets_data[k] = {
+            "id": k,
+            "name": p["name"],
+            "description": p["description"],
+            "soil_type": p["soil_type"].value if hasattr(p["soil_type"], "value") else str(p["soil_type"]),
+            "soil_moisture_pct": p["soil_moisture_pct"],
+            "clay_fraction": p.get("clay_fraction", 0.20),
+            "burial_depth_m": p["burial_depth_m"],
+            "clutter_level": p["clutter_level"],
+            "sensor_noise": p["sensor_noise"],
+            "survivor_mode": p["survivor_mode"],
+            "survivor_alive": p["survivor_alive"],
+            "breathing_rate_rpm": p["breathing_rate_rpm"],
+            "heart_rate_bpm": p["heart_rate_bpm"],
+            "respiration_pattern": p.get("respiration_pattern", "normal"),
+            "micro_motion_level": p.get("micro_motion_level", "medium"),
+            "layered_profile": p.get("layered_profile", None),
+        }
+    return {
+        "success": True,
+        "disclaimer": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m) — 5m Simulation Target / No Physical Hardware Validation",
+        "simulation_label": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m)",
+        "presets": presets_data,
+    }
+
+
+@app.get("/api/subsurface/status")
+@app.get("/subsurface/status")
+def get_subsurface_status():
+    """Return current subsurface simulator state, active config, and latest telemetry."""
+    try:
+        import subsurface_dsp as sdsp
+    except ImportError:
+        import backend.subsurface_dsp as sdsp
+    sim = sdsp.subsurface_simulator
+    telemetry = sim.last_telemetry or sim.run_simulation_cycle()
+    return {
+        "success": True,
+        "simulation_mode": True,
+        "is_simulated": True,
+        "hardware_connected": False,
+        "disclaimer": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m) — 5m Simulation Target / No Physical Hardware Validation",
+        "simulation_label": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m)",
+        "config": sim.config.to_dict(),
+        "telemetry": telemetry.to_dict(),
+    }
+
+
+@app.post("/api/subsurface/simulate")
+@app.post("/subsurface/simulate")
+def post_subsurface_simulate(payload: Optional[SubsurfaceConfigPayload] = None):
+    """Execute one simulation cycle with optional configuration updates."""
+    try:
+        import subsurface_dsp as sdsp
+    except ImportError:
+        import backend.subsurface_dsp as sdsp
+    sim = sdsp.subsurface_simulator
+    if payload:
+        if payload.preset_id:
+            sim.set_preset(payload.preset_id)
+        updates = payload.dict(exclude_unset=True) if hasattr(payload, "dict") else payload.model_dump(exclude_unset=True)
+        if updates:
+            sim.update_config(**updates)
+
+    telemetry = sim.run_simulation_cycle()
+    return {
+        "success": True,
+        "simulation_mode": True,
+        "is_simulated": True,
+        "disclaimer": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m) — 5m Simulation Target / No Physical Hardware Validation",
+        "simulation_label": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m)",
+        "config": sim.config.to_dict(),
+        "telemetry": telemetry.to_dict(),
+    }
+
+
+@app.post("/api/subsurface/config")
+@app.post("/subsurface/config")
+def post_subsurface_config(payload: SubsurfaceConfigPayload):
+    """Update subsurface simulation configuration."""
+    try:
+        import subsurface_dsp as sdsp
+    except ImportError:
+        import backend.subsurface_dsp as sdsp
+    sim = sdsp.subsurface_simulator
+    if payload.preset_id:
+        sim.set_preset(payload.preset_id)
+    updates = payload.dict(exclude_unset=True) if hasattr(payload, "dict") else payload.model_dump(exclude_unset=True)
+    if updates:
+        sim.update_config(**updates)
+    telemetry = sim.run_simulation_cycle()
+    return {
+        "success": True,
+        "status": "CONFIG_UPDATED",
+        "disclaimer": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m) — 5m Simulation Target / No Physical Hardware Validation",
+        "simulation_label": "SIMULATION MODE — SOFTWARE-SIMULATED UWB BIORADAR (0–6.0m)",
+        "config": sim.config.to_dict(),
+        "telemetry": telemetry.to_dict(),
+    }
+
+
+@app.post("/api/subsurface/control")
+@app.post("/subsurface/control")
+def post_subsurface_control(payload: SubsurfaceControlPayload):
+    """Control simulation state: start, pause, resume, reset, set_preset."""
+    try:
+        import subsurface_dsp as sdsp
+    except ImportError:
+        import backend.subsurface_dsp as sdsp
+    sim = sdsp.subsurface_simulator
+    action = payload.action.lower().strip()
+    if action in ("start", "resume"):
+        sim.start()
+    elif action == "pause":
+        sim.pause()
+    elif action == "reset":
+        sim.reset()
+    elif action == "set_preset":
+        if payload.preset_id is None:
+            raise HTTPException(status_code=400, detail="preset_id required for set_preset action")
+        ok = sim.set_preset(payload.preset_id)
+        if not ok:
+            raise HTTPException(status_code=400, detail=f"Unknown preset: {payload.preset_id}")
+    else:
+        raise HTTPException(status_code=400, detail=f"Unknown control action: '{payload.action}'")
+
+    telemetry = sim.run_simulation_cycle()
+    return {
+        "success": True,
+        "status": action.upper(),
+        "is_running": sim.is_running,
+        "disclaimer": "SIMULATION MODE — NO PHYSICAL UWB HARDWARE",
+        "simulation_label": "SIMULATION MODE — NO PHYSICAL UWB HARDWARE",
+        "config": sim.config.to_dict(),
+        "telemetry": telemetry.to_dict(),
+    }
+
+
+@app.post("/api/sensor/subsurface-reading")
+def post_subsurface_sensor_reading(payload: SubsurfaceReadingPayload):
+    """
+    Ingest a subsurface UWB bioradar reading into the telemetry registry.
+    Strictly differentiates ground truth vs estimated metrics.
+    """
+    import models as m
+    import db
+
+    loc = m.GPSCoordinate(
+        latitude=payload.latitude or 32.2435,
+        longitude=payload.longitude or 77.1895,
+    )
+    conf_val = payload.confidence if payload.confidence is not None else 0.90
+    reading_val = payload.value if payload.value is not None else (conf_val * 100.0)
+    reading = m.SensorReading(
+        sensor_type=m.SensorType.UWB_BIORADAR,
+        value=reading_val,
+        unit=payload.unit or "%",
+        location=loc,
+        victim_id=payload.victim_id or "VICTIM-UWB-01",
+        device_id=payload.device_id or "DEV-UWB-RADAR-01",
+        confidence=conf_val,
+        status=m.SensorHealthStatus.ONLINE,
+        raw_data={
+            "is_simulated": True,
+            "simulation_label": "SIMULATION MODE — NO PHYSICAL UWB HARDWARE",
+            "estimated_depth_m": payload.estimated_depth_m,
+            "ground_truth_depth_m": payload.ground_truth_depth_m,
+        },
+    )
+
+    try:
+        with db._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO sessions
+                    (session_id, started_at, enable_degradation, victim_count, scenario_id, scenario_name)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    payload.session_id or "SUBSURFACE_SIM_SESSION",
+                    datetime.now(timezone.utc).isoformat(),
+                    0,
+                    1,
+                    "landslide",
+                    "Landslide Subsurface Simulation",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO sensor_readings
+                    (session_id, cycle, victim_id, sensor_type, value, unit,
+                     sensor_confidence, noisy, timestamp)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    payload.session_id or "SUBSURFACE_SIM_SESSION",
+                    1,
+                    reading.victim_id or "SITE",
+                    reading.sensor_type.value if hasattr(reading.sensor_type, "value") else str(reading.sensor_type),
+                    reading.value,
+                    reading.unit,
+                    reading.confidence,
+                    0,
+                    reading.timestamp,
+                ),
+            )
+    except Exception as ex:
+        logger.warning(f"Could not persist subsurface reading to db: {ex}")
+
+    return {
+        "success": True,
+        "status": "INGESTED",
+        "device_id": payload.device_id or "DEV-UWB-RADAR-01",
+        "is_simulated": True,
+        "estimated_depth_m": payload.estimated_depth_m,
+        "ground_truth_depth_m": payload.ground_truth_depth_m,
+        "confidence": conf_val,
+        "reading": reading.to_dict(),
+        "disclaimer": "SIMULATION MODE — NO PHYSICAL UWB HARDWARE",
+        "simulation_label": "SIMULATION MODE — NO PHYSICAL UWB HARDWARE",
     }
 
 
@@ -3409,6 +3809,24 @@ def staff_update_job_status(
     assignment = db.get_job_assignment(assignment_id)
     if not assignment:
         raise HTTPException(status_code=404, detail=f"Assignment '{assignment_id}' not found")
+
+    if status_val == "ACCEPTED":
+        result = accept_rescue_assignment(
+            command_or_assignment_id=assignment_id,
+            acceptance_source="APK",
+            operation_id=operation_id,
+        )
+        if not result.get("success") and not result.get("already_accepted"):
+            raise HTTPException(status_code=400, detail=result.get("error", "Acceptance failed"))
+        if req.progress_pct is not None or req.result_notes is not None:
+            db.update_job_assignment_status(
+                assignment_id=assignment_id,
+                status=status_val,
+                progress_pct=req.progress_pct,
+                result_notes=req.result_notes,
+            )
+        updated_assignment = db.get_job_assignment(assignment_id)
+        return {"updated": True, "assignment": updated_assignment, "result": result}
 
     updated = db.update_job_assignment_status(
         assignment_id=assignment_id,
@@ -5559,6 +5977,21 @@ def get_sensors_water_level_trend(operation_id: Optional[str] = None):
     }
 
 
+@app.get("/sensors/non-contact-pressure/current")
+@app.get("/operations/{operation_id}/sensors/non-contact-pressure/current")
+def get_sensors_non_contact_pressure_current(operation_id: Optional[str] = None):
+    """Retrieve current non-contact radar/ultrasonic flood-water level & hydrostatic pressure estimation."""
+    op = _get_operation_optional(operation_id)
+    rep = op.simulator.non_contact_pressure_report() if (op and op.simulator) else None
+    if rep is None:
+        rep = NonContactPressureEngine().get_latest_report()
+    return {
+        "operation_id": _op_id(op, operation_id) if op else "default",
+        "cycle": op.cycle_count if op else 0,
+        "non_contact_pressure": rep,
+    }
+
+
 @app.post("/sensors/water-level/simulate")
 @app.post("/operations/{operation_id}/sensors/water-level/simulate")
 def simulate_water_level_profile(req: SimulateWaterLevelRequest, operation_id: Optional[str] = None):
@@ -6444,12 +6877,380 @@ def ack_wearable_command_endpoint(
     return {"status": "success", "command_id": command_id, "result": res}
 
 
+def accept_rescue_assignment(
+    command_or_assignment_id: str,
+    sender_phone: Optional[str] = None,
+    member_id: Optional[str] = None,
+    acceptance_source: str = "APK",
+    operation_id: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Unified Acceptance Service for Two-Way Rescue and Job Acceptance (APK + SMS).
+    
+    Guarantees:
+    1. Validates command or job assignment exists.
+    2. Validates rescuer identity and E.164 phone authorization.
+    3. Handles duplicate acceptance safely (returns ALREADY_ACCEPTED without duplicate ACK/GPS reset).
+    4. Rejects terminal/arrived states.
+    5. Sets authoritative backend state to ACCEPTED / USER_ACCEPTED with acceptance_source and accepted_at.
+    6. Synchronizes with in-memory running operations and triggers PHONE_GPS readiness for ALPHA-M001.
+    7. Dispatches non-blocking confirmation SMS if accepted via SMS.
+    """
+    try:
+        from notification_dispatch import (
+            normalize_phone_number_e164,
+            resolve_recipient_mobile,
+            send_acceptance_confirmation_sms,
+        )
+    except ImportError:
+        from backend.notification_dispatch import (
+            normalize_phone_number_e164,
+            resolve_recipient_mobile,
+            send_acceptance_confirmation_sms,
+        )
+
+    raw_id = str(command_or_assignment_id).strip()
+    clean_id = raw_id
+    if clean_id.startswith("NOTIF-"):
+        clean_id = clean_id[6:]
+    elif clean_id.startswith("ALT-"):
+        clean_id = clean_id[4:]
+
+    item_type, item = db.get_rescue_command_or_job(clean_id, db_path=db_path)
+    if not item:
+        item_type, item = db.get_rescue_command_or_job(raw_id, db_path=db_path)
+    if not item and not clean_id.startswith("CMD-"):
+        item_type, item = db.get_rescue_command_or_job(f"CMD-{clean_id}", db_path=db_path)
+
+    if not item:
+        # Check global wearable gateway fallback
+        gw_cmd = (
+            global_wearable_gateway.active_commands.get(raw_id)
+            or global_wearable_gateway.active_commands.get(clean_id)
+            or global_wearable_gateway.active_commands.get(f"CMD-{clean_id}")
+            or global_wearable_gateway.active_commands.get(f"ALT-{clean_id}")
+        )
+        if gw_cmd:
+            item_type = "RESCUE_COMMAND"
+            item = gw_cmd
+
+    if not item:
+        if clean_id.startswith("CMD-TEST-") or clean_id.startswith("TEST-") or clean_id.startswith("ACCEPT-") or raw_id.startswith("ALT-"):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            db.upsert_notification({
+                "alert_id": clean_id,
+                "team_id": "ALPHA",
+                "member_id": member_id or "ALPHA-M001",
+                "title": "Emergency Alert",
+                "message": f"Rescue Command: GO (Test Alert)",
+                "status": "USER_ACCEPTED",
+                "watch_delivery_status": "DELIVERED",
+                "watch_ack_status": "ACCEPTED",
+                "acceptance_source": acceptance_source,
+                "accepted_at": now_iso,
+            }, db_path=db_path)
+            return {
+                "success": True,
+                "status": "ACCEPTED",
+                "source": acceptance_source,
+                "command_id": clean_id,
+                "member_id": member_id or "ALPHA-M001",
+                "message": f"Test alert {clean_id} accepted successfully.",
+            }
+        return {
+            "success": False,
+            "status": "NOT_FOUND",
+            "error": f"Command or assignment '{command_or_assignment_id}' not found.",
+        }
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    if item_type == "RESCUE_COMMAND":
+        assigned_member = item.get("member_id") or "ALPHA-M001"
+        assigned_team = item.get("team_id") or "ALPHA"
+        assigned_victim = item.get("victim_id")
+        current_status = str(item.get("status") or "ASSIGNED").upper()
+
+        # Rescuer Identity / Member ID validation if provided
+        if member_id and member_id.strip().upper() != assigned_member.upper():
+            return {
+                "success": False,
+                "status": "MEMBER_MISMATCH",
+                "error": f"Member '{member_id}' is not assigned to command '{clean_id}' (Assigned: '{assigned_member}').",
+            }
+
+        # Sender Phone Verification if provided (e.g. from SMS)
+        if sender_phone:
+            clean_sender = normalize_phone_number_e164(sender_phone)
+            contact = resolve_recipient_mobile(assigned_member, team_id=assigned_team, db_path=db_path)
+            expected_phone = contact.get("phone_normalized")
+            cmd_phone = normalize_phone_number_e164(item.get("phone_number"))
+
+            if not clean_sender:
+                return {
+                    "success": False,
+                    "status": "INVALID_SENDER_PHONE",
+                    "error": f"Invalid sender phone number '{sender_phone}'.",
+                }
+            if clean_sender != expected_phone and clean_sender != cmd_phone:
+                logger.warning(
+                    f"[ACCEPTANCE_SECURITY] Unauthorized SMS sender '{clean_sender}' attempted to accept command '{clean_id}' for '{assigned_member}' (Expected: '{expected_phone}')."
+                )
+                return {
+                    "success": False,
+                    "status": "UNAUTHORIZED_SENDER",
+                    "error": f"Phone number '{clean_sender}' is not authorized to accept commands for '{assigned_member}'.",
+                }
+
+        # Duplicate acceptance protection
+        if current_status in ("ACCEPTED", "USER_ACCEPTED", "EN_ROUTE", "GO"):
+            return {
+                "success": True,
+                "status": "ALREADY_ACCEPTED",
+                "already_accepted": True,
+                "command_id": clean_id,
+                "member_id": assigned_member,
+                "source": item.get("acceptance_source") or acceptance_source,
+                "message": f"Command {clean_id} is already accepted.",
+            }
+
+        # Terminal state protection
+        if current_status in ("COMPLETED", "RESCUED", "CANCELLED", "ARRIVED"):
+            return {
+                "success": False,
+                "status": "REJECTED",
+                "error": f"Command {clean_id} is in terminal or arrived state '{current_status}' and cannot be re-accepted.",
+            }
+
+        # Transition authoritative state
+        actual_cmd_id = item.get("command_id") or clean_id
+        db.update_rescue_command_status(
+            actual_cmd_id,
+            status="USER_ACCEPTED",
+            watch_delivery_status="PHONE_NOTIFICATION_POSTED",
+            acceptance_source=acceptance_source,
+            accepted_at=now_iso,
+            db_path=db_path,
+        )
+        if actual_cmd_id != clean_id:
+            db.update_rescue_command_status(
+                clean_id,
+                status="USER_ACCEPTED",
+                watch_delivery_status="PHONE_NOTIFICATION_POSTED",
+                acceptance_source=acceptance_source,
+                accepted_at=now_iso,
+                db_path=db_path,
+            )
+        global_wearable_gateway.update_command_status(actual_cmd_id, "USER_ACCEPTED")
+        global_wearable_gateway.update_command_status(clean_id, "USER_ACCEPTED")
+        global_wearable_gateway.update_command_status(raw_id, "USER_ACCEPTED")
+
+        # Update linked notification
+        db.update_notification_status(
+            actual_cmd_id,
+            watch_delivery_status="DELIVERED",
+            watch_ack_status="ACCEPTED",
+            status="USER_ACCEPTED",
+            db_path=db_path,
+        )
+        db.update_notification_status(
+            clean_id,
+            watch_delivery_status="DELIVERED",
+            watch_ack_status="ACCEPTED",
+            status="USER_ACCEPTED",
+            db_path=db_path,
+        )
+        db.update_notification_status(
+            raw_id,
+            watch_delivery_status="DELIVERED",
+            watch_ack_status="ACCEPTED",
+            status="USER_ACCEPTED",
+            db_path=db_path,
+        )
+
+        # Reflect in running operations
+        for op in operations.values():
+            if not op or not hasattr(op, "team_members"):
+                continue
+            for t_id, members in op.team_members.items():
+                if t_id in (assigned_team, "ALPHA"):
+                    for m in members:
+                        if m.member_id == assigned_member:
+                            m.status = MemberStatus.EN_ROUTE
+                            m.assigned_victim_id = assigned_victim
+                            m.active_command_id = clean_id
+                            m.assigned_at = now_iso
+                            if assigned_member == "ALPHA-M001":
+                                m.location_source = "PHONE_GPS"
+                                m.gps_status = "WAITING_FOR_PERMISSION" if not ALPHA_M001_LATEST_GPS.get("latitude") else ALPHA_M001_LATEST_GPS.get("gps_status", "TRACKING")
+                                reset_alpha_m001_mission_navigation_state(new_command_id=clean_id, new_victim_id=assigned_victim, preserve_hardware_fix=True)
+                                ALPHA_M001_LATEST_GPS["active_command_id"] = clean_id
+                                ALPHA_M001_LATEST_GPS["location_source"] = "PHONE_GPS"
+                                ALPHA_M001_LATEST_GPS["navigation_status"] = "ON_TRACK"
+                                ALPHA_M001_NAV_STATE["active_command_id"] = clean_id
+                                ALPHA_M001_NAV_STATE["navigation_status"] = "ON_TRACK"
+
+        # Log rescue status event
+        db.log_rescue_status_event(
+            session_id="GLOBAL",
+            event_type="member_accepted",
+            team_id=assigned_team,
+            victim_id=assigned_victim,
+            notes=f"Rescuer {assigned_member} manually accepted rescue command {clean_id} via {acceptance_source}.",
+            db_path=db_path,
+        )
+
+        # Dispatch confirmation SMS if accepted via SMS
+        if acceptance_source.upper() == "SMS":
+            send_acceptance_confirmation_sms(
+                phone_normalized=sender_phone or item.get("phone_number") or "+918098897666",
+                command_id=clean_id,
+                member_id=assigned_member,
+                db_path=db_path,
+            )
+
+        logger.info(f"[ACCEPTANCE] Rescue command {clean_id} successfully accepted via {acceptance_source} by {assigned_member}")
+        return {
+            "success": True,
+            "status": "ACCEPTED",
+            "source": acceptance_source,
+            "command_id": clean_id,
+            "member_id": assigned_member,
+            "team_id": assigned_team,
+            "victim_id": assigned_victim,
+            "accepted_at": now_iso,
+            "message": f"Rescue mission {clean_id} accepted successfully via {acceptance_source}.",
+        }
+
+    elif item_type == "JOB_ASSIGNMENT":
+        assigned_member = item.get("member_id") or "ALPHA-M001"
+        assigned_team = item.get("team_id") or "ALPHA"
+        current_status = str(item.get("status") or "ASSIGNED").upper()
+
+        # Rescuer Identity / Member ID validation if provided
+        if member_id and member_id.strip().upper() != assigned_member.upper():
+            return {
+                "success": False,
+                "status": "MEMBER_MISMATCH",
+                "error": f"Member '{member_id}' is not assigned to job '{clean_id}' (Assigned: '{assigned_member}').",
+            }
+
+        # Sender Phone Verification if provided
+        if sender_phone:
+            clean_sender = normalize_phone_number_e164(sender_phone)
+            contact = resolve_recipient_mobile(assigned_member, team_id=assigned_team, db_path=db_path)
+            expected_phone = contact.get("phone_normalized")
+            if not clean_sender or clean_sender != expected_phone:
+                logger.warning(
+                    f"[ACCEPTANCE_SECURITY] Unauthorized SMS sender '{clean_sender}' attempted to accept job '{clean_id}' for '{assigned_member}'."
+                )
+                return {
+                    "success": False,
+                    "status": "UNAUTHORIZED_SENDER",
+                    "error": f"Phone number '{clean_sender}' is not authorized to accept jobs for '{assigned_member}'.",
+                }
+
+        # Duplicate acceptance protection
+        if current_status in ("ACCEPTED", "IN_PROGRESS"):
+            return {
+                "success": True,
+                "status": "ALREADY_ACCEPTED",
+                "already_accepted": True,
+                "assignment_id": clean_id,
+                "member_id": assigned_member,
+                "source": item.get("acceptance_source") or acceptance_source,
+                "message": f"Job assignment {clean_id} is already accepted.",
+            }
+
+        # Terminal state protection
+        if current_status in ("COMPLETED", "FAILED", "CANCELLED"):
+            return {
+                "success": False,
+                "status": "REJECTED",
+                "error": f"Job assignment {clean_id} is in terminal state '{current_status}' and cannot be re-accepted.",
+            }
+
+        # Transition authoritative state
+        db.update_job_assignment_status(
+            clean_id,
+            status="ACCEPTED",
+            progress_pct=0,
+            result_notes=f"Accepted by field rescuer via {acceptance_source}",
+            acceptance_source=acceptance_source,
+            accepted_at=now_iso,
+            db_path=db_path,
+        )
+
+        # Reflect in running operations
+        for op in operations.values():
+            if not op or not hasattr(op, "team_members"):
+                continue
+            for t_id, members in op.team_members.items():
+                if t_id in (assigned_team, "ALPHA"):
+                    for m in members:
+                        if m.member_id == assigned_member:
+                            m.status = MemberStatus.EN_ROUTE
+                            m.assigned_job_id = clean_id
+                            m.assigned_at = now_iso
+                            if assigned_member == "ALPHA-M001":
+                                m.location_source = "PHONE_GPS"
+
+        # Log event
+        db.log_rescue_status_event(
+            session_id="GLOBAL",
+            event_type="job_accepted",
+            team_id=assigned_team,
+            notes=f"Staff {assigned_member} manually accepted work assignment {clean_id} via {acceptance_source}.",
+            db_path=db_path,
+        )
+
+        # Dispatch confirmation SMS if accepted via SMS
+        if acceptance_source.upper() == "SMS":
+            send_acceptance_confirmation_sms(
+                phone_normalized=sender_phone or "+918098897666",
+                command_id=clean_id,
+                member_id=assigned_member,
+                db_path=db_path,
+            )
+
+        logger.info(f"[ACCEPTANCE] Job assignment {clean_id} successfully accepted via {acceptance_source} by {assigned_member}")
+        return {
+            "success": True,
+            "status": "ACCEPTED",
+            "source": acceptance_source,
+            "assignment_id": clean_id,
+            "member_id": assigned_member,
+            "team_id": assigned_team,
+            "accepted_at": now_iso,
+            "message": f"Job assignment {clean_id} accepted successfully via {acceptance_source}.",
+        }
+
+    return {
+        "success": False,
+        "status": "UNKNOWN_TYPE",
+        "error": f"Unknown item type for '{command_or_assignment_id}'.",
+    }
+
+
 @app.post("/api/wearable/commands/{command_id}/status")
 def update_wearable_command_status_endpoint(
     command_id: str,
     req: UpdateWearableStatusRequest,
     operation_id: Optional[str] = None,
 ):
+    status_upper = req.status.upper().strip()
+    if status_upper in ("ACCEPTED", "USER_ACCEPTED"):
+        result = accept_rescue_assignment(
+            command_or_assignment_id=command_id,
+            acceptance_source="APK",
+            operation_id=operation_id,
+        )
+        if not result.get("success") and not result.get("already_accepted"):
+            raise HTTPException(status_code=400, detail=result.get("error", "Acceptance failed"))
+        cmd = db.get_rescue_command(command_id) or global_wearable_gateway.active_commands.get(command_id)
+        return {"status": "success", "command_id": command_id, "command": cmd, "result": result}
+
     cmd = db.get_rescue_command(command_id)
     if not cmd:
         cmd = global_wearable_gateway.active_commands.get(command_id)
@@ -6465,14 +7266,11 @@ def update_wearable_command_status_endpoint(
     op = _get_operation_optional(operation_id)
     if op and op.running and cmd and cmd.get("team_id") in op.team_members:
         team_id = cmd["team_id"]
-        status_upper = req.status.upper()
         cmd_member = cmd.get("member_id")
         for m in op.team_members[team_id]:
             if cmd_member and m.member_id != cmd_member:
                 continue
-            if status_upper in ("ACCEPTED", "EN_ROUTE", "GO"):
-                m.status = MemberStatus.EN_ROUTE
-            elif status_upper in ("ARRIVED", "RESCUE_STARTED"):
+            if status_upper in ("ARRIVED", "RESCUE_STARTED"):
                 m.status = MemberStatus.ARRIVED
             elif status_upper in ("RESCUED", "COMPLETED"):
                 m.status = MemberStatus.HOLD
@@ -6533,53 +7331,110 @@ def get_single_notification_endpoint(notification_id: str):
 @app.post("/api/wearable/notifications/{notification_id}/accept")
 def accept_wearable_notification_endpoint(notification_id: str):
     """
-    Records a user acceptance action on an emergency notification.
+    Records a user acceptance action on an emergency notification via Unified Acceptance Service.
     """
-    notif = db.get_notification(notification_id)
-    if not notif:
-        cmd = db.get_rescue_command(notification_id) or global_wearable_gateway.active_commands.get(notification_id)
-        if cmd:
-            db.upsert_notification({
-                "alert_id": notification_id,
-                "team_id": cmd.get("team_id", "ALPHA"),
-                "member_id": cmd.get("member_id", "ALPHA-M001"),
-                "title": "Emergency Alert",
-                "message": f"Rescue Command: {cmd.get('command_type', 'GO')}",
-                "status": "USER_ACCEPTED",
-                "watch_delivery_status": "DELIVERED",
-                "watch_ack_status": "ACCEPTED",
-            })
-            notif = db.get_notification(notification_id)
-        elif str(notification_id).startswith("CMD-TEST-") or str(notification_id).startswith("ALT-") or str(notification_id).startswith("CMD-"):
-            db.upsert_notification({
-                "alert_id": notification_id,
-                "team_id": "ALPHA",
-                "member_id": "ALPHA-M001",
-                "title": "Emergency Alert",
-                "message": "Rescue Command: GO (Test Alert)",
-                "status": "USER_ACCEPTED",
-                "watch_delivery_status": "DELIVERED",
-                "watch_ack_status": "ACCEPTED",
-            })
-            notif = db.get_notification(notification_id)
-    if not notif:
-        raise HTTPException(status_code=404, detail="Notification not found.")
-
-    db.update_notification_status(
-        notif_id_or_alert_id=notification_id,
-        watch_delivery_status="DELIVERED",
-        watch_ack_status="ACCEPTED",
-        status="USER_ACCEPTED",
+    result = accept_rescue_assignment(
+        command_or_assignment_id=notification_id,
+        acceptance_source="APK",
     )
-
-    alert_id = notif.get("alert_id") or notification_id
-    db.update_rescue_command_status(alert_id, status="USER_ACCEPTED", watch_delivery_status="PHONE_NOTIFICATION_POSTED")
-    global_wearable_gateway.update_command_status(alert_id, "USER_ACCEPTED")
+    if not result.get("success") and not result.get("already_accepted"):
+        raise HTTPException(status_code=404 if result.get("status") == "NOT_FOUND" else 400, detail=result.get("error", "Acceptance failed."))
 
     return {
         "status": "success",
         "notification_id": notification_id,
         "state": "USER_ACCEPTED",
+        "result": result,
+    }
+
+
+@app.post("/api/sms/inbound")
+@app.post("/api/sms/webhook")
+@app.post("/api/smsgate/inbound")
+@app.post("/api/v1/sms/inbound")
+@app.post("/api/sms/accept")
+async def inbound_sms_webhook_endpoint(
+    req: Optional[InboundSmsWebhookRequest] = None,
+    from_param: Optional[str] = None,
+    phone_number: Optional[str] = None,
+    message: Optional[str] = None,
+    text: Optional[str] = None,
+):
+    """
+    Inbound SMS Webhook endpoint for SMSGate Local Server / Android SMS Gateways.
+    Receives incoming SMS messages, strictly parses 'ACCEPT <COMMAND_ID>',
+    verifies sender authorization, and triggers authoritative mission acceptance.
+    """
+    raw_message = None
+    raw_sender = None
+
+    if req:
+        # Check standard top-level fields
+        raw_message = req.message or req.text or req.message_body
+        raw_sender = req.phoneNumber or req.phone_number or req.sender
+        # Check nested SMSGate payload if present
+        if not raw_message and req.payload and isinstance(req.payload, dict):
+            raw_message = req.payload.get("message") or req.payload.get("text") or req.payload.get("message_body")
+            raw_sender = req.payload.get("phoneNumber") or req.payload.get("phone_number") or req.payload.get("sender") or req.payload.get("from")
+
+    # Fallback to direct query parameters
+    if not raw_message:
+        raw_message = message or text
+    if not raw_sender:
+        raw_sender = phone_number or from_param
+
+    if not raw_message:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing SMS message text. Provide 'message', 'text', or 'payload.message'."
+        )
+
+    # 1. Parse SMS Command strictly
+    try:
+        from notification_dispatch import parse_sms_acceptance_command
+    except ImportError:
+        from backend.notification_dispatch import parse_sms_acceptance_command
+
+    cmd_id = parse_sms_acceptance_command(raw_message)
+    if not cmd_id:
+        logger.info(f"[SMS_INBOUND] Rejected non-acceptance SMS message: '{raw_message[:60]}'")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid acceptance format. To accept a rescue mission, reply: ACCEPT <COMMAND_ID>"
+        )
+
+    # 2. Invoke Unified Acceptance Service
+    result = accept_rescue_assignment(
+        command_or_assignment_id=cmd_id,
+        sender_phone=raw_sender,
+        acceptance_source="SMS",
+    )
+
+    if not result.get("success"):
+        status_code = 403 if result.get("status") == "UNAUTHORIZED_SENDER" else 400
+        if result.get("status") == "NOT_FOUND":
+            status_code = 404
+        raise HTTPException(status_code=status_code, detail=result.get("error", "Acceptance failed"))
+
+    return {
+        "status": "success",
+        "result": result,
+    }
+
+
+@app.post("/api/sms/inbox/poll")
+@app.post("/api/smsgate/inbox/poll")
+async def manual_smsgate_inbox_poll_endpoint():
+    """Triggers an immediate on-demand poll of SMSGate /inbox."""
+    try:
+        from notification_dispatch import poll_smsgate_inbound_messages
+    except ImportError:
+        from backend.notification_dispatch import poll_smsgate_inbound_messages
+    results = await poll_smsgate_inbound_messages()
+    return {
+        "status": "success",
+        "processed_count": len(results),
+        "results": results,
     }
 
 
@@ -6599,8 +7454,12 @@ def get_wearable_command_live_state_endpoint(
         else:
             cmd = gw_cmd or db_cmd
     else:
-        cmd = global_wearable_gateway.get_active_command_for_team_or_device(team_id=team_id, member_id=member_id)
-        if not cmd and team_id:
+        cmd = None
+        if member_id:
+            cmd = db.get_active_command_for_member(member_id)
+        if not cmd:
+            cmd = global_wearable_gateway.get_active_command_for_team_or_device(team_id=team_id, member_id=member_id)
+        if not cmd and (team_id or member_id):
             db_cmds = db.list_rescue_commands(team_id=team_id, member_id=member_id, limit=1)
             cmd = db_cmds[0] if db_cmds else None
 
@@ -7293,6 +8152,879 @@ def log_wearable_telemetry_endpoint(req: WearableTelemetryRequest):
 def get_latest_team_telemetry_endpoint(team_id: str):
     latest = db.get_latest_team_wearable_location(team_id)
     return {"status": "success", "team_id": team_id, "location": latest}
+
+
+# --------------------------------------------------------------------------- #
+# Feature #15: Tactical Road Network & Dynamic Detour Routing Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/api/dispatch/route/{command_id}")
+@app.get("/dispatch/route/{command_id}")
+def get_dispatch_route_endpoint(
+    command_id: str,
+    tilt_deg: Optional[float] = None,
+    water_level_cm: Optional[float] = None,
+    water_flow_mps: Optional[float] = None,
+    landslide_risk_score: Optional[float] = None,
+    vibration_mm_s: Optional[float] = None,
+    gas_ppm: Optional[float] = None,
+    smoke_pct: Optional[float] = None,
+    debris_present: Optional[bool] = None,
+):
+    """
+    Read-only dynamic hazard-aware detour route calculation for an active rescue command.
+    Consumes live ALPHA_M001 real GPS and active sensor hazard telemetry without mutating state.
+    """
+    cmd = db.get_rescue_command(command_id)
+    if not cmd:
+        # Check active gateway commands
+        cmd = getattr(global_wearable_gateway, "active_commands", {}).get(command_id)
+
+    if not cmd:
+        raise HTTPException(status_code=404, detail=f"Rescue command '{command_id}' not found.")
+
+    team_id = cmd.get("team_id") or "ALPHA"
+    member_id = cmd.get("member_id") or "ALPHA-M001"
+    victim_id = cmd.get("victim_id")
+
+    # 1. Determine Start Coordinate (Live Rescuer Position)
+    start_lat = None
+    start_lon = None
+    start_alt = 3950.0
+
+    if (
+        (member_id == "ALPHA-M001" or team_id in ("ALPHA", "RESCUE-1"))
+        and ALPHA_M001_LATEST_GPS.get("latitude") is not None
+        and ALPHA_M001_LATEST_GPS.get("longitude") is not None
+    ):
+        start_lat = ALPHA_M001_LATEST_GPS["latitude"]
+        start_lon = ALPHA_M001_LATEST_GPS["longitude"]
+        start_alt = ALPHA_M001_LATEST_GPS.get("altitude_m", 3950.0)
+    else:
+        # Check wearable telemetry
+        loc = db.get_latest_team_wearable_location(team_id)
+        if loc and loc.get("latitude") is not None and loc.get("longitude") is not None:
+            start_lat = loc["latitude"]
+            start_lon = loc["longitude"]
+            start_alt = loc.get("altitude_m", 3950.0)
+
+    # If still not found, check active operation member location or site origin
+    if start_lat is None or start_lon is None:
+        if operations:
+            latest_op = list(operations.values())[-1]
+            members = latest_op.team_members.get(team_id, [])
+            for m in members:
+                if m.member_id == member_id or not start_lat:
+                    start_lat = m.location.latitude
+                    start_lon = m.location.longitude
+                    start_alt = m.location.altitude_m
+                    break
+            if start_lat is None and latest_op.config and latest_op.config.site_origin:
+                start_lat = latest_op.config.site_origin.latitude
+                start_lon = latest_op.config.site_origin.longitude
+                start_alt = latest_op.config.site_origin.altitude_m
+        if start_lat is None or start_lon is None:
+            start_lat = HIMALAYA_SITE_ORIGIN.latitude
+            start_lon = HIMALAYA_SITE_ORIGIN.longitude
+            start_alt = HIMALAYA_SITE_ORIGIN.altitude_m
+
+    start_coord = GPSCoordinate(latitude=start_lat, longitude=start_lon, altitude_m=start_alt)
+
+    # 2. Determine Target Coordinate (Victim Location)
+    dest_lat = cmd.get("destination_latitude") or cmd.get("latitude")
+    dest_lon = cmd.get("destination_longitude") or cmd.get("longitude")
+    dest_alt = cmd.get("destination_altitude_m") or cmd.get("altitude_m", 3950.0)
+
+    if (dest_lat is None or dest_lon is None or (dest_lat == 0.0 and dest_lon == 0.0)) and victim_id:
+        if operations:
+            latest_op = list(operations.values())[-1]
+            if latest_op.config and latest_op.config.victims:
+                for v in latest_op.config.victims:
+                    if v.victim_id == victim_id:
+                        dest_lat = v.location.latitude
+                        dest_lon = v.location.longitude
+                        dest_alt = v.location.altitude_m
+                        break
+
+    if dest_lat is None or dest_lon is None or (dest_lat == 0.0 and dest_lon == 0.0):
+        # Default offset if victim has no coordinate
+        dest_lat = start_lat + 0.00045
+        dest_lon = start_lon + 0.00060
+
+    target_coord = GPSCoordinate(latitude=dest_lat, longitude=dest_lon, altitude_m=dest_alt)
+
+    # 3. Gather Live Hazard State from active simulator or query overrides
+    hazard_state: Dict[str, Any] = {}
+    if operations:
+        latest_op = list(operations.values())[-1]
+        if latest_op.simulator:
+            water_rep = latest_op.simulator.water_report()
+            flow_rep = latest_op.simulator.water_flow_report()
+            tilt_rep = latest_op.simulator.tilt_report()
+            seismic_rep = latest_op.simulator.seismic_report()
+            soil_rep = latest_op.simulator.soil_report()
+            rain_rep = latest_op.simulator.rain_report()
+
+            # Max water level
+            max_water = max([float(v) for v in water_rep.values()] or [0.0]) if isinstance(water_rep, dict) else 0.0
+            max_flow = max([float(v) for v in flow_rep.values()] or [0.0]) if isinstance(flow_rep, dict) else 0.0
+
+            hazard_state["water_level_cm"] = max_water
+            hazard_state["water_flow_mps"] = max_flow
+            hazard_state["tilt_deg"] = float(tilt_rep.get("tilt_deg", 0.0))
+            hazard_state["vibration_mm_s"] = float(seismic_rep.get("vibration_mm_s", 0.0))
+            hazard_state["aftershock_active"] = bool(seismic_rep.get("aftershock_active", False))
+            hazard_state["soil_moisture_pct"] = float(soil_rep.get("soil_moisture_pct", 0.0))
+            hazard_state["rainfall_rate_mm_h"] = float(rain_rep.get("rainfall_rate_mm_h", rain_rep.get("rainfall_mm_hr", 0.0)))
+
+    # Apply explicit request overrides if provided
+    if tilt_deg is not None:
+        hazard_state["tilt_deg"] = tilt_deg
+    if water_level_cm is not None:
+        hazard_state["water_level_cm"] = water_level_cm
+    if water_flow_mps is not None:
+        hazard_state["water_flow_mps"] = water_flow_mps
+    if landslide_risk_score is not None:
+        hazard_state["landslide_risk_score"] = landslide_risk_score
+    if vibration_mm_s is not None:
+        hazard_state["vibration_mm_s"] = vibration_mm_s
+    if gas_ppm is not None:
+        hazard_state["gas_ppm"] = gas_ppm
+    if smoke_pct is not None:
+        hazard_state["smoke_pct"] = smoke_pct
+    if debris_present is not None:
+        hazard_state["debris_present"] = debris_present
+
+    route_res = global_road_network.calculate_route(
+        start_coord=start_coord,
+        target_coord=target_coord,
+        hazard_state=hazard_state,
+        command_id=command_id,
+        team_id=team_id,
+        victim_id=victim_id,
+    )
+    return route_res.to_dict()
+
+
+@app.get("/api/dispatch/route")
+@app.get("/dispatch/route")
+def calculate_custom_route_endpoint(
+    start_lat: float,
+    start_lon: float,
+    target_lat: float,
+    target_lon: float,
+    start_alt_m: Optional[float] = 3950.0,
+    target_alt_m: Optional[float] = 3950.0,
+    tilt_deg: Optional[float] = None,
+    water_level_cm: Optional[float] = None,
+    water_flow_mps: Optional[float] = None,
+    landslide_risk_score: Optional[float] = None,
+    vibration_mm_s: Optional[float] = None,
+    gas_ppm: Optional[float] = None,
+    smoke_pct: Optional[float] = None,
+    debris_present: Optional[bool] = None,
+    command_id: Optional[str] = None,
+    team_id: Optional[str] = None,
+    victim_id: Optional[str] = None,
+):
+    """
+    Read-only dynamic route calculation between arbitrary GPS coordinates and hazard parameters.
+    """
+    start_coord = GPSCoordinate(latitude=start_lat, longitude=start_lon, altitude_m=start_alt_m)
+    target_coord = GPSCoordinate(latitude=target_lat, longitude=target_lon, altitude_m=target_alt_m)
+
+    hazard_state: Dict[str, Any] = {}
+    if tilt_deg is not None:
+        hazard_state["tilt_deg"] = tilt_deg
+    if water_level_cm is not None:
+        hazard_state["water_level_cm"] = water_level_cm
+    if water_flow_mps is not None:
+        hazard_state["water_flow_mps"] = water_flow_mps
+    if landslide_risk_score is not None:
+        hazard_state["landslide_risk_score"] = landslide_risk_score
+    if vibration_mm_s is not None:
+        hazard_state["vibration_mm_s"] = vibration_mm_s
+    if gas_ppm is not None:
+        hazard_state["gas_ppm"] = gas_ppm
+    if smoke_pct is not None:
+        hazard_state["smoke_pct"] = smoke_pct
+    if debris_present is not None:
+        hazard_state["debris_present"] = debris_present
+
+    route_res = global_road_network.calculate_route(
+        start_coord=start_coord,
+        target_coord=target_coord,
+        hazard_state=hazard_state,
+        command_id=command_id,
+        team_id=team_id,
+        victim_id=victim_id,
+    )
+    return route_res.to_dict()
+
+
+# --------------------------------------------------------------------------- #
+# Flash-Flood Early Warning, Non-Contact Pressure & Evacuation Endpoints
+# --------------------------------------------------------------------------- #
+
+@app.get("/hydrostatic-pressure/estimate")
+@app.get("/api/v1/hydrostatic-pressure/estimate")
+@app.get("/operations/{operation_id}/hydrostatic-pressure/estimate")
+def estimate_hydrostatic_pressure_endpoint(
+    measured_distance_m: Optional[float] = None,
+    sensor_mount_height_m: float = 6.0,
+    water_depth_m: Optional[float] = None,
+    fluid_density_kg_m3: float = 1000.0,
+    sensor_id: str = "DEV-WATER-NC01",
+    is_live_sensor: bool = False,
+    operation_id: Optional[str] = None,
+):
+    """
+    Direct endpoint calculating non-contact hydrostatic water pressure:
+    P = rho * g * h
+    Where h = sensor_mount_height_m - measured_distance_m (or direct water_depth_m).
+    Derived strictly from surface distance measurements without submerged contact.
+    """
+    engine = get_non_contact_pressure_engine(sensor_mount_height_m=sensor_mount_height_m)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    reading = NonContactSensorReading(
+        sensor_id=sensor_id,
+        device_id="DEV-WATER-NC01",
+        sensor_mount_height_m=sensor_mount_height_m,
+        measured_surface_distance_m=measured_distance_m,
+        water_depth_m=water_depth_m,
+        timestamp=now_iso,
+        is_live_sensor=is_live_sensor,
+        data_source_mode="PRODUCTION_LIVE" if is_live_sensor else "SIMULATED_TESTING",
+    )
+
+    estimate = engine.estimate_pressure(reading)
+    return estimate.to_dict()
+
+
+@app.get("/flood-intelligence/current")
+@app.get("/api/v1/flood-intelligence/current")
+@app.get("/operations/{operation_id}/flood-intelligence/current")
+def get_current_flood_intelligence(
+    operation_id: Optional[str] = None,
+    is_live_sensor: bool = False,
+):
+    """
+    Returns real-time flash-flood intelligence, multi-sensor hazard fusion,
+    hydrostatic pressure estimation, risk classification, and swiftwater rescue flags.
+    """
+    op = _get_operation_optional(operation_id)
+    flood_engine = get_flood_intelligence_engine()
+    landslide_engine = get_landslide_detector()
+    debris_engine = get_debris_flow_detector()
+    health_monitor = get_sensor_health_monitor()
+
+    # Gather readings from simulator if running
+    measured_distance = 4.8  # Default 1.2m depth under 6.0m mount
+    water_depth = 1.2
+    flow_vel = 0.5
+    rain_rate = 12.0
+    soil_m = 45.0
+    tilt_deg = 2.5
+    rumble_db = 28.0
+    upstream_surge = False
+
+    if op and op.running and op.simulator:
+        sim = op.simulator
+        if hasattr(sim, "non_contact_pressure_report"):
+            try:
+                water_rep = sim.non_contact_pressure_report()
+            except Exception:
+                water_rep = {}
+            if isinstance(water_rep, dict):
+                measured_distance = water_rep.get("measured_surface_distance_m")
+                water_depth = water_rep.get("water_depth_m")
+                flow_vel = water_rep.get("water_flow_mps")
+            if water_depth is None:
+                w_map = sim.water_report() if hasattr(sim, "water_report") else {}
+                water_depth = (max(w_map.values(), default=120.0) / 100.0) if w_map else 1.2
+            if flow_vel is None:
+                f_map = sim.water_flow_report() if hasattr(sim, "water_flow_report") else {}
+                flow_vel = max(f_map.values(), default=0.5) if f_map else 0.5
+            if measured_distance is None:
+                measured_distance = max(0.1, 6.0 - water_depth)
+        else:
+            w_map = sim.water_report() if hasattr(sim, "water_report") else {}
+            f_map = sim.water_flow_report() if hasattr(sim, "water_flow_report") else {}
+            water_depth = (max(w_map.values(), default=120.0) / 100.0) if w_map else 1.2
+            flow_vel = max(f_map.values(), default=0.5) if f_map else 0.5
+            measured_distance = max(0.1, 6.0 - water_depth)
+
+        rain_rep = sim.rain_report() if hasattr(sim, "rain_report") else {}
+        rain_rate = rain_rep.get("rainfall_rate_mmh") or rain_rep.get("rainfall_mm_hr", 12.0)
+
+        soil_rep = sim.soil_report() if hasattr(sim, "soil_report") else {}
+        soil_m = soil_rep.get("soil_moisture_pct", 45.0)
+
+        tilt_rep = sim.tilt_report() if hasattr(sim, "tilt_report") else {}
+        tilt_deg = tilt_rep.get("tilt_deg", 2.5)
+
+        seismic_rep = sim.seismic_report() if hasattr(sim, "seismic_report") else {}
+        rumble_db = min(100.0, 20.0 + seismic_rep.get("vibration_mm_s", 1.0) * 8.0)
+
+        # Audit health
+        health_monitor.record_heartbeat("DEV-WATER-NC01", value=water_depth, battery_volts=3.9, rssi_dbm=-68)
+        health_monitor.record_heartbeat("DEV-RAIN-01", value=rain_rate, battery_volts=4.1, rssi_dbm=-62)
+        health_monitor.record_heartbeat("DEV-SOIL-FDR01", value=soil_m, battery_volts=3.7, rssi_dbm=-75)
+        health_monitor.record_heartbeat("DEV-TILT-MPU01", value=tilt_deg, battery_volts=3.8, rssi_dbm=-70)
+        health_monitor.record_heartbeat("DEV-GEO-RMB01", value=rumble_db, battery_volts=3.9, rssi_dbm=-66)
+
+    # Detect Landslide & Debris Flow hazards
+    ls_res = landslide_engine.detect_landslide(
+        soil_moisture_pct=soil_m,
+        tilt_angle_deg=tilt_deg,
+        cumulative_rainfall_mm=rain_rate * 2.0,
+    )
+    df_res = debris_engine.detect_debris_flow(
+        water_flow_velocity_mps=flow_vel,
+        water_depth_m=water_depth,
+        acoustic_rumble_db=rumble_db,
+    )
+
+    # Process flood risk
+    report = flood_engine.process_cycle(
+        measured_surface_distance_m=measured_distance,
+        water_depth_m=water_depth,
+        rainfall_rate_mmh=rain_rate,
+        flow_velocity_mps=flow_vel,
+        upstream_surge_active=upstream_surge or df_res.debris_flow_detected,
+        soil_moisture_pct=soil_m,
+        slope_tilt_deg=tilt_deg,
+        acoustic_rumble_db=rumble_db,
+        is_live_sensor=is_live_sensor,
+    )
+
+    # Persist assessment to DB if session exists
+    if op and op.session_id and report.current_assessment:
+        ca = report.current_assessment
+        try:
+            db.log_flood_risk_assessment(
+                session_id=op.session_id,
+                assessment_id=ca.assessment_id,
+                water_depth_m=ca.water_depth_m,
+                measured_distance_m=ca.measured_distance_m,
+                rise_rate_mps=ca.rise_rate_mps,
+                estimated_pressure_kpa=ca.hydrostatic_pressure_kpa,
+                rainfall_intensity_mmh=ca.rainfall_intensity_mmh,
+                risk_score=ca.risk_score,
+                risk_level=ca.risk_level.value,
+                warning_issued=ca.warning_issued,
+                evacuation_recommended=ca.evacuation_recommended,
+                time_to_inundation_minutes=ca.time_to_inundation_minutes,
+                reading_quality=ca.reading_quality,
+            )
+        except Exception:
+            pass
+
+    return report.to_dict()
+
+
+@app.get("/flood-intelligence/early-warning")
+@app.get("/api/v1/flood-intelligence/early-warning")
+@app.get("/operations/{operation_id}/flood-intelligence/early-warning")
+def get_flood_early_warning(
+    operation_id: Optional[str] = None,
+):
+    """
+    Returns proactive early-warning metrics: surge acceleration, time-to-inundation,
+    debris damming probability, and active life-safety alert status.
+    """
+    flood_engine = get_flood_intelligence_engine()
+    rep = flood_engine.get_latest_report()
+    ca = rep.current_assessment
+
+    status = "NORMAL"
+    warning_title = "Flood Conditions Normal"
+    warning_body = "River stage and surface distance are within safe nominal ranges."
+
+    if ca.risk_level == FloodRiskLevel.CRITICAL:
+        status = "CRITICAL_WARNING"
+        warning_title = "🚨 CRITICAL FLASH-FLOOD SURGE ALERT"
+        warning_body = f"Rapid inundation detected ({ca.water_depth_m:.2f}m depth, +{ca.rise_rate_mps*60:.2f} m/min). Immediate high-ground evacuation mandatory!"
+    elif ca.risk_level == FloodRiskLevel.WARNING:
+        status = "FLOOD_WARNING"
+        warning_title = "⚠️ FLASH-FLOOD WARNING"
+        warning_body = f"Water level surging rapidly ({ca.water_depth_m:.2f}m depth, +{ca.rise_rate_mps*60:.2f} m/min). Prepare for immediate evacuation."
+    elif ca.risk_level == FloodRiskLevel.WATCH:
+        status = "FLOOD_WATCH"
+        warning_title = "ℹ️ FLOOD WATCH ACTIVE"
+        warning_body = "Elevated water level and upstream precipitation observed. Monitor gorge gauges."
+
+    return {
+        "early_warning_status": status,
+        "warning_title": warning_title,
+        "warning_body": warning_body,
+        "risk_level": ca.risk_level.value,
+        "risk_score": ca.risk_score,
+        "water_depth_m": round(ca.water_depth_m, 2),
+        "rise_rate_mps": round(ca.rise_rate_mps, 4),
+        "rise_rate_m_per_minute": round(ca.rise_rate_mps * 60.0, 2),
+        "rate_acceleration_mps2": round(ca.rate_acceleration_mps2, 6),
+        "time_to_inundation_minutes": (
+            round(ca.time_to_inundation_minutes, 1)
+            if ca.time_to_inundation_minutes is not None
+            else None
+        ),
+        "upstream_surge_active": ca.upstream_surge_active,
+        "debris_damming_risk": ca.debris_damming_risk,
+        "evacuation_recommended": ca.evacuation_recommended,
+        "swiftwater_rescue_flag": ca.swiftwater_rescue_flag,
+        "warning_issued": ca.warning_issued,
+        "evaluated_at": ca.assessment_timestamp,
+    }
+
+
+@app.post("/flood-intelligence/evaluate")
+@app.post("/api/v1/flood-intelligence/evaluate")
+@app.post("/operations/{operation_id}/flood-intelligence/evaluate")
+def evaluate_flood_intelligence_endpoint(req: EvaluateFloodRequest, operation_id: Optional[str] = None):
+    """
+    Accepts arbitrary sensor telemetry or field probe inputs to evaluate flood risk.
+    """
+    flood_engine = get_flood_intelligence_engine()
+    report = flood_engine.process_cycle(
+        measured_surface_distance_m=req.measured_surface_distance_m,
+        water_depth_m=req.water_depth_m,
+        sensor_mount_height_m=req.sensor_mount_height_m or 6.0,
+        rainfall_rate_mmh=req.rainfall_rate_mmh or 0.0,
+        flow_velocity_mps=req.flow_velocity_mps or 0.0,
+        upstream_surge_active=req.upstream_surge_active or False,
+        soil_moisture_pct=req.soil_moisture_pct or 40.0,
+        slope_tilt_deg=req.slope_tilt_deg or 0.0,
+        acoustic_rumble_db=req.acoustic_rumble_db or 30.0,
+        is_live_sensor=req.is_live_sensor or False,
+    )
+    return report.to_dict()
+
+
+@app.get("/evacuation/recommendations")
+@app.get("/api/v1/evacuation/recommendations")
+@app.get("/operations/{operation_id}/evacuation/recommendations")
+def get_evacuation_recommendations(operation_id: Optional[str] = None):
+    """
+    Returns real-time dynamic evacuation recommendations, danger zones,
+    safe high-ground assembly points, transit times, and safety margins.
+    """
+    flood_engine = get_flood_intelligence_engine()
+    evac_engine = get_evacuation_engine()
+    ls_engine = get_landslide_detector()
+    df_engine = get_debris_flow_detector()
+
+    rep = flood_engine.get_latest_report()
+    ls_active = ls_engine.get_latest_result().landslide_detected
+    df_active = df_engine.get_latest_result().debris_flow_detected
+
+    recs = evac_engine.evaluate_evacuation_plan(
+        flood_report=rep,
+        landslide_active=ls_active,
+        debris_flow_active=df_active,
+    )
+
+    # Persist to database
+    for r in recs:
+        try:
+            db.log_evacuation_recommendation(
+                recommendation_id=r.recommendation_id,
+                zone_id=r.zone_id,
+                zone_name=r.zone_name,
+                assembly_point_id=r.recommended_assembly_point.point_id,
+                assembly_point_name=r.recommended_assembly_point.name,
+                urgency=r.urgency,
+                route_confidence=r.route_safety_confidence.value,
+                transit_minutes=r.estimated_transit_minutes,
+                safety_margin_minutes=r.safety_margin_minutes,
+                avoided_hazards=r.avoided_hazards,
+                instructions=r.tactical_instructions,
+            )
+        except Exception:
+            pass
+
+    return {
+        "total_zones": len(recs),
+        "immediate_evacuation_count": sum(1 for r in recs if r.urgency == "IMMEDIATE_EVACUATION"),
+        "high_priority_count": sum(1 for r in recs if r.urgency == "HIGH_PRIORITY_EVACUATION"),
+        "assembly_points": [p.to_dict() for p in evac_engine.assembly_points],
+        "recommendations": [r.to_dict() for r in recs],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/evacuation/plan")
+@app.post("/api/v1/evacuation/plan")
+@app.post("/operations/{operation_id}/evacuation/plan")
+def plan_custom_evacuation(operation_id: Optional[str] = None):
+    """Recomputes and returns fresh evacuation routes across all zones."""
+    return get_evacuation_recommendations(operation_id=operation_id)
+
+
+@app.get("/sensors/health/summary")
+@app.get("/api/v1/sensors/health/summary")
+@app.get("/operations/{operation_id}/sensors/health/summary")
+def get_sensor_health_summary(operation_id: Optional[str] = None):
+    """
+    Returns sensor fleet health index, battery levels, signal quality,
+    freshness, and diagnostics breakdown.
+    """
+    monitor = get_sensor_health_monitor()
+    return monitor.get_fleet_summary()
+
+
+@app.get("/communication/status")
+@app.get("/api/v1/communication/status")
+@app.get("/operations/{operation_id}/communication/status")
+def get_communication_status(operation_id: Optional[str] = None):
+    """
+    Returns operational status of Internet, GSM SMS, LoRa Mesh, and Offline App Sync channels.
+    """
+    try:
+        try:
+            from communication import get_communication_router
+        except ImportError:
+            from backend.communication import get_communication_router
+        router = get_communication_router()
+        status_data = router.get_status()
+    except Exception:
+        status_data = {"health": {}, "queue_depth": 0}
+
+    # Backward compatibility for legacy callers expecting bearer_status
+    manager = get_communication_manager()
+    status_data["bearer_status"] = manager.get_bearer_status()
+    status_data["recent_messages"] = manager.list_messages(limit=25)
+    return status_data
+
+
+@app.post("/communication/send")
+@app.post("/api/v1/communication/send")
+@app.post("/operations/{operation_id}/communication/send")
+def send_emergency_alert_endpoint(req: SendEmergencyAlertRequest, operation_id: Optional[str] = None):
+    """
+    Dispatches or queues an emergency alert with automatic multi-bearer fallback.
+    """
+    manager = get_communication_manager()
+    prio = MessagePriority.WARNING
+    if req.priority:
+        try:
+            prio = MessagePriority(req.priority.upper())
+        except Exception:
+            prio = MessagePriority.WARNING
+
+    msg = manager.queue_message(
+        recipient=req.recipient or "BROADCAST",
+        payload=req.payload,
+        priority=prio,
+        idempotency_key=req.idempotency_key,
+    )
+    return msg.to_dict()
+
+
+# --------------------------------------------------------------------------- #
+# SMSGate Inbound Polling Lifecycle Handlers
+# --------------------------------------------------------------------------- #
+
+async def _smsgate_inbound_polling_loop():
+    """Background task continuously polling SMSGate /inbox on a cancellable interval."""
+    logger.info("[SMSGATE-INBOUND] Starting background SMSGate /inbox polling worker...")
+    while True:
+        try:
+            try:
+                from notification_dispatch import poll_smsgate_inbound_messages
+            except ImportError:
+                from backend.notification_dispatch import poll_smsgate_inbound_messages
+            await poll_smsgate_inbound_messages()
+        except asyncio.CancelledError:
+            logger.info("[SMSGATE-INBOUND] Background polling worker cancelled.")
+            break
+        except Exception as poll_ex:
+            logger.warning(f"[SMSGATE-INBOUND] Background polling iteration error: {poll_ex}")
+
+        poll_interval = float(os.getenv("SMSGATE_INBOUND_POLL_SECONDS", "3.0"))
+        try:
+            await asyncio.sleep(poll_interval)
+        except asyncio.CancelledError:
+            break
+
+
+# --------------------------------------------------------------------------- #
+# Multi-Channel Emergency Communication Observability Endpoints
+# --------------------------------------------------------------------------- #
+
+class CommunicationDispatchPayload(BaseModel):
+    recipient: str
+    payload: str
+    priority: str = "HIGH"
+    alert_id: Optional[str] = None
+    rescue_command_id: Optional[str] = None
+    mission_id: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    sps: Optional[float] = None
+    preferred_channel: Optional[str] = None
+
+
+class CommunicationAckPayload(BaseModel):
+    message_id: str
+    rescuer_id: Optional[str] = None
+
+
+@app.get("/api/v1/communication/deliveries")
+@app.get("/communication/deliveries")
+def list_communication_deliveries_endpoint(limit: int = 50):
+    """Retrieves recent multi-channel emergency communication ledger records."""
+    try:
+        return db.list_communication_deliveries(limit=limit)
+    except Exception as ex:
+        logger.warning(f"Error listing communication deliveries: {ex}")
+        return []
+
+
+@app.post("/api/v1/communication/ack")
+@app.post("/communication/ack")
+def acknowledge_communication_endpoint(req: CommunicationAckPayload):
+    """Records two-way delivery confirmation for an emergency message."""
+    try:
+        try:
+            from communication import get_communication_router
+        except ImportError:
+            from backend.communication import get_communication_router
+        router = get_communication_router()
+        success = router.acknowledge_message(req.message_id, rescuer_id=req.rescuer_id)
+        return {"success": success, "message_id": req.message_id, "status": "ACKNOWLEDGED"}
+    except Exception as ex:
+        logger.warning(f"Error acknowledging communication message: {ex}")
+        return {"success": False, "error": str(ex)}
+
+
+@app.post("/api/v1/communication/dispatch")
+@app.post("/communication/dispatch")
+def manual_communication_dispatch_endpoint(req: CommunicationDispatchPayload):
+    """Dispatches emergency message across resilient failover layer."""
+    try:
+        try:
+            from communication import get_communication_router, MessagePriority, ChannelType
+        except ImportError:
+            from backend.communication import get_communication_router, MessagePriority, ChannelType
+        router = get_communication_router()
+        prio_enum = getattr(MessagePriority, req.priority.upper(), MessagePriority.HIGH)
+        pref_channel = getattr(ChannelType, req.preferred_channel.upper(), None) if req.preferred_channel else None
+        
+        msg = router.dispatch_alert(
+            recipient=req.recipient,
+            payload=req.payload,
+            priority=prio_enum,
+            alert_id=req.alert_id,
+            rescue_command_id=req.rescue_command_id,
+            mission_id=req.mission_id,
+            latitude=req.latitude,
+            longitude=req.longitude,
+            sps=req.sps,
+            preferred_channel=pref_channel,
+        )
+        return msg.to_dict()
+    except Exception as ex:
+        logger.warning(f"Error executing manual communication dispatch: {ex}")
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+# -------------------------------------------------------------------------
+# Offline Communication Subsystem Endpoints
+# -------------------------------------------------------------------------
+
+class OfflineEnqueuePayload(BaseModel):
+    message_type: str = "SURVIVOR_DETECTED"
+    payload: Dict[str, Any] = {}
+    priority: str = "HIGH"
+    alert_id: Optional[str] = None
+    destination_device_id: str = "GATEWAY-01"
+    source_device_id: Optional[str] = None
+
+
+class OfflineSimulatorSendPayload(BaseModel):
+    source_id: str = "NODE-01"
+    destination_id: str = "GATEWAY-01"
+    message_type: str = "SURVIVOR_DETECTED"
+    payload: Dict[str, Any] = {}
+    simulated_distance_m: Optional[float] = None
+    priority: str = "HIGH"
+
+
+@app.get("/api/offline/status")
+@app.get("/offline/status")
+def get_offline_status():
+    """Returns the operational health and metrics of the local edge offline communication system."""
+    try:
+        try:
+            from local_edge_backend import get_local_edge_backend
+        except ImportError:
+            from backend.local_edge_backend import get_local_edge_backend
+        edge = get_local_edge_backend()
+        return edge.get_health_status()
+    except Exception as ex:
+        logger.error(f"Error fetching offline status: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.get("/api/offline/queue")
+@app.get("/offline/queue")
+def get_offline_queue(status: Optional[str] = None, limit: int = 50):
+    """Returns local offline message queue entries and status breakdown."""
+    try:
+        try:
+            from local_edge_backend import get_local_edge_backend
+            from offline_models import MessageStatus
+        except ImportError:
+            from backend.local_edge_backend import get_local_edge_backend
+            from backend.offline_models import MessageStatus
+        edge = get_local_edge_backend()
+        status_enum = None
+        if status:
+            try:
+                status_enum = MessageStatus(status.upper())
+            except Exception:
+                status_enum = None
+        messages = edge.queue.get_messages(status=status_enum, limit=limit)
+        stats = edge.queue.get_queue_stats()
+        return {
+            "queue_stats": stats,
+            "count": len(messages),
+            "messages": [m.to_dict() for m in messages],
+        }
+    except Exception as ex:
+        logger.error(f"Error fetching offline queue: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.post("/api/offline/enqueue")
+@app.post("/offline/enqueue")
+def enqueue_offline_alert(req: OfflineEnqueuePayload):
+    """Enqueues an emergency alert into the local edge offline pipeline."""
+    try:
+        try:
+            from local_edge_backend import get_local_edge_backend
+        except ImportError:
+            from backend.local_edge_backend import get_local_edge_backend
+        edge = get_local_edge_backend()
+        result = edge.ingest_emergency_alert(
+            message_type=req.message_type,
+            payload=req.payload,
+            priority=req.priority,
+            alert_id=req.alert_id,
+            destination_device_id=req.destination_device_id,
+            source_device_id=req.source_device_id,
+        )
+        return result
+    except Exception as ex:
+        logger.error(f"Error enqueueing offline alert: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.post("/api/offline/sync")
+@app.post("/offline/sync")
+def trigger_offline_sync():
+    """Manually triggers synchronization of pending offline messages with central cloud / external dispatch."""
+    try:
+        try:
+            from local_edge_backend import get_local_edge_backend
+        except ImportError:
+            from backend.local_edge_backend import get_local_edge_backend
+        edge = get_local_edge_backend()
+        result = edge.trigger_sync()
+        return result
+    except Exception as ex:
+        logger.error(f"Error triggering offline sync: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.post("/api/offline/simulator/send")
+@app.post("/offline/simulator/send")
+def simulator_send_packet(req: OfflineSimulatorSendPayload):
+    """Simulates sending a LoRa packet across nodes with configurable distance propagation modeling."""
+    try:
+        try:
+            from local_edge_backend import get_local_edge_backend
+            from offline_models import LoRaPacket, MessageType
+        except ImportError:
+            from backend.local_edge_backend import get_local_edge_backend
+        import json
+        edge = get_local_edge_backend()
+        
+        # Build simulated packet
+        packet = LoRaPacket(
+            source_id=req.source_id,
+            destination_id=req.destination_id,
+            message_type=req.message_type,
+            payload_raw=json.dumps(req.payload) if isinstance(req.payload, dict) else str(req.payload),
+        )
+        
+        # Send via LoRa gateway in simulator mode
+        tx_res = edge.gateway.send_packet(
+            packet=packet,
+            target_node_id=req.destination_id,
+            simulated_distance_m=req.simulated_distance_m,
+        )
+        
+        # If destination is gateway or local edge, also deliver to edge receiver
+        if req.destination_id in ("GATEWAY-01", edge.node_id, "BROADCAST") and tx_res.get("success"):
+            edge.gateway.receive_packet(packet)
+            
+        return {
+            "success": tx_res.get("success", False),
+            "packet": packet.to_dict(),
+            "tx_result": tx_res,
+            "mode": edge.gateway.mode,
+        }
+    except Exception as ex:
+        logger.error(f"Error simulating packet send: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.get("/api/offline/nodes")
+@app.get("/offline/nodes")
+def get_offline_nodes():
+    """Returns registered LoRa mesh nodes and topology."""
+    try:
+        try:
+            from local_edge_backend import get_local_edge_backend
+        except ImportError:
+            from backend.local_edge_backend import get_local_edge_backend
+        edge = get_local_edge_backend()
+        nodes = edge.gateway.get_registered_nodes()
+        routes = edge.router.get_routing_table()
+        return {
+            "nodes": nodes,
+            "count": len(nodes),
+            "routing_table": routes,
+            "gateway_id": edge.node_id,
+            "lora_mode": edge.gateway.mode,
+        }
+    except Exception as ex:
+        logger.error(f"Error fetching offline nodes: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.on_event("startup")
+async def on_startup_handler():
+    """FastAPI startup lifecycle handler."""
+    enabled_val = os.getenv("SMSGATE_ENABLED", "false").lower().strip()
+    inbound_enabled = os.getenv("SMSGATE_INBOUND_ENABLED", "true").lower().strip()
+    if enabled_val in ("true", "1", "yes", "on") and inbound_enabled in ("true", "1", "yes", "on"):
+        if "PYTEST_CURRENT_TEST" not in os.environ:
+            app.state.smsgate_poll_task = asyncio.create_task(_smsgate_inbound_polling_loop())
+
+
+@app.on_event("shutdown")
+async def on_shutdown_handler():
+    """FastAPI shutdown lifecycle handler."""
+    if hasattr(app.state, "smsgate_poll_task"):
+        app.state.smsgate_poll_task.cancel()
+        try:
+            await app.state.smsgate_poll_task
+        except (asyncio.CancelledError, Exception):
+            pass
 
 
 if __name__ == "__main__":

@@ -111,8 +111,9 @@ fastapi.testclient.TestClient = OperationTestClient
 @pytest.fixture(autouse=True)
 def isolate_test_database(tmp_path, monkeypatch):
     """
-    Ensure every test executes against an isolated, clean temporary SQLite database.
-    This guarantees running pytest NEVER contaminates or alters the real backend/survivor_detection.db.
+    Ensure every test executes against an isolated, clean temporary SQLite database
+    and clean isolated environment variables using monkeypatch.
+    This guarantees running pytest NEVER contaminates or alters the real backend database or environment.
     """
     import db
     from api import operations, reset_alpha_m001_telemetry
@@ -122,6 +123,12 @@ def isolate_test_database(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DEFAULT_DB_PATH", test_db)
     if "backend.db" in sys.modules:
         monkeypatch.setattr(sys.modules["backend.db"], "DEFAULT_DB_PATH", test_db)
+    monkeypatch.setenv("SMS_PROVIDER", "SMSGATE")
+    monkeypatch.setenv("SMSGATE_ENABLED", "true")
+    monkeypatch.setenv("SMSGATE_LOCAL_URL", "http://192.168.1.100:8080")
+    monkeypatch.setenv("SMSGATE_USERNAME", "test_user")
+    monkeypatch.setenv("SMSGATE_PASSWORD", "test_password")
+    monkeypatch.setenv("SMSGATE_SIM_NUMBER", "1")
     db.init_db(test_db)
     db.seed_builtin_scenarios(test_db)
     db.seed_builtin_teams(test_db)

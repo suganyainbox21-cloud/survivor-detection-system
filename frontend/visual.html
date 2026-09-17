@@ -32,6 +32,7 @@
       <a href="logic.html" class="sidebar-link">🧠 <span>Logic</span></a>
       <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
       <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="doppler.html" class="sidebar-link">💓 <span>Doppler HR</span></a>
       <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
       <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
       <a href="notification.html" class="sidebar-link">🔔 <span>Notification</span></a>
@@ -80,11 +81,6 @@
           <span class="hw-pill-label">Critical:</span>
           <strong id="dtKpiCritical">0</strong>
         </div>
-        <div class="hw-meta-pill" id="dtScenarioPill" title="Active Scenario Context">
-          <span class="hw-pill-icon">🗺️</span>
-          <span class="hw-pill-label">Scenario:</span>
-          <strong id="dtActiveScenarioLabel">ALL HARDWARE</strong>
-        </div>
         <div class="hw-meta-pill is-live-stream" title="Live Telemetry Data Flow Link">
           <span class="pulse-dot"></span>
           <span class="hw-pill-label">Data Flow:</span>
@@ -107,32 +103,6 @@
         <button type="button" class="dt-toggle-btn is-active" id="btnView4D" title="4D Live Real-Time Digital Twin">
           <span class="dt-live-pulse-icon">●</span> <span>4D LIVE</span>
         </button>
-      </div>
-
-      <!-- Compact Scenario Selector Dropdown -->
-      <div class="scenario-selector-wrap" id="dtScenarioSelectorWrap">
-        <span class="dt-bar-label">SCENARIO:</span>
-        <div class="scenario-dropdown-anchor">
-          <button type="button" class="scenario-dropdown-btn" id="dtScenarioDropdownBtn" aria-haspopup="listbox" aria-expanded="false" title="Filter hardware by disaster scenario">
-            <span class="scenario-btn-icon">🗺️</span>
-            <span class="scenario-btn-text" id="dtSelectedScenarioText">ALL HARDWARE</span>
-            <span class="scenario-btn-arrow">▼</span>
-          </button>
-
-          <!-- Dropdown Popover (Floating, Scrollable, ~5 items visible at once) -->
-          <div class="scenario-popover" id="dtScenarioPopover" hidden>
-            <div class="scenario-popover-header">
-              <span class="scenario-popover-title">Select Disaster Scenario</span>
-            </div>
-            <div class="scenario-search-box">
-              <span class="scenario-search-icon">🔍</span>
-              <input type="text" class="scenario-search-input" id="dtScenarioSearchInput" placeholder="Search scenario…" autocomplete="off">
-            </div>
-            <div class="scenario-option-list" id="dtScenarioOptionList" role="listbox" tabindex="-1">
-              <!-- Dynamically populated from backend with built-in fallbacks -->
-            </div>
-          </div>
-        </div>
       </div>
 
       <!-- Quick Action Buttons -->
@@ -361,25 +331,6 @@
       </aside>
 
     </main>
-
-    <!-- 4. 4D LIVE SIMULATION TIMELINE & EVENT STREAM -->
-    <section class="dt-live-timeline-bar" id="dtLiveTimelineBar">
-      <div class="dt-timeline-header">
-        <div class="dt-timeline-title">
-          <span class="pulse-dot"></span>
-          <span>4D LIVE SIMULATION TIMELINE</span>
-          <span class="dt-clock-badge" id="dtSimClock">CYCLE 0 · 00:00:00 UTC</span>
-        </div>
-        <div class="dt-timeline-controls">
-          <button type="button" class="dt-tl-btn is-active" id="btnTlLive">▶ LIVE</button>
-          <button type="button" class="dt-tl-btn" id="btnTlPause">⏸ PAUSE</button>
-          <button type="button" class="dt-tl-btn" id="btnTlClear">↺ CLEAR</button>
-        </div>
-      </div>
-      <div class="dt-timeline-stream" id="dtTimelineStream">
-        <!-- Dynamic real-time event markers will be rendered here -->
-      </div>
-    </section>
 
     <!-- 5. COLLAPSIBLE END-TO-END INTELLIGENCE PIPELINE OVERLAY -->
     <section class="dt-pipeline-section" id="dtPipelineSection" hidden>

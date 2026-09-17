@@ -865,25 +865,26 @@ def test_27_notification_idempotency(started_client):
 # 28. SMSGate Remains the Only SMS Path
 # ==============================================================================
 
-def test_28_smsgate_remains_the_only_sms_path():
+def test_28_smsgate_remains_the_only_sms_path(monkeypatch):
     """28. Direction guidance SMS routes strictly through SMSGate dispatch without fallback or legacy providers."""
-    with patch("backend.notification_dispatch.dispatch_smsgate_sms") as mock_smsgate:
-        if "notification_dispatch" in sys.modules and hasattr(sys.modules["notification_dispatch"], "dispatch_smsgate_sms"):
-            patch.object(sys.modules["notification_dispatch"], "dispatch_smsgate_sms", mock_smsgate).start()
-        mock_smsgate.return_value = {"status": "SUCCESS", "message_id": "SMS-STAGE7"}
-        res = api_mod.send_direction_guidance_sms(
-            member_id="ALPHA-M001",
-            team_id="ALPHA",
-            command_id="CMD-TEST-7",
-            victim_id="V2",
-            heading_deg=180.0,
-            target_bearing_deg=0.0,
-            guidance="Turn around 180°",
-            distance_m=45.0,
-            smsgate_only=True,
-        )
-        assert res.get("status") in ("SUCCESS", "success")
-        mock_smsgate.assert_called_once()
+    mock_smsgate = MagicMock(return_value={"status": "SUCCESS", "message_id": "SMS-STAGE7"})
+    if "backend.notification_dispatch" in sys.modules:
+        monkeypatch.setattr(sys.modules["backend.notification_dispatch"], "dispatch_smsgate_sms", mock_smsgate)
+    if "notification_dispatch" in sys.modules:
+        monkeypatch.setattr(sys.modules["notification_dispatch"], "dispatch_smsgate_sms", mock_smsgate)
+    res = api_mod.send_direction_guidance_sms(
+        member_id="ALPHA-M001",
+        team_id="ALPHA",
+        command_id="CMD-TEST-7",
+        victim_id="V2",
+        heading_deg=180.0,
+        target_bearing_deg=0.0,
+        guidance="Turn around 180°",
+        distance_m=45.0,
+        smsgate_only=True,
+    )
+    assert res.get("status") in ("SUCCESS", "success")
+    mock_smsgate.assert_called_once()
 
 
 # ==============================================================================

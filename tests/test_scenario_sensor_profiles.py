@@ -160,9 +160,9 @@ def test_generic_fallback_profile():
 
 
 def test_sensor_state_map_generation():
-    """Verify get_scenario_sensor_state_map returns formatted matrix for all 18 sensors."""
+    """Verify get_scenario_sensor_state_map returns formatted matrix for all sensors."""
     matrix = get_scenario_sensor_state_map("flood_urban")
-    assert len(matrix) == 18
+    assert len(matrix) == len(SensorType)
     for item in matrix:
         assert "sensor_type" in item
         assert "role" in item

@@ -8,8 +8,8 @@ Verifies:
 2. Single Source Event: POST /commander/assign creates ONE rescue command and dispatches notifications.
 3. Same Rescue Command ID is shared across rescue command, watch alert, and notification record.
 4. No duplicate rescue command is created in the database.
-5. Alpha Member 1 mobile resolves to 9363879303 / +919363879303 from backend registry.
-6. Masked recipient format (+91 93638****03) is returned and full number is protected.
+5. Alpha Member 1 mobile resolves to 8098897666 / +918098897666 from backend registry.
+6. Masked recipient format (+91 80988****66) is returned and full number is protected.
 7. Channel statuses (SMS, Watch) are verified.
 8. SMS dispatch never forges WATCH_ACKNOWLEDGED.
 9. GET /notifications and GET /api/notifications return truthful persisted records.
@@ -81,15 +81,15 @@ def test_commander_assign_single_source_event(started_client):
 
 
 def test_alpha_member_1_mobile_resolution():
-    """Verify Alpha Member 1 resolves to +919363879303 and displays masked +91 93638****03."""
+    """Verify Alpha Member 1 resolves to +918098897666 and displays masked +91 80988****66."""
     contact = db.resolve_member_contact_info("ALPHA-M001", team_id="ALPHA")
-    assert contact["phone_normalized"] == "+919363879303"
-    assert contact["phone_masked"] == "+91 93638****03"
+    assert contact["phone_normalized"] == "+918098897666"
+    assert contact["phone_masked"] == "+91 80988****66"
 
     # Also test by person_id directly
     contact_p = db.resolve_member_contact_info("P-ALPHA-01", team_id="ALPHA")
-    assert contact_p["phone_normalized"] == "+919363879303"
-    assert contact_p["phone_masked"] == "+91 93638****03"
+    assert contact_p["phone_normalized"] == "+918098897666"
+    assert contact_p["phone_masked"] == "+91 80988****66"
 
 
 def test_notification_endpoints_and_channel_independence(started_client):
@@ -199,8 +199,8 @@ def test_commander_assign_automatically_appears_in_notification_and_bridge(start
     assert matching_notif["victim_id"] == bridge_cmd["victim_id"]
 
     # 6. Verify Alpha Member 1 dynamic database phone resolution
-    assert matching_notif["phone_number"] == "+919363879303"
-    assert matching_notif["phone_number_masked"] == "+91 93638****03"
+    assert matching_notif["phone_number"] == "+918098897666"
+    assert matching_notif["phone_number_masked"] == "+91 80988****66"
 
     # 7. Verify SMS Status
     assert matching_notif["sms_status"] in ("SENT", "QUEUED")

@@ -112,6 +112,11 @@ from models import (
     WaterLevelSensorInterface,
     RiskLevel,
 )
+from non_contact_pressure import (
+    NonContactPressureConfig,
+    NonContactPressureEngine,
+    NonContactPressureEstimate,
+)
 from collections import deque
 from scenario_loader import SiteEnvironment
 from scenario_sensor_profiles import (
@@ -1051,6 +1056,7 @@ class WaterLevelSimulationAdapter(WaterLevelSensorInterface):
         self.history: list[WaterLevelReading] = []
         self._history_deque: deque[float] = deque(maxlen=WATER_LEVEL_CONFIG.history_window_size)
         self._history_deque.append(self._water_level_cm)
+        self.non_contact_engine = NonContactPressureEngine(NonContactPressureConfig())
 
     def set_status(self, status: SensorHealthStatus) -> None:
         self.status = status
@@ -1144,6 +1150,17 @@ class WaterLevelSimulationAdapter(WaterLevelSensorInterface):
             cls_val = WaterLevelClassification.NORMAL
             sev = RiskLevel.LOW
 
+        # Derive non-contact surface distance & hydrostatic pressure estimation
+        depth_m = max(0.0, self._water_level_cm / 100.0)
+        mount_h = self.non_contact_engine.config.sensor_mount_height_m
+        datum_m = self.non_contact_engine.config.pressure_datum_m
+        surface_dist_m = max(0.0, (mount_h - datum_m) - depth_m)
+
+        estimate = self.non_contact_engine.process_reading(
+            distance_m=surface_dist_m if self.status != SensorHealthStatus.OFFLINE else None,
+            signal_quality=self.signal_quality if self.status == SensorHealthStatus.ONLINE else (0.45 if self.status == SensorHealthStatus.DEGRADED else 0.0),
+        )
+
         reading = WaterLevelReading(
             sensor_id=self.sensor_id,
             device_id=self.device_id,
@@ -1158,7 +1175,15 @@ class WaterLevelSimulationAdapter(WaterLevelSensorInterface):
             status=self.status,
             confidence=0.98 if self.status == SensorHealthStatus.ONLINE else (0.50 if self.status == SensorHealthStatus.DEGRADED else 0.0),
             quality=self.signal_quality if self.status == SensorHealthStatus.ONLINE else (0.45 if self.status == SensorHealthStatus.DEGRADED else 0.0),
-            metadata={"mode": "SIMULATED", "profile": self.scenario_profile},
+            sensor_type=self.non_contact_engine.config.sensor_type,
+            measured_surface_distance_m=estimate.measured_surface_distance_m,
+            water_depth_m=estimate.water_depth_m,
+            estimated_pressure_pa=estimate.estimated_pressure_pa,
+            estimated_pressure_kpa=estimate.estimated_pressure_kpa,
+            reading_timestamp=estimate.reading_timestamp,
+            reading_quality=estimate.reading_quality,
+            pressure_source="non_contact_sensor_estimation",
+            metadata={"mode": "SIMULATED", "profile": self.scenario_profile, "non_contact_status": estimate.status_message},
         )
         self.history.append(reading)
         if len(self.history) > 100:
@@ -3741,6 +3766,13 @@ class SensorSimulator:
         if hasattr(self, "water_level_adapter"):
             return self.water_level_adapter.read_sensor().to_dict()
         return {"water_level_cm": 0.0, "water_flow_mps": 0.0, "trend": "STABLE", "classification": "NORMAL"}
+
+    def non_contact_pressure_report(self) -> dict:
+        """Structured report for non-contact flood-water level & hydrostatic pressure estimation."""
+        if hasattr(self, "water_level_adapter") and hasattr(self.water_level_adapter, "non_contact_engine"):
+            return self.water_level_adapter.non_contact_engine.get_latest_report()
+        from non_contact_pressure import NonContactPressureEngine
+        return NonContactPressureEngine().get_latest_report()
 
     def generate_temperature_readings(self) -> list[TemperatureReading]:
         """Generate one cycle of validated temperature readings."""

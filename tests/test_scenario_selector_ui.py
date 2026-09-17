@@ -16,18 +16,12 @@ STYLE_CSS = REPO_ROOT / "frontend" / "css" / "style.css"
 
 
 def test_visual_html_compact_scenario_selector():
-    """Verify visual.html contains compact scenario dropdown instead of wide horizontal pills."""
+    """Verify visual.html does not contain the scenario selector dropdown."""
     content = VISUAL_HTML.read_text(encoding="utf-8")
 
-    assert 'id="dtScenarioSelectorWrap"' in content
-    assert 'id="dtScenarioDropdownBtn"' in content
-    assert 'id="dtSelectedScenarioText"' in content
-    assert 'id="dtScenarioPopover"' in content
-    assert 'id="dtScenarioSearchInput"' in content
-    assert 'id="dtScenarioOptionList"' in content
-
-    # Verify initial popover is hidden
-    assert '<div class="scenario-popover" id="dtScenarioPopover" hidden>' in content
+    assert 'id="dtScenarioSelectorWrap"' not in content
+    assert 'id="dtScenarioDropdownBtn"' not in content
+    assert 'id="dtScenarioPopover"' not in content
 
 
 def test_logic_html_compact_scenario_selector():
@@ -64,17 +58,13 @@ def test_scenario_selector_css_rules():
 
 
 def test_visual_js_scenario_dropdown_logic():
-    """Verify visual.js implements toggle, escape key, click outside, search, and setScenarioFilter."""
+    """Verify visual.js cleanly removed the scenario dropdown while retaining core setScenarioFilter capability."""
     content = VISUAL_JS.read_text(encoding="utf-8")
 
-    assert "initScenarioDropdown" in content
-    assert "renderScenarioOptions" in content
-    assert "Escape" in content
+    assert "initScenarioDropdown" not in content
+    assert "dtScenarioDropdownBtn" not in content
+    assert "dtScenarioPopover" not in content
     assert "setScenarioFilter" in content
-    assert "dtScenarioDropdownBtn" in content
-    assert "dtScenarioPopover" in content
-    assert "dtScenarioSearchInput" in content
-    assert "dtScenarioOptionList" in content
 
 
 def test_logic_js_scenario_dropdown_logic():

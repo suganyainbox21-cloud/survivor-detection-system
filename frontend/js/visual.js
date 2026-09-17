@@ -599,8 +599,6 @@
     profile: null,
     hardwareInventory: HARDWARE_NODES,
     connections: HARDWARE_CONNECTIONS,
-    timelineEvents: [],
-    isTimelinePaused: false,
     scenarioRunning: false,
     isRealHardware: false,
   };
@@ -618,13 +616,6 @@
     btnView3D: document.getElementById("btnView3D"),
     btnView4D: document.getElementById("btnView4D"),
     dtSourceBadgeLabel: document.getElementById("dtSourceBadgeLabel"),
-    scenarioFilters: document.getElementById("dtScenarioFilters"),
-    dtScenarioSelectorWrap: document.getElementById("dtScenarioSelectorWrap"),
-    dtScenarioDropdownBtn: document.getElementById("dtScenarioDropdownBtn"),
-    dtSelectedScenarioText: document.getElementById("dtSelectedScenarioText"),
-    dtScenarioPopover: document.getElementById("dtScenarioPopover"),
-    dtScenarioSearchInput: document.getElementById("dtScenarioSearchInput"),
-    dtScenarioOptionList: document.getElementById("dtScenarioOptionList"),
     btnToggleFullView: document.getElementById("btnToggleFullView"),
     lblFullView: document.getElementById("lblFullView"),
     btnToggleDataFlow: document.getElementById("btnToggleDataFlow"),
@@ -680,12 +671,6 @@
     dtInvSearchClear: document.getElementById("dtInvSearchClear"),
     dtInvCatPills: document.getElementById("dtInvCatPills"),
     dtInventoryList: document.getElementById("dtInventoryList"),
-    dtLiveTimelineBar: document.getElementById("dtLiveTimelineBar"),
-    dtSimClock: document.getElementById("dtSimClock"),
-    btnTlLive: document.getElementById("btnTlLive"),
-    btnTlPause: document.getElementById("btnTlPause"),
-    btnTlClear: document.getElementById("btnTlClear"),
-    dtTimelineStream: document.getElementById("dtTimelineStream"),
     dtPipelineSection: document.getElementById("dtPipelineSection"),
     btnPipelineClose: document.getElementById("btnPipelineClose"),
     dtStatusMessage: document.getElementById("dtStatusMessage"),
@@ -2559,45 +2544,6 @@
   }
 
   // ------------------------------------------------------------------ //
-  // 4D Live Timeline Logger
-  // ------------------------------------------------------------------ //
-
-  function logTimelineEvent(icon, name, val, alertLevel) {
-    if (state.isTimelinePaused) return;
-
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-
-    const evt = {
-      time: timeStr,
-      icon: icon,
-      name: name,
-      val: val,
-      alertClass: alertLevel === "CRITICAL" ? "is-alert" : (alertLevel === "WARNING" ? "is-warning" : "is-nominal"),
-    };
-
-    state.timelineEvents.unshift(evt);
-    if (state.timelineEvents.length > 20) state.timelineEvents.pop();
-
-    renderTimeline();
-  }
-
-  function renderTimeline() {
-    if (!el.dtTimelineStream) return;
-    el.dtTimelineStream.innerHTML = "";
-
-    state.timelineEvents.forEach((evt) => {
-      const pill = document.createElement("div");
-      pill.className = `dt-tl-event ${evt.alertClass}`;
-      pill.innerHTML = `
-        <span class="dt-tl-time">${evt.time}</span>
-        <span>${evt.icon} <strong>${evt.name}</strong>: ${evt.val}</span>
-      `;
-      el.dtTimelineStream.appendChild(pill);
-    });
-  }
-
-  // ------------------------------------------------------------------ //
   // Hardware Inventory Drawer & Category Search Filter
   // ------------------------------------------------------------------ //
 
@@ -2713,7 +2659,6 @@
       el.dtActiveScenarioLabel.textContent = scenarioId === "ALL" ? "ALL HARDWARE" : scenarioId.replace(/_/g, " ").toUpperCase();
     }
 
-    logTimelineEvent("🗺️", "Scenario Activated", scenarioId.toUpperCase(), "NOMINAL");
     updateKpiCounters();
     renderInventoryList();
 
@@ -2778,14 +2723,12 @@
     if (mode === "2D") {
       el.viewport3D.hidden = true;
       el.viewport2D.hidden = false;
-      if (el.dtLiveTimelineBar) el.dtLiveTimelineBar.hidden = true;
       render2DSchematic();
       if (el.dtSourceBadgeLabel) el.dtSourceBadgeLabel.textContent = "2D WIRING SCHEMATIC — TECHNICAL BUS ARCHITECTURE";
       if (el.dtStatusMessage) el.dtStatusMessage.textContent = "2D Schematic mode active — End-to-end bus interconnect topology.";
     } else if (mode === "3D") {
       el.viewport3D.hidden = false;
       el.viewport2D.hidden = true;
-      if (el.dtLiveTimelineBar) el.dtLiveTimelineBar.hidden = true;
       if (particleGroup) particleGroup.visible = false;
       if (el.dtSourceBadgeLabel) el.dtSourceBadgeLabel.textContent = "3D PHYSICAL DIGITAL TWIN — STRUCTURAL SPECIFICATION";
       if (el.dtStatusMessage) el.dtStatusMessage.textContent = "3D Physical Hardware mode active — Inspecting mechanical layout, wiring harnesses, and pin mappings.";
@@ -2793,7 +2736,6 @@
     } else { // "4D"
       el.viewport3D.hidden = false;
       el.viewport2D.hidden = true;
-      if (el.dtLiveTimelineBar) el.dtLiveTimelineBar.hidden = false;
       if (particleGroup) particleGroup.visible = state.showDataFlow;
       const sourceLabel = state.isRealHardware ? "4D LIVE DIGITAL TWIN — LIVE SENSOR DATA" : "4D LIVE DIGITAL TWIN — REAL-TIME SIMULATION";
       if (el.dtSourceBadgeLabel) el.dtSourceBadgeLabel.textContent = sourceLabel;
@@ -2844,24 +2786,6 @@
       state.profile = profile;
       state.scenarioRunning = true;
 
-      // Update Simulation Clock Badge
-      if (el.dtSimClock) {
-        const now = new Date();
-        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-        el.dtSimClock.textContent = `CYCLE ${cycle} · ${timeStr} UTC`;
-      }
-
-      // Log Periodic Timeline Event on Triggered Hazards
-      if (state.liveTelemetry.rainfall && state.liveTelemetry.rainfall.rainfall_rate_mm_h > 15) {
-        logTimelineEvent("🌧️", "Precipitation", `${state.liveTelemetry.rainfall.rainfall_rate_mm_h} mm/h`, "WARNING");
-      }
-      if (state.liveTelemetry.gasSmoke && state.liveTelemetry.gasSmoke.gas_level === "CRITICAL") {
-        logTimelineEvent("☣️", "Toxic Gas Hazard", `${state.liveTelemetry.gasSmoke.gas_concentration_ppm} PPM`, "CRITICAL");
-      }
-      if (state.liveTelemetry.waterLevel && state.liveTelemetry.waterLevel.water_level_cm > 50) {
-        logTimelineEvent("💧", "Water Inundation", `${state.liveTelemetry.waterLevel.water_level_cm} cm`, "CRITICAL");
-      }
-
       updateKpiCounters();
       if (state.selectedDeviceId) {
         const currDev = HARDWARE_NODES.find(d => d.id === state.selectedDeviceId);
@@ -2893,17 +2817,6 @@
     el.btnView2D.onclick = () => switchView("2D");
     el.btnView3D.onclick = () => switchView("3D");
     el.btnView4D.onclick = () => switchView("4D");
-
-    // Compact Scenario Selector Dropdown
-    initScenarioDropdown();
-
-    // Legacy Scenario Filter Pills (if present)
-    if (el.scenarioFilters) {
-      el.scenarioFilters.addEventListener("click", (e) => {
-        const btn = e.target.closest(".dt-scen-btn");
-        if (btn) setScenarioFilter(btn.getAttribute("data-scenario"));
-      });
-    }
 
     // Quick Action Toggles
     if (el.btnToggleFullView) el.btnToggleFullView.onclick = () => toggleFullView();
@@ -2974,22 +2887,6 @@
       };
     }
 
-    // Timeline Controls
-    el.btnTlLive.onclick = () => {
-      state.isTimelinePaused = false;
-      el.btnTlLive.classList.add("is-active");
-      el.btnTlPause.classList.remove("is-active");
-    };
-    el.btnTlPause.onclick = () => {
-      state.isTimelinePaused = true;
-      el.btnTlPause.classList.add("is-active");
-      el.btnTlLive.classList.remove("is-active");
-    };
-    el.btnTlClear.onclick = () => {
-      state.timelineEvents = [];
-      renderTimeline();
-    };
-
     // Inventory Search Box
     el.dtInvSearchInput.addEventListener("input", (e) => {
       state.searchQuery = e.target.value;
@@ -3033,143 +2930,8 @@
     renderInventoryList();
     deselectHardware();
     deselectConnection();
-    logTimelineEvent("🚀", "4D Digital Twin Started", "Telemetry Online", "NOMINAL");
   }
 
-  // ------------------------------------------------------------------ //
-  // Compact Scenario Dropdown Component Engine
-  // ------------------------------------------------------------------ //
-
-  const BUILTIN_SCENARIOS = [
-    { id: "ALL", name: "ALL HARDWARE", icon: "🌐", meta: "Global / All Modalities" },
-    { id: "earthquake", name: "EARTHQUAKE", icon: "🌋", meta: "Seismic & Structure Collapse" },
-    { id: "flood", name: "FLOOD", icon: "🌊", meta: "Urban Inundation & Rising Waters" },
-    { id: "landslide", name: "LANDSLIDE", icon: "⛰️", meta: "Slope Saturation & Tilt" },
-    { id: "chemical_leak", name: "CHEMICAL GAS", icon: "☣️", meta: "Toxic Vapor & Airborne Plume" },
-    { id: "cyclone", name: "CYCLONE", icon: "🌀", meta: "High Wind & Depression Plunge" },
-    { id: "avalanche", name: "AVALANCHE", icon: "❄️", meta: "Snowpack Mass & Cold Hazard" },
-    { id: "wildfire", name: "WILDFIRE", icon: "🔥", meta: "Thermal Front & Smoke Plume" },
-  ];
-
-  async function initScenarioDropdown() {
-    if (!el.dtScenarioDropdownBtn || !el.dtScenarioPopover) return;
-
-    let scenarios = [...BUILTIN_SCENARIOS];
-    try {
-      const backendRes = await apiGet("/scenarios").catch(() => null);
-      if (backendRes && Array.isArray(backendRes.scenarios)) {
-        backendRes.scenarios.forEach(sc => {
-          const sId = sc.id || sc.scenario_id;
-          if (!scenarios.some(s => s.id === sId)) {
-            scenarios.push({
-              id: sId,
-              name: (sc.name || sId).toUpperCase(),
-              icon: "🗺️",
-              meta: sc.hazard_type ? `${sc.hazard_type.toUpperCase()} · ${sc.victim_count || 0} victims` : "Disaster Scenario"
-            });
-          }
-        });
-      }
-    } catch (e) {
-      // Use built-in scenarios fallback
-    }
-
-    function renderScenarioOptions(filterQuery = "") {
-      if (!el.dtScenarioOptionList) return;
-      el.dtScenarioOptionList.innerHTML = "";
-      const q = filterQuery.trim().toLowerCase();
-      const filtered = scenarios.filter(s => !q || s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q) || s.meta.toLowerCase().includes(q));
-
-      if (!filtered.length) {
-        el.dtScenarioOptionList.innerHTML = '<div style="padding: 12px; font-size: 11px; color: var(--ink-dim, #4d5f80); text-align: center;">No matching scenarios</div>';
-        return;
-      }
-
-      filtered.forEach(sc => {
-        const item = document.createElement("div");
-        item.className = `scenario-option-item ${state.selectedScenario === sc.id ? "is-selected" : ""}`;
-        item.setAttribute("data-scenario", sc.id);
-        item.setAttribute("role", "option");
-        item.tabIndex = 0;
-        item.innerHTML = `
-          <span style="display: flex; align-items: center; gap: 6px;">
-            <span>${sc.icon || "🗺️"}</span>
-            <span>${sc.name}</span>
-          </span>
-          <span class="scenario-opt-meta">${sc.meta || ""}</span>
-        `;
-
-        const selectThis = () => {
-          setScenarioFilter(sc.id);
-          closeDropdown();
-          el.dtScenarioDropdownBtn.focus();
-        };
-
-        item.onclick = selectThis;
-        item.onkeydown = (e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            selectThis();
-          }
-        };
-
-        el.dtScenarioOptionList.appendChild(item);
-      });
-    }
-
-    function openDropdown() {
-      el.dtScenarioPopover.hidden = false;
-      el.dtScenarioDropdownBtn.setAttribute("aria-expanded", "true");
-      el.dtScenarioDropdownBtn.classList.add("is-active");
-      if (el.dtScenarioSearchInput) {
-        el.dtScenarioSearchInput.value = "";
-        renderScenarioOptions("");
-        setTimeout(() => el.dtScenarioSearchInput.focus(), 50);
-      }
-    }
-
-    function closeDropdown() {
-      el.dtScenarioPopover.hidden = true;
-      el.dtScenarioDropdownBtn.setAttribute("aria-expanded", "false");
-      el.dtScenarioDropdownBtn.classList.remove("is-active");
-    }
-
-    el.dtScenarioDropdownBtn.onclick = (e) => {
-      e.stopPropagation();
-      if (el.dtScenarioPopover.hidden) openDropdown();
-      else closeDropdown();
-    };
-
-    if (el.dtScenarioSearchInput) {
-      el.dtScenarioSearchInput.addEventListener("input", (e) => {
-        renderScenarioOptions(e.target.value);
-      });
-      el.dtScenarioSearchInput.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-          closeDropdown();
-          el.dtScenarioDropdownBtn.focus();
-        } else if (e.key === "ArrowDown") {
-          const firstOpt = el.dtScenarioOptionList.querySelector(".scenario-option-item");
-          if (firstOpt) firstOpt.focus();
-        }
-      });
-    }
-
-    document.addEventListener("click", (e) => {
-      if (el.dtScenarioSelectorWrap && !el.dtScenarioSelectorWrap.contains(e.target)) {
-        closeDropdown();
-      }
-    });
-
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !el.dtScenarioPopover.hidden) {
-        closeDropdown();
-        el.dtScenarioDropdownBtn.focus();
-      }
-    });
-
-    renderScenarioOptions();
-  }
 
   // ------------------------------------------------------------------ //
   // Initialization Entry Point

@@ -180,7 +180,22 @@ button{ font-family: inherit; }
 .topbar-search::placeholder{ color: var(--ink-faint); }
 .topbar-search:disabled{ cursor: not-allowed; }
 
-.topbar-bell{ position: relative; font-size: 18px; cursor: pointer; line-height: 1; }
+.topbar-bell{
+  position: relative;
+  font-size: 18px;
+  cursor: pointer;
+  line-height: 1;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.topbar-bell:hover{
+  transform: scale(1.15);
+  opacity: 0.9;
+}
 .topbar-bell-dot{
   position: absolute; top: -2px; right: -2px;
   width: 8px; height: 8px; border-radius: 50%;
@@ -2721,8 +2736,201 @@ button{ font-family: inherit; }
 /* Step 21: Commander console — dual-layer live map                    */
 /* ------------------------------------------------------------------ */
 
-.commander-layout{ display: grid; grid-template-columns: 2fr 1fr; gap: 16px; padding: 20px; }
-.commander-map-panel{ position: relative; display: flex; flex-direction: column; }
+.commander-console {
+  min-height: 100vh;
+  height: auto;
+  overflow-y: visible;
+  padding-bottom: 48px;
+}
+
+.commander-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1.15fr);
+  gap: 16px;
+  padding: 0 0 24px 0;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+}
+
+.commander-map-panel {
+  grid-column: 1 / 2;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+}
+
+.commander-side-panel {
+  grid-column: 2 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: auto;
+  min-height: 0;
+}
+
+/* Full-width Intelligence Panels spanning across columns */
+.commander-pressure-panel,
+.commander-subsurface-panel,
+.commander-landslide-panel,
+.commander-camera-panel,
+.commander-rainfall-panel,
+.commander-assign-form-panel,
+.commander-suggest-panel {
+  grid-column: 1 / -1 !important;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+}
+
+/* Commander Panels Styling — Unified White & Light-Blue Dashboard Theme */
+.commander-subsurface-panel,
+.commander-landslide-panel,
+.commander-camera-panel,
+.commander-rainfall-panel,
+.commander-pressure-panel,
+.commander-assign-form-panel,
+.commander-suggest-panel {
+  background: var(--bg-panel, #ffffff) !important;
+  border: 1px solid var(--border, #d3e1f5) !important;
+  border-radius: var(--radius-card, 12px) !important;
+  padding: 16px 18px !important;
+  box-shadow: var(--shadow-card) !important;
+  color: var(--ink, #0f2547) !important;
+}
+
+.commander-subsurface-panel .panel-head {
+  border-bottom: 1px solid var(--border-soft, #e2ecfa) !important;
+  padding-bottom: 10px !important;
+}
+
+.commander-subsurface-panel .panel-head h2 {
+  color: var(--ink, #0f2547) !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+}
+
+/* Simulation Controls Row in Subsurface Radar */
+.commander-subsurface-panel label {
+  color: var(--ink-dim, #4d5f80) !important;
+  font-weight: 700 !important;
+}
+
+.commander-subsurface-panel select {
+  background: var(--bg-panel-raised, #f3f7fd) !important;
+  border: 1px solid var(--border, #d3e1f5) !important;
+  color: var(--ink, #0f2547) !important;
+  border-radius: 6px !important;
+}
+
+.commander-subsurface-panel select option {
+  background: #ffffff !important;
+  color: #0f2547 !important;
+}
+
+.commander-subsurface-panel input[type="range"] {
+  background: #e2ecfa !important;
+}
+
+/* Strata bar divider */
+.commander-subsurface-panel [id="subSoilStatusTag"] {
+  color: var(--accent-ice, #2563eb) !important;
+}
+
+.commander-subsurface-panel #subLayerStrataBar {
+  border: 1px solid var(--border, #d3e1f5) !important;
+  border-radius: 6px !important;
+}
+
+/* Radar Instrumentation Containers (Radargram, Depth Gauge, Vitals Cards) */
+.commander-subsurface-panel > div > div[style*="background: rgba(15, 23, 42"],
+.commander-subsurface-panel .subsurface-card,
+.commander-subsurface-panel div[style*="background: rgba(15, 23, 42, 0.75)"] {
+  background: var(--bg-panel-raised, #f3f7fd) !important;
+  border: 1px solid var(--border, #d3e1f5) !important;
+  border-radius: 10px !important;
+  padding: 12px !important;
+  box-shadow: 0 1px 3px rgba(15, 37, 71, 0.04) !important;
+}
+
+.commander-subsurface-panel span[style*="color: #38bdf8"] {
+  color: var(--accent-ice, #2563eb) !important;
+}
+
+.commander-subsurface-panel span[style*="color: #94a3b8"],
+.commander-subsurface-panel div[style*="color: #94a3b8"] {
+  color: var(--ink-dim, #4d5f80) !important;
+}
+
+/* Metric Sub-Cards inside Right Telemetry Panel */
+.commander-subsurface-panel div[style*="background: #0f172a"] {
+  background: #ffffff !important;
+  border: 1px solid var(--border, #d3e1f5) !important;
+  border-radius: 6px !important;
+  box-shadow: 0 1px 2px rgba(15, 37, 71, 0.03) !important;
+}
+
+.commander-subsurface-panel #subEstDepth {
+  color: #2563eb !important;
+}
+
+.commander-subsurface-panel #subDepthUncert {
+  color: var(--ink-faint, #8998b8) !important;
+}
+
+.commander-subsurface-panel #subTrueDepth {
+  color: #d97706 !important;
+}
+
+.commander-subsurface-panel #subRespRate {
+  color: #16a34a !important;
+}
+
+.commander-subsurface-panel #subHeartRate {
+  color: #e11d48 !important;
+}
+
+.commander-subsurface-panel #subDepthGaugeText {
+  color: #d97706 !important;
+}
+
+/* Radar and Gauge Canvas High-Fidelity Signal Styling */
+.commander-subsurface-panel canvas {
+  background: #090e17 !important;
+  border: 1px solid var(--border, #d3e1f5) !important;
+  border-radius: 6px !important;
+}
+
+.landslide-widget-grid,
+.camera-widget-grid,
+.rainfall-widget-grid,
+.pressure-widget-grid {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)) !important;
+  gap: 14px !important;
+  margin-top: 12px;
+  align-items: stretch;
+  height: auto;
+  min-height: 0;
+}
+
+@media (max-width: 1100px) {
+  .commander-layout {
+    grid-template-columns: 1fr;
+  }
+  .commander-map-panel,
+  .commander-side-panel {
+    grid-column: 1 / -1;
+  }
+  .landslide-widget-grid,
+  .camera-widget-grid,
+  .rainfall-widget-grid,
+  .pressure-widget-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
 
 .cmd-map-wrap {
   position: relative;
@@ -9029,5 +9237,959 @@ body.modal-open {
   white-space: nowrap;
 }
 
+/* ==========================================================================
+   OPERATIONAL AI DECISION CENTER & EXPLAINABLE INTELLIGENCE STYLING
+   Distinct visual theme for AI formulas, mathematical models & decision flow.
+   ========================================================================== */
+
+.logic-console {
+  background: var(--bg-base, #f1f5f9);
+}
+
+/* Topbar site tag subtitle */
+.site-tag-subtitle {
+  font-size: 11.5px;
+  color: var(--ink-dim, #64748b);
+  font-weight: 500;
+}
+
+/* AI Header Controls */
+.ai-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  margin-right: 14px;
+}
+
+.ai-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+  border: 1px solid rgba(37, 99, 235, 0.3);
+}
+
+.ai-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2563eb;
+  animation: aiLiveDotPulse 1.8s infinite ease-in-out;
+}
+
+@keyframes aiLiveDotPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(1.3); }
+}
+
+.ai-clock-badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--bg-panel-raised, #ffffff);
+  border: 1px solid var(--border, #d3e1f5);
+  color: var(--ink, #0f2547);
+}
+
+.ai-engine-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(22, 163, 74, 0.12);
+  color: #16a34a;
+  border: 1px solid rgba(22, 163, 74, 0.3);
+}
+
+/* 1. VISUAL 5-STAGE PIPELINE BANNER */
+.ai-pipeline-box {
+  background: var(--bg-panel, #ffffff);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  box-shadow: 0 1px 3px rgba(15, 37, 71, 0.04);
+}
+
+.ai-pipeline-flow {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  position: relative;
+  margin-top: 10px;
+}
+
+.ai-pipe-step {
+  background: var(--bg-panel-raised, #f8fafc);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  position: relative;
+  transition: all 0.2s ease;
+}
+
+.ai-pipe-step.is-active {
+  border-color: rgba(37, 99, 235, 0.4);
+  background: linear-gradient(180deg, #ffffff 0%, rgba(239, 246, 255, 0.6) 100%);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.06);
+}
+
+.ai-pipe-step:not(:last-child)::after {
+  content: "→";
+  position: absolute;
+  right: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  font-weight: 800;
+  color: #94a3b8;
+  z-index: 2;
+}
+
+.ai-pipe-step-num {
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #2563eb;
+}
+
+.ai-pipe-step-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f2547;
+}
+
+.ai-pipe-step-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  margin-top: 2px;
+}
+
+/* 2. HERO LEVEL 1 CARDS */
+.ai-hero-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ai-hero-card {
+  background: var(--bg-panel, #ffffff);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 10px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(15, 37, 71, 0.04);
+}
+
+.ai-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.ai-hero-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ai-hero-status-pill, .ai-hero-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  letter-spacing: 0.04em;
+}
+
+.ai-hero-val {
+  font-size: 24px;
+  font-weight: 800;
+  color: #0f2547;
+  line-height: 1.15;
+}
+
+.ai-hero-sub {
+  font-size: 11.5px;
+  color: #64748b;
+  margin-top: 4px;
+}
+
+/* 3. WHY BANNER */
+.ai-why-banner {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.08) 0%, rgba(14, 165, 233, 0.05) 100%);
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ai-why-tag {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  background: #2563eb;
+  color: #ffffff;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.ai-why-sentence {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #0f2547;
+  font-weight: 500;
+}
+
+/* 4. TWO-COLUMN LAYOUT */
+.ai-center-layout {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.ai-left-col, .ai-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Sections & Boxes */
+.ai-calc-box, .ai-evidence-section, .ai-fusion-box, .ai-explain-box, .ai-op-card, .ai-earthquake-box {
+  background: var(--bg-panel, #ffffff);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 10px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(15, 37, 71, 0.04);
+}
+
+.ai-sec-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.ai-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f2547;
+}
+
+.ai-sec-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.15);
+  color: #475569;
+}
+
+/* LIVE CALCULATION WORKBENCH TABLE */
+.ai-calc-table-wrap {
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+
+.ai-calc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.ai-calc-table th {
+  background: var(--bg-panel-raised, #f8fafc);
+  color: #475569;
+  font-weight: 700;
+  padding: 6px 8px;
+  border-bottom: 1px solid #d3e1f5;
+  font-size: 10.5px;
+  text-transform: uppercase;
+}
+
+.ai-calc-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.ai-calc-table td:first-child {
+  font-family: 'Space Grotesk', sans-serif;
+  font-weight: 600;
+  color: #0f2547;
+}
+
+.ai-calc-arithmetic-bar {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #0f2547;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-calc-formula-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ai-calc-formula-line strong {
+  color: #2563eb;
+}
+
+/* FORMULA REFERENCE CARDS */
+.ai-formula-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.ai-formula-card {
+  background: #f8fafc;
+  border: 1px solid #d3e1f5;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-formula-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0f2547;
+}
+
+.ai-formula-math {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: #2563eb;
+  background: #ffffff;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+  margin: 4px 0;
+  overflow-x: auto;
+}
+
+.ai-formula-desc {
+  font-size: 10.5px;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+/* EARTHQUAKE & GEOTECHNICAL INTELLIGENCE SECTION */
+.ai-eq-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.ai-eq-card {
+  background: #f8fafc;
+  border: 1px solid #d3e1f5;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.ai-eq-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.ai-eq-val {
+  font-size: 16px;
+  font-weight: 800;
+  color: #0f2547;
+  font-family: 'JetBrains Mono', monospace;
+  margin: 2px 0;
+}
+
+.ai-eq-status {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+/* EXPLAINABLE DECISION BULLETS */
+.ai-bullet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-bullet-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #0f2547;
+}
+
+.ai-bullet-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(22, 163, 74, 0.15);
+  color: #16a34a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ai-conflict-warning {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: rgba(234, 88, 12, 0.1);
+  border: 1px solid rgba(234, 88, 12, 0.3);
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: #ea580c;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* EVIDENCE GRIDS */
+.ai-evidence-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 10px 0 6px 0;
+}
+
+.ai-evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.ai-evidence-card {
+  background: #f8fafc;
+  border: 1px solid #d3e1f5;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.ai-evidence-card.is-primary {
+  border-left: 3px solid #2563eb;
+}
+
+.ai-evidence-card.is-supporting {
+  border-left: 3px solid #0d9488;
+}
+
+.ai-evidence-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.ai-evidence-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f2547;
+}
+
+.ai-evidence-val-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.ai-evidence-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f2547;
+}
+
+.ai-evidence-trend {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.trend-nominal { background: rgba(34, 197, 94, 0.12); color: #16a34a; }
+.trend-rising { background: rgba(37, 99, 235, 0.12); color: #2563eb; }
+.trend-abnormal { background: rgba(234, 88, 12, 0.12); color: #ea580c; }
+.trend-increasing { background: rgba(225, 29, 72, 0.12); color: #e11d48; }
+
+.ai-evidence-sub {
+  font-size: 9.5px;
+  color: #64748b;
+  margin-top: 4px;
+}
+
+/* FUSION SVG CONTAINER */
+.ai-fusion-svg-container {
+  width: 100%;
+  height: 170px;
+  background: #f8fafc;
+  border: 1px solid #d3e1f5;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.fusion-line-primary {
+  stroke: #2563eb;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+  animation: fusionDash 1.2s linear infinite;
+}
+
+.fusion-line-supporting {
+  stroke: #0d9488;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+  animation: fusionDash 1.8s linear infinite;
+}
+
+@keyframes fusionDash {
+  to { stroke-dashoffset: -14; }
+}
+
+/* SUMMARY METRICS GRID */
+.ai-summary-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ai-metric-cell {
+  background: #f8fafc;
+  border: 1px solid #d3e1f5;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.ai-metric-cell-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.ai-metric-cell-val {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f2547;
+  font-family: 'JetBrains Mono', monospace;
+  margin-top: 2px;
+}
+
+/* ALERT CARD */
+.ai-alert-card.has-alert {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: linear-gradient(180deg, #ffffff 0%, rgba(254, 242, 242, 0.5) 100%);
+}
+
+.ai-alert-badge.badge-critical {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.ai-alert-badge.badge-nominal {
+  background: rgba(34, 197, 94, 0.15);
+  color: #16a34a;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.ai-alert-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f2547;
+  margin: 6px 0;
+}
+
+.ai-alert-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  font-size: 10.5px;
+  color: #475569;
+  background: #f8fafc;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+}
+
+/* ACTION & TIMELINE */
+.ai-action-list, .ai-timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-action-item {
+  font-size: 11.5px;
+  color: #0f2547;
+  line-height: 1.35;
+  display: flex;
+  gap: 6px;
+}
+
+.ai-action-item span:first-child {
+  color: #2563eb;
+  font-weight: 800;
+}
+
+.ai-timeline-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.ai-timeline-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: #64748b;
+  font-size: 10px;
+}
+
+.ai-timeline-desc {
+  color: #0f2547;
+}
+
+/* TECHNICAL DRAWER (Preserved Steps 0-9) */
+.ai-tech-drawer-wrap {
+  margin-top: 14px;
+}
+
+.ai-tech-toggle-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: var(--bg-panel, #ffffff);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f2547;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.ai-tech-toggle-btn:hover {
+  background: #f8fafc;
+}
+
+.ai-tech-toggle-btn.is-open .ai-tech-toggle-icon {
+  transform: rotate(180deg);
+}
+
+.ai-tech-toggle-icon {
+  transition: transform 0.2s ease;
+}
+
+.ai-tech-container {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 
 
+/* 1. VISUAL 5-STAGE PIPELINE BANNER */
+.ai-pipeline-box {
+  background: var(--bg-panel, #ffffff);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 14px;
+  box-shadow: 0 2px 8px rgba(15, 37, 71, 0.04);
+}
+
+.ai-pipeline-flow {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  position: relative;
+  margin-top: 10px;
+}
+
+@media (max-width: 1024px) {
+  .ai-pipeline-flow {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ai-pipe-step {
+  background: var(--bg-panel-raised, #f8fafc);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: relative;
+  transition: all 0.2s ease;
+}
+
+.ai-pipe-step.is-active {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: linear-gradient(180deg, #ffffff 0%, rgba(239, 246, 255, 0.7) 100%);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+
+.ai-pipe-step:not(:last-child)::after {
+  content: '→';
+  position: absolute;
+  right: -9px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  font-weight: 800;
+  color: #94a3b8;
+  z-index: 2;
+}
+
+@media (max-width: 1024px) {
+  .ai-pipe-step:not(:last-child)::after {
+    display: none;
+  }
+}
+
+.ai-pipe-step-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ai-pipe-step-num {
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #2563eb;
+}
+
+.ai-pipe-step-icon {
+  font-size: 13px;
+}
+
+.ai-pipe-step-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0f2547;
+  letter-spacing: -0.01em;
+}
+
+.ai-pipe-step-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #2563eb;
+  margin-top: 1px;
+}
+
+.ai-pipe-step-sub {
+  font-size: 10px;
+  color: #64748b;
+  line-height: 1.3;
+}
+
+/* CALCULATION SUMMARY STAT BAR */
+.ai-calc-summary-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+  background: var(--bg-panel-raised, #f8fafc);
+  border: 1px solid var(--border, #d3e1f5);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.ai-calc-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-calc-stat-item.highlight {
+  background: rgba(37, 99, 235, 0.06);
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(37, 99, 235, 0.15);
+}
+
+.ai-calc-stat-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.ai-calc-stat-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+/* PROGRESS BARS IN CALCULATION */
+.ai-calc-progress-wrap {
+  width: 100%;
+  height: 5px;
+  background: #e2e8f0;
+  border-radius: 9999px;
+  overflow: hidden;
+  margin-top: 3px;
+}
+
+.ai-calc-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #3b82f6, #2563eb);
+  transition: width 0.3s ease;
+}
+
+/* EXPANDABLE FORMULA ACCORDION */
+.ai-formula-card summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ai-formula-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-formula-expand-icon {
+  font-size: 12px;
+  color: #64748b;
+  transition: transform 0.2s ease;
+}
+
+.ai-formula-card[open] .ai-formula-expand-icon {
+  transform: rotate(180deg);
+}
+
+/* EARTHQUAKE BEFORE / AFTER IMPACT BAR */
+.ai-eq-impact-bar {
+  margin-top: 12px;
+  background: var(--bg-panel-raised, #f8fafc);
+  border: 1px solid var(--border, #d3e1f5);
+  border-left: 3px solid #f97316;
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+
+.ai-eq-impact-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f2547;
+  margin-bottom: 6px;
+}
+
+.ai-eq-impact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.ai-eq-impact-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-eq-impact-cell-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.ai-eq-impact-cell-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0f2547;
+}
+
+.ai-eq-impact-cell-val.boosted {
+  color: #ea580c;
+}
+
+.ai-eq-impact-cell-val.delta {
+  color: #16a34a;
+}
+
+/* ==========================================================================
+   COMMANDER — Subsurface UWB Bioradar Light Theme Overhaul
+   ========================================================================== */
+.commander-subsurface-panel {
+  background: var(--bg-panel, #ffffff) !important;
+  border: 1px solid var(--border, #d3e1f5) !important;
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(15, 37, 71, 0.06)) !important;
+  color: var(--ink, #0f2547) !important;
+}
+
+.commander-subsurface-panel .panel-head h2 {
+  color: #2563eb !important;
+}
+
+.commander-subsurface-panel select,
+.commander-subsurface-panel input[type="range"] {
+  background: #ffffff !important;
+  color: var(--ink, #0f2547) !important;
+  border-color: var(--border, #d3e1f5) !important;
+}
+
+.commander-subsurface-panel canvas {
+  background: #ffffff !important;
+  border: 1px solid var(--border, #d3e1f5) !important;
+  box-shadow: inset 0 0 4px rgba(15, 37, 71, 0.02) !important;
+}

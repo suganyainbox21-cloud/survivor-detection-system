@@ -22,7 +22,7 @@
     rgb_camera:           { name: "Sony IMX708 Camera Module",  tech: "Visible Spectrum Optical",   role: "Visual classification & bounding box", icon: "📷", port: "MIPI CSI-2 (CAM0)",    power: "3.3V DC" },
     imu_tilt:             { name: "InvenSense MPU-6050 Tilt",   tech: "MEMS Inclinometer",          role: "Structural shift & angular tilt",      icon: "📐", port: "I2C (0x68)",          power: "3.3V DC" },
     imu_vibration:        { name: "InvenSense MPU-6050 Vib",    tech: "Piezo Accelerometer",        role: "Ground shock & seismic vibration",     icon: "📳", port: "I2C (0x69)",          power: "3.3V DC" },
-    water_level:          { name: "316L Hydrostatic Probe",     tech: "Submersible Pressure Probe", role: "Flood water depth & submersion",       icon: "💧", port: "4-20mA / ADC CH1",    power: "12.0V DC" },
+    water_level:          { name: "Radar/Ultrasonic Water Level & Pressure", tech: "Non-Contact Ranging & Hydrostatic", role: "Flood water depth & non-contact pressure", icon: "💧", port: "UART / ADC CH1",    power: "5.0V DC" },
     water_flow:           { name: "ADCP Doppler Flow Velocity", tech: "Acoustic Doppler Sensor",    role: "Flood current speed & hydraulic force",icon: "🌊", port: "RS-485 Modbus / CH2",   power: "12.0V DC" },
     gas_concentration:    { name: "MQ-135 / BME680 Gas",        tech: "Multi-Gas MOX / PID",        role: "Toxic gas concentration (PPM)",        icon: "☣️", port: "Analog ADC CH3",      power: "5.0V DC" },
     smoke_density:        { name: "PMS5003 Laser Smoke Chamber",tech: "Laser Optical Scattering",   role: "Particulate obscuration density",      icon: "🌫️", port: "UART / SMOKE_RX",     power: "5.0V DC" },
@@ -253,7 +253,7 @@
       state.profile = await apiGet("/scenario/sensor-profile").catch(() => null);
 
       // Fetch dedicated subsystem stations in parallel
-      const [slope, cam, thm, rain, baro, gas, temp, humid, gps, gpsHealth] = await Promise.all([
+      const [slope, cam, thm, rain, baro, gas, temp, humid, gps, gpsHealth, flood, evac] = await Promise.all([
         apiGet("/hazards/landslide/nodes").catch(() => null),
         apiGet("/sensors/cameras").catch(() => null),
         apiGet("/sensors/thermal").catch(() => null),
@@ -264,6 +264,8 @@
         apiGet("/sensors/humidity/current").catch(() => null),
         apiGet("/sensors/gps/current").catch(() => null),
         apiGet("/sensors/gps/health").catch(() => null),
+        apiGet("/flood-intelligence/current").catch(() => null),
+        apiGet("/evacuation/recommendations").catch(() => null),
       ]);
 
       state.cachedTelemetries = {
@@ -277,6 +279,8 @@
         humidity: humid,
         gps: gps,
         gpsHealth: gpsHealth,
+        flood: flood,
+        evac: evac,
       };
 
       if (state.selectedVictimId) {
@@ -297,6 +301,7 @@
       renderVictimTabs();
       renderSensorGridOrTable();
       renderVisualIntelligence();
+      renderFloodIntelligence();
       renderPipeline();
       renderDispatchStrip();
 
@@ -511,9 +516,31 @@
         isAlert = true;
         alertMsg = `⚠️ Cardiac Anomaly (${val.toFixed(0)} bpm)`;
       }
-    } else if (sensorKey === "water_level" && val > 60.0) {
-      isAlert = true;
-      alertMsg = `🌊 Flood Submersion (${val.toFixed(1)} cm)`;
+    } else if (sensorKey === "water_level") {
+      if (cache.waterLevel && cache.waterLevel.water_level) {
+        const w = cache.waterLevel.water_level;
+        val = w.water_level_cm != null ? w.water_level_cm : val;
+        trend = w.trend || trend;
+        rateOfChange = w.rate_of_change != null ? w.rate_of_change : rateOfChange;
+        confidence = w.confidence != null ? w.confidence : confidence;
+        status = w.status || status;
+      }
+      if (val > 60.0) {
+        isAlert = true;
+        alertMsg = `🌊 Flood Submersion (${val.toFixed(1)} cm)`;
+      }
+      const wObj = (cache.waterLevel && cache.waterLevel.water_level) || {};
+      const depthM = wObj.water_depth_m != null ? Number(wObj.water_depth_m) : (val / 100.0);
+      const pressKpa = wObj.estimated_pressure_kpa != null ? Number(wObj.estimated_pressure_kpa) : (depthM * 9.80665);
+      extraData = {
+        water_depth_m: depthM.toFixed(2),
+        estimated_pressure_kpa: pressKpa.toFixed(3),
+        measured_surface_distance_m: wObj.measured_surface_distance_m != null ? Number(wObj.measured_surface_distance_m).toFixed(2) : (5.0 - depthM).toFixed(2),
+        sensor_type: wObj.sensor_type || "ultrasonic",
+        reading_quality: wObj.reading_quality || (status === "OFFLINE" ? "UNAVAILABLE" : "EXCELLENT"),
+        reading_timestamp: wObj.reading_timestamp || wObj.timestamp || new Date().toISOString(),
+        pressure_source: wObj.pressure_source || "non_contact_sensor_estimation",
+      };
     } else if (sensorKey === "imu_vibration" && val > 0.40) {
       isAlert = true;
       alertMsg = `📳 Seismic Shock (${val.toFixed(2)} g)`;
@@ -756,6 +783,13 @@
             <div class="hw-progress-fill" style="width: ${pct}%;"></div>
           </div>
 
+          ${s.key === "water_level" ? `
+          <div style="margin: 6px 0; padding: 4px 8px; border-radius: 4px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); font-size: 11px; display: flex; justify-content: space-between; align-items: center;">
+            <span style="color: var(--ink-dim); font-size: 10px;">📡 Non-Contact Pressure:</span>
+            <strong style="color: #38bdf8; font-family: var(--font-mono);">${s.extraData && s.extraData.estimated_pressure_kpa ? s.extraData.estimated_pressure_kpa : ((s.value / 100) * 9.80665).toFixed(2)} kPa</strong>
+          </div>
+          ` : ''}
+
           <div class="hw-card-footer">
             <span class="hw-status-indicator">
               <span class="hw-dot ${dotClass}"></span>
@@ -876,6 +910,56 @@
         if (el.thermalSignatures) el.thermalSignatures.textContent = `${t.heat_signature_count || 1} Detected`;
         if (el.thermalHotspot) el.thermalHotspot.textContent = t.fire_hotspot ? "FIRE DETECTED" : "None";
       }
+    }
+  }
+
+  function renderFloodIntelligence() {
+    const cache = state.cachedTelemetries || {};
+    const flood = cache.flood || {};
+    const ca = flood.current_assessment || {};
+
+    const distEl = document.getElementById("hwFloodDist");
+    const depthEl = document.getElementById("hwFloodDepth");
+    const pressEl = document.getElementById("hwFloodPressure");
+    const riseEl = document.getElementById("hwFloodRiseRate");
+    const timeEl = document.getElementById("hwFloodTimeToInund");
+    const sapEl = document.getElementById("hwFloodAssemblyPoint");
+    const statusTextEl = document.getElementById("hwFloodStatusText");
+    const statusDotEl = document.getElementById("hwFloodDot");
+    const sourceBadgeEl = document.getElementById("hwFloodSourceBadge");
+
+    if (distEl) distEl.textContent = `${(ca.measured_distance_m != null ? ca.measured_distance_m : 4.80).toFixed(2)} m`;
+    if (depthEl) depthEl.textContent = `${(ca.water_depth_m != null ? ca.water_depth_m : 1.20).toFixed(2)} m`;
+    if (pressEl) pressEl.textContent = `${(ca.hydrostatic_pressure_kpa != null ? ca.hydrostatic_pressure_kpa : 11.77).toFixed(2)} kPa`;
+    if (riseEl) {
+      const riseMpm = ca.rise_rate_mps != null ? ca.rise_rate_mps * 60.0 : 0.12;
+      riseEl.textContent = `${riseMpm >= 0 ? '+' : ''}${riseMpm.toFixed(2)} m/min`;
+    }
+    if (timeEl) {
+      if (ca.time_to_inundation_minutes != null) {
+        timeEl.textContent = `${ca.time_to_inundation_minutes.toFixed(1)} min`;
+        timeEl.style.color = ca.time_to_inundation_minutes <= 10.0 ? "#e0311f" : "#ea580c";
+      } else {
+        timeEl.textContent = "Nominal (>60 min)";
+        timeEl.style.color = "#16a34a";
+      }
+    }
+    if (sapEl && cache.evac && cache.evac.recommendations && cache.evac.recommendations.length > 0) {
+      const rec = cache.evac.recommendations[0];
+      sapEl.textContent = rec.recommended_assembly_point ? rec.recommended_assembly_point.name : "Melamchi Upper Ridge";
+    }
+    if (statusTextEl) {
+      statusTextEl.textContent = ca.risk_level || "MONITORING";
+      if (statusDotEl) {
+        statusDotEl.className = `hw-dot ${ca.risk_level === 'CRITICAL' ? 'is-critical' : (ca.risk_level === 'WARNING' ? 'is-warning' : 'is-online')}`;
+      }
+    }
+    if (sourceBadgeEl) {
+      const isSim = ca.mode === "SIMULATION_DATA" || (ca.is_live_sensor === false);
+      sourceBadgeEl.textContent = isSim ? "SIMULATION DATA" : "REAL SENSOR DATA";
+      sourceBadgeEl.style.background = isSim ? "rgba(2, 132, 199, 0.15)" : "rgba(16, 185, 129, 0.15)";
+      sourceBadgeEl.style.color = isSim ? "#0284c7" : "#10b981";
+      sourceBadgeEl.style.borderColor = isSim ? "rgba(2, 132, 199, 0.3)" : "rgba(16, 185, 129, 0.3)";
     }
   }
 

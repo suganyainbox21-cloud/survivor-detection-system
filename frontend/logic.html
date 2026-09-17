@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RIDGEWATCH — AI Decision Center &amp; Explainable Intelligence</title>
+<title>RIDGEWATCH — Operational AI Decision Center &amp; Explainable Intelligence</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -29,6 +29,7 @@
       <a href="logic.html" class="sidebar-link is-active">🧠 <span>Logic</span></a>
       <a href="testing.html" class="sidebar-link">📊 <span>Testing</span></a>
       <a href="commander.html" class="sidebar-link">🎖️ <span>Commander</span></a>
+      <a href="doppler.html" class="sidebar-link">💓 <span>Doppler HR</span></a>
       <a href="watch.html" class="sidebar-link">⌚ <span>Watch</span></a>
       <a href="alerts.html" class="sidebar-link">🚨 <span>Alerts</span></a>
       <a href="notification.html" class="sidebar-link">🔔 <span>Notification</span></a>
@@ -49,12 +50,12 @@
   <div class="main-content logic-console">
 
     <!-- ============================================================ -->
-    <!-- 1. TOPBAR & AI CONTROL HEADER                                 -->
+    <!-- 1. TOPBAR & OPERATIONAL AI DECISION CENTER HEADER            -->
     <!-- ============================================================ -->
     <header class="topbar">
       <div class="site-tag">
-        <span class="site-tag-label">LOGIC / AI INTELLIGENCE</span>
-        <span class="site-tag-value">Operational Decision Center &amp; Multi-Modal Sensor Fusion</span>
+        <span class="site-tag-label">OPERATIONAL AI DECISION CENTER</span>
+        <span class="site-tag-value">How RIDGEWATCH converts raw sensor data into explainable rescue decisions</span>
       </div>
 
       <div class="ai-header-controls">
@@ -82,7 +83,7 @@
                 <input type="text" class="scenario-search-input" id="logicScenarioSearchInput" placeholder="Search scenario…" autocomplete="off">
               </div>
               <div class="scenario-option-list" id="logicScenarioOptionList" role="listbox" tabindex="-1">
-                <!-- Dynamically populated from backend with built-in fallbacks -->
+                <!-- Dynamically populated from backend -->
               </div>
             </div>
           </div>
@@ -94,8 +95,7 @@
       </div>
 
       <div class="topbar-right">
-        <input type="text" class="topbar-search" placeholder="Search…" disabled>
-        <span class="topbar-bell" aria-hidden="true">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></span>
+        <a href="notification.html" class="topbar-bell" title="Notification Center" aria-label="Notification Center">🔔<span class="topbar-bell-dot" id="topbarAlertDot" hidden></span></a>
         <span class="topbar-avatar" title="RidgeWatch Ops">R</span>
       </div>
     </header>
@@ -106,9 +106,9 @@
     <main class="logic-layout" style="padding: 16px 20px;">
 
       <!-- VICTIM NODE SELECTOR TABS -->
-      <section class="panel logic-victim-select" style="margin-bottom: 2px;">
+      <section class="panel logic-victim-select" style="margin-bottom: 12px;">
         <div class="panel-head" style="display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;">
-          <h2 style="font-size: 13.5px; font-weight: 700;">Select Monitored Victim Node</h2>
+          <h2 style="font-size: 13.5px; font-weight: 700;">🎯 Select Monitored Victim Target</h2>
           <span class="panel-head-sub" id="logicStatusSub">— WAITING FOR SCENARIO —</span>
         </div>
         <div id="logicVictimTabs" class="hw-victim-tabs">
@@ -117,7 +117,73 @@
       </section>
 
       <!-- ============================================================ -->
-      <!-- LEVEL 1: HERO SECTION — "WHAT IS HAPPENING NOW?"             -->
+      <!-- 2. VISUAL 5-STAGE DECISION PIPELINE BANNER                   -->
+      <!-- ============================================================ -->
+      <section class="ai-pipeline-box" id="aiPipelineBox">
+        <div class="ai-sec-header" style="margin-bottom: 6px;">
+          <div class="ai-sec-title">
+            <span>⛓️ End-to-End AI Decision Pipeline</span>
+          </div>
+          <span class="ai-sec-badge">Deterministic 5-Stage Transformation</span>
+        </div>
+        <div class="ai-pipeline-flow" id="aiPipelineFlow">
+          <div class="ai-pipe-step is-active" id="pipeStepEvidence">
+            <div class="ai-pipe-step-header">
+              <span class="ai-pipe-step-num">STAGE 1</span>
+              <span class="ai-pipe-step-icon">📡</span>
+            </div>
+            <span class="ai-pipe-step-name">RAW SENSOR INPUTS</span>
+            <span class="ai-pipe-step-val" id="valPipeEvidence">-- Modalities</span>
+            <span class="ai-pipe-step-sub">Telemetry ingestion &amp; vital pulses</span>
+          </div>
+
+          <div class="ai-pipe-step is-active" id="pipeStepConfidence">
+            <div class="ai-pipe-step-header">
+              <span class="ai-pipe-step-num">STAGE 2</span>
+              <span class="ai-pipe-step-icon">⚖️</span>
+            </div>
+            <span class="ai-pipe-step-name">NORMALIZATION &amp; RELIABILITY</span>
+            <span class="ai-pipe-step-val" id="valPipeConfidence">Range 0.00 – 1.00</span>
+            <span class="ai-pipe-step-sub">Noise gating &amp; packet integrity</span>
+          </div>
+
+          <div class="ai-pipe-step is-active" id="pipeStepTriage">
+            <div class="ai-pipe-step-header">
+              <span class="ai-pipe-step-num">STAGE 3</span>
+              <span class="ai-pipe-step-icon">🔀</span>
+            </div>
+            <span class="ai-pipe-step-name">WEIGHTED SENSOR FUSION</span>
+            <span class="ai-pipe-step-val" id="valPipeTriage">Fused Conf: --%</span>
+            <span class="ai-pipe-step-sub">Convex combination Σ (wᵢ · sᵢ)</span>
+          </div>
+
+          <div class="ai-pipe-step is-active" id="pipeStepHazard">
+            <div class="ai-pipe-step-header">
+              <span class="ai-pipe-step-num">STAGE 4</span>
+              <span class="ai-pipe-step-icon">⚠️</span>
+            </div>
+            <span class="ai-pipe-step-name">HAZARD ANALYSIS</span>
+            <span class="ai-pipe-step-val" id="valPipeHazard">Multiplier: --x</span>
+            <span class="ai-pipe-step-sub">Seismic, tilt, flood &amp; burial urgency</span>
+          </div>
+
+          <div class="ai-pipe-step is-active" id="pipeStepPriority">
+            <div class="ai-pipe-step-header">
+              <span class="ai-pipe-step-num">STAGE 5</span>
+              <span class="ai-pipe-step-icon">🎯</span>
+            </div>
+            <span class="ai-pipe-step-name">SPS / TRIAGE DECISION</span>
+            <span class="ai-pipe-step-val" id="valPipePriority">-- SPS · STANDBY</span>
+            <span class="ai-pipe-step-sub">INSARAG medical rescue action</span>
+          </div>
+
+          <!-- Hidden element to maintain full compatibility with existing step IDs -->
+          <div id="pipeStepSps" style="display: none;"><span id="valPipeSps">--</span></div>
+        </div>
+      </section>
+
+      <!-- ============================================================ -->
+      <!-- 3. HERO LEVEL 1 CARDS: SCENARIO, COMPOSITE RISK, CONFIDENCE   -->
       <!-- ============================================================ -->
       <section class="ai-hero-grid" id="aiHeroSection">
         
@@ -130,17 +196,17 @@
           <div class="ai-hero-val-wrap">
             <div class="ai-hero-val" id="aiHeroScenarioName">STANDBY</div>
           </div>
-          <div class="ai-hero-sub" id="aiHeroSiteLabel">Awaiting scenario initialization or sensor telemetry stream.</div>
+          <div class="ai-hero-sub" id="aiHeroSiteLabel">Waiting for live scenario telemetry…</div>
         </div>
 
         <!-- Hero Card 2: Composite Hazard Risk -->
         <div class="ai-hero-card hero-risk" id="aiHeroRiskCard">
           <div class="ai-hero-top">
             <span class="ai-hero-label">⚠️ Composite Hazard Risk</span>
-            <span class="ai-hero-badge" id="aiHeroRiskLevel" style="background: rgba(16,185,129,0.15); color: #059669;">NORMAL</span>
+            <span class="ai-hero-badge" id="aiHeroRiskLevel" style="background: rgba(148,163,184,0.15); color: #64748b;">STANDBY</span>
           </div>
           <div class="ai-hero-val-wrap">
-            <div class="ai-hero-val" id="aiHeroRiskScore">0 <span style="font-size: 16px; font-weight: 500; color: var(--ink-dim);">/ 100</span></div>
+            <div class="ai-hero-val" id="aiHeroRiskScore">-- <span style="font-size: 16px; font-weight: 500; color: var(--ink-dim);">/ 100</span></div>
           </div>
           <div class="ai-hero-sub" id="aiHeroRiskTrend">Geotechnical, meteorological &amp; atmospheric threat synthesis.</div>
         </div>
@@ -152,38 +218,219 @@
             <span class="ai-hero-badge" id="aiHeroTriagePill" style="background: rgba(148,163,184,0.15); color: #64748b;">STANDBY</span>
           </div>
           <div class="ai-hero-val-wrap">
-            <div class="ai-hero-val" id="aiHeroConfPct">0.0%</div>
+            <div class="ai-hero-val" id="aiHeroConfPct">--%</div>
           </div>
-          <div class="ai-hero-sub" id="aiHeroSpsScore">SPS: 0.00 · Multi-Sensor Weighted Reliability: 0.00</div>
+          <div class="ai-hero-sub" id="aiHeroSpsScore">SPS: -- · Multi-Sensor Weighted Reliability: --</div>
         </div>
 
       </section>
 
       <!-- ============================================================ -->
-      <!-- LEVEL 2: ONE-SENTENCE AI EXPLANATION ("WHY?")                -->
-      <!-- ============================================================ -->
-      <section class="ai-why-banner" id="aiWhyBanner">
-        <div class="ai-why-tag">🧠 WHY THIS DECISION?</div>
-        <div class="ai-why-sentence" id="aiWhySentence">
-          AI inference standing by. Select an active disaster scenario to inspect live multi-modal fusion evidence and decision rationale.
-        </div>
-      </section>
-
-      <!-- ============================================================ -->
-      <!-- TWO-COLUMN OPERATIONAL DECISION CENTER LAYOUT                -->
+      <!-- 4. TWO-COLUMN OPERATIONAL AI INTELLIGENCE LAYOUT             -->
       <!-- ============================================================ -->
       <div class="ai-center-layout">
 
         <!-- ========================================================== -->
-        <!-- LEFT COLUMN: EVIDENCE, FUSION & REASONING                  -->
+        <!-- LEFT COLUMN: LIVE CALCULATIONS, FORMULAS & FUSION FLOW     -->
         <!-- ========================================================== -->
         <div class="ai-left-col">
 
-          <!-- LEVEL 3: SENSOR EVIDENCE SECTION (Primary vs Supporting) -->
+          <!-- 4A. LIVE CALCULATION WORKBENCH -->
+          <section class="ai-calc-box" id="aiCalcWorkbench">
+            <div class="ai-sec-header">
+              <div class="ai-sec-title">
+                <span>🧮 Live Multi-Modal Calculation Breakdown</span>
+              </div>
+              <span class="ai-sec-badge">Real-Time Arithmetic &amp; Modality Contributions</span>
+            </div>
+
+            <!-- Calculation Summary Stat Bar -->
+            <div class="ai-calc-summary-bar">
+              <div class="ai-calc-stat-item">
+                <span class="ai-calc-stat-label">Weighted Fused Confidence</span>
+                <span class="ai-calc-stat-val" id="aiCalcSumConfidence" style="color: #2563eb;">--%</span>
+              </div>
+              <div class="ai-calc-stat-item">
+                <span class="ai-calc-stat-label">Hazard Multiplier</span>
+                <span class="ai-calc-stat-val" id="aiCalcSumHazard" style="color: #ea580c;">--x</span>
+              </div>
+              <div class="ai-calc-stat-item highlight">
+                <span class="ai-calc-stat-label">Final SPS Score</span>
+                <span class="ai-calc-stat-val" id="aiCalcSumSps" style="color: #059669;">--</span>
+              </div>
+              <div class="ai-calc-stat-item">
+                <span class="ai-calc-stat-label">Composite Risk</span>
+                <span class="ai-calc-stat-val" id="aiCalcSumRisk" style="color: #d97706;">-- / 100</span>
+              </div>
+              <div class="ai-calc-stat-item">
+                <span class="ai-calc-stat-label">Triage Level</span>
+                <span class="ai-calc-stat-val" id="aiCalcSumTriage" style="color: #475569;">STANDBY</span>
+              </div>
+            </div>
+
+            <!-- Live Sensor Weight Contribution Table -->
+            <div class="ai-calc-table-wrap">
+              <table class="ai-calc-table">
+                <thead>
+                  <tr>
+                    <th>Modality</th>
+                    <th>Weight (wᵢ)</th>
+                    <th>Live Signal</th>
+                    <th>Normalized (sᵢ)</th>
+                    <th>Reliability (rᵢ)</th>
+                    <th>Weighted Contribution (wᵢ · sᵢ · rᵢ)</th>
+                  </tr>
+                </thead>
+                <tbody id="aiCalcTableBody">
+                  <tr><td colspan="6" style="text-align: center; color: var(--ink-dim); padding: 14px;">Waiting for live victim telemetry…</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Live Arithmetic Output Bar -->
+            <div class="ai-calc-arithmetic-bar" id="aiCalcArithmeticBar">
+              <div class="ai-calc-formula-line">
+                <span>1. Fused Confidence %:</span>
+                <span id="aiMathConfidenceLine">100 × (Σ wᵢ · sᵢ) × R = <strong>--%</strong></span>
+              </div>
+              <div class="ai-calc-formula-line">
+                <span>2. Hazard Multiplier:</span>
+                <span id="aiMathHazardLine">Base (1.00) + Σ Hazards = <strong>--x</strong></span>
+              </div>
+              <div class="ai-calc-formula-line" style="border-top: 1px dashed #cbd5e1; padding-top: 6px; font-weight: 700;">
+                <span>3. Final Survivor Priority Score (SPS):</span>
+                <span id="aiMathSpsLine">Confidence % × Hazard Multiplier = <strong style="color: #2563eb; font-size: 13.5px;">--</strong></span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4B. EXPANDABLE "HOW IS THIS CALCULATED?" MATHEMATICAL FORMULAS -->
+          <section class="ai-calc-box" id="aiFormulaCardsBox">
+            <div class="ai-sec-header">
+              <div class="ai-sec-title">
+                <span>📐 How is this Calculated? Mathematical Reference</span>
+              </div>
+              <span class="ai-sec-badge">Expandable Formula Logic</span>
+            </div>
+
+            <div class="ai-formula-grid">
+              <!-- Formula 1: Confidence Fusion -->
+              <details class="ai-formula-card" open>
+                <summary class="ai-formula-title">
+                  <span>1. Multi-Sensor Life-Sign Fusion Formula</span>
+                  <span class="ai-formula-expand-icon">▾</span>
+                </summary>
+                <div class="ai-formula-math">Confidence % = 100 × (Σ wᵢ · sᵢ) × Reliability</div>
+                <div class="ai-formula-desc">Convex linear combination of normalized physiological sub-scores (sᵢ ∈ [0.0, 1.0]) weighted by scenario role and scaled by hardware packet reliability.</div>
+              </details>
+
+              <!-- Formula 2: Reliability Adjustment -->
+              <details class="ai-formula-card" open>
+                <summary class="ai-formula-title">
+                  <span>2. Packet Reliability Adjustment</span>
+                  <span class="ai-formula-expand-icon">▾</span>
+                </summary>
+                <div class="ai-formula-math">Reliability R = Valid Packets / Expected Window Packets</div>
+                <div class="ai-formula-desc">Penalizes intermittent or packet-loss prone sensors without discarding valid life signs. R ∈ [0.0, 1.0].</div>
+              </details>
+
+              <!-- Formula 3: Hazard Multiplier -->
+              <details class="ai-formula-card" open>
+                <summary class="ai-formula-title">
+                  <span>3. Situational Hazard Multiplier</span>
+                  <span class="ai-formula-expand-icon">▾</span>
+                </summary>
+                <div class="ai-formula-math">Multiplier = min(2.50x, 1.0 + B_depth + B_sec + B_vib + B_tilt + B_rain + …)</div>
+                <div class="ai-formula-desc">Situational threat scaling incorporating burial depth, seismic tremors, slope shear, and flood urgency. Capped at 2.500x.</div>
+              </details>
+
+              <!-- Formula 4: Composite Hazard Risk -->
+              <details class="ai-formula-card">
+                <summary class="ai-formula-title">
+                  <span>4. Composite Multi-Hazard Risk</span>
+                  <span class="ai-formula-expand-icon">▾</span>
+                </summary>
+                <div class="ai-formula-math">Risk Score = max(Geotechnical, Meteorological, Atmospheric) ∈ [0, 100]</div>
+                <div class="ai-formula-desc">Multi-hazard environmental threat index synthesizing slope shear, seismic PGV, rainfall rate, and toxic gas PPM.</div>
+              </details>
+
+              <!-- Formula 5: Triage Threshold Logic -->
+              <details class="ai-formula-card">
+                <summary class="ai-formula-title">
+                  <span>5. INSARAG / FEMA Medical Triage Boundaries</span>
+                  <span class="ai-formula-expand-icon">▾</span>
+                </summary>
+                <div class="ai-formula-math">HIGH (≥30% or Tap≥15%) · MED (≥15%) · LOW (≥5%) · NVS (&lt;5%)</div>
+                <div class="ai-formula-desc">Strict INSARAG/FEMA SAR triage doctrine. Survivable cases (HIGH &gt; MED &gt; LOW) extracted before recovery (NO_VITAL_SIGNS).</div>
+              </details>
+            </div>
+          </section>
+
+          <!-- 4C. DEDICATED EARTHQUAKE & GEOTECHNICAL INTELLIGENCE -->
+          <section class="ai-earthquake-box" id="aiEarthquakeBox">
+            <div class="ai-sec-header">
+              <div class="ai-sec-title">
+                <span>🌋 Earthquake &amp; Structural Geotechnical Intelligence</span>
+              </div>
+              <span class="ai-sec-badge" id="logicEqScenarioBadge">Seismic &amp; Inclinometer Tracking</span>
+            </div>
+
+            <!-- Primary Seismic Indicators Grid -->
+            <div class="ai-eq-grid">
+              <div class="ai-eq-card">
+                <div class="ai-eq-label">Seismic PGV Vibration</div>
+                <div class="ai-eq-val" id="logicEqVibVal">0.0 mm/s</div>
+                <span class="ai-eq-status trend-nominal" id="logicEqVibStatus">NOMINAL</span>
+              </div>
+              <div class="ai-eq-card">
+                <div class="ai-eq-label">Structural Tilt Angle</div>
+                <div class="ai-eq-val" id="logicEqTiltVal">0.0°</div>
+                <span class="ai-eq-status trend-nominal" id="logicEqTiltStatus">STABLE</span>
+              </div>
+              <div class="ai-eq-card">
+                <div class="ai-eq-label">Seismic Multiplier Share</div>
+                <div class="ai-eq-val" id="logicEqMultiplierShare">+0.000x</div>
+                <span class="ai-eq-status trend-rising">MAX +0.50x</span>
+              </div>
+              <div class="ai-eq-card">
+                <div class="ai-eq-label">Aftershock / Tremor State</div>
+                <div class="ai-eq-val" id="logicEqAftershockStatus" style="font-size: 13px;">NO TREMORS</div>
+                <span class="ai-eq-status trend-nominal" id="logicEqAftershockSub">DECAYED</span>
+              </div>
+              <div class="ai-eq-card">
+                <div class="ai-eq-label">MPU6050 Kit Disturbance</div>
+                <div class="ai-eq-val" id="logicEqKitStatus" style="font-size: 13px;">QUIESCENT</div>
+                <span class="ai-eq-status trend-nominal" id="logicEqKitSub">NO JITTER</span>
+              </div>
+            </div>
+
+            <!-- Before vs After Impact on SPS Bar -->
+            <div class="ai-eq-impact-bar">
+              <div class="ai-eq-impact-title">
+                <span>📊 Seismic Impact on Survivor Priority Score (Before vs After):</span>
+              </div>
+              <div class="ai-eq-impact-grid">
+                <div class="ai-eq-impact-cell">
+                  <span class="ai-eq-impact-cell-label">Baseline SPS (No Seismic):</span>
+                  <span class="ai-eq-impact-cell-val" id="logicEqBeforeSps">--</span>
+                </div>
+                <div class="ai-eq-impact-cell">
+                  <span class="ai-eq-impact-cell-label">Seismic-Boosted SPS:</span>
+                  <span class="ai-eq-impact-cell-val boosted" id="logicEqAfterSps">--</span>
+                </div>
+                <div class="ai-eq-impact-cell">
+                  <span class="ai-eq-impact-cell-label">Priority Escalation:</span>
+                  <span class="ai-eq-impact-cell-val delta" id="logicEqSpsDelta">+0.0 pts</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4D. LIVE SENSOR EVIDENCE SECTION -->
           <section class="ai-evidence-section" id="aiEvidenceSection">
             <div class="ai-sec-header">
               <div class="ai-sec-title">
-                <span>📊 Live Sensor Evidence</span>
+                <span>📊 Live Sensor Telemetry Evidence</span>
                 <span class="ai-sec-badge" id="aiEvidenceBadge">Primary &amp; Supporting Modalities</span>
               </div>
               <button type="button" class="btn btn-secondary btn-xs" id="btnJumpToRoleMatrix" title="View Full Scenario Role Matrix">
@@ -197,7 +444,7 @@
             </div>
             <div class="ai-evidence-grid" id="aiEvidencePrimaryGrid">
               <div style="grid-column: 1/-1; padding: 12px; font-size: 11.5px; color: var(--ink-dim); text-align: center;">
-                Awaiting active scenario telemetry…
+                Waiting for live scenario telemetry…
               </div>
             </div>
 
@@ -207,16 +454,16 @@
             </div>
             <div class="ai-evidence-grid" id="aiEvidenceSupportingGrid">
               <div style="grid-column: 1/-1; padding: 12px; font-size: 11.5px; color: var(--ink-dim); text-align: center;">
-                Awaiting supporting sensor channels…
+                Waiting for supporting sensor channels…
               </div>
             </div>
           </section>
 
-          <!-- LEVEL 4: SENSOR FUSION CORE DIAGRAM (Dynamic SVG) -->
+          <!-- 4E. SENSOR FUSION DYNAMIC FLOW DIAGRAM -->
           <section class="ai-fusion-box" id="aiFusionBox">
             <div class="ai-sec-header">
               <div class="ai-sec-title">
-                <span>⚡ Multi-Modal Sensor Fusion Flow</span>
+                <span>⚡ Multi-Modal Sensor Fusion Synthesis Flow</span>
               </div>
               <span class="ai-sec-badge">Live Cross-Channel Synthesis</span>
             </div>
@@ -227,103 +474,73 @@
             </div>
           </section>
 
-          <!-- LEVEL 5: AI DECISION PIPELINE (Compact 6-Stage Flow) -->
-          <section class="ai-pipeline-box" id="aiPipelineBox">
-            <div class="ai-sec-header">
-              <div class="ai-sec-title">
-                <span>⛓️ End-to-End Decision Pipeline</span>
-              </div>
-              <span class="ai-sec-badge">Deterministic 6-Stage Logic Flow</span>
-            </div>
-            <div class="ai-pipeline-flow" id="aiPipelineFlow">
-              <div class="ai-pipe-step is-active" id="pipeStepEvidence">
-                <span class="ai-pipe-step-num">Step 1</span>
-                <span class="ai-pipe-step-name">Evidence</span>
-                <span class="ai-pipe-step-val" id="valPipeEvidence">0 Signals</span>
-              </div>
-              <div class="ai-pipe-step is-active" id="pipeStepConfidence">
-                <span class="ai-pipe-step-num">Step 2</span>
-                <span class="ai-pipe-step-name">Confidence</span>
-                <span class="ai-pipe-step-val" id="valPipeConfidence">0.0%</span>
-              </div>
-              <div class="ai-pipe-step is-active" id="pipeStepTriage">
-                <span class="ai-pipe-step-num">Step 3</span>
-                <span class="ai-pipe-step-name">Triage</span>
-                <span class="ai-pipe-step-val" id="valPipeTriage">STANDBY</span>
-              </div>
-              <div class="ai-pipe-step is-active" id="pipeStepHazard">
-                <span class="ai-pipe-step-num">Step 4</span>
-                <span class="ai-pipe-step-name">Hazard Mult.</span>
-                <span class="ai-pipe-step-val" id="valPipeHazard">1.00x</span>
-              </div>
-              <div class="ai-pipe-step is-active" id="pipeStepSps">
-                <span class="ai-pipe-step-num">Step 5</span>
-                <span class="ai-pipe-step-name">SPS Score</span>
-                <span class="ai-pipe-step-val" id="valPipeSps">0.00</span>
-              </div>
-              <div class="ai-pipe-step is-active" id="pipeStepPriority">
-                <span class="ai-pipe-step-num">Step 6</span>
-                <span class="ai-pipe-step-name">Rescue Priority</span>
-                <span class="ai-pipe-step-val" id="valPipePriority">NORMAL</span>
-              </div>
-            </div>
-          </section>
+        </div>
 
-          <!-- LEVEL 6: EXPLAINABLE AI — "WHY DID THE SYSTEM DECIDE THIS?" -->
+        <!-- ========================================================== -->
+        <!-- RIGHT COLUMN: EXPLAINABLE AI, DECISION DIRECTIVES & ALERTS -->
+        <!-- ========================================================== -->
+        <div class="ai-right-col">
+
+          <!-- 5A. "WHY THIS DECISION?" EXPLAINABLE AI PANEL -->
           <section class="ai-explain-box" id="aiExplainBox">
             <div class="ai-sec-header">
               <div class="ai-sec-title">
-                <span>🎯 Why Did the System Decide This?</span>
+                <span>🎯 Why Did the AI Decide This?</span>
               </div>
               <span class="ai-sec-badge">Transparent Evidence Verification</span>
             </div>
+
+            <!-- Narrative Banner -->
+            <div class="ai-why-banner" id="aiWhyBanner" style="margin-bottom: 12px;">
+              <div class="ai-why-tag">EXPLANATION</div>
+              <div class="ai-why-sentence" id="aiWhySentence">
+                Waiting for live telemetry. Select an active disaster scenario to inspect live multi-modal fusion evidence and decision rationale.
+              </div>
+            </div>
+
+            <!-- Detailed Audit Bullet Items -->
             <div class="ai-bullet-list" id="aiEvidenceBullets">
               <div class="ai-bullet-item">
                 <span class="ai-bullet-icon">✓</span>
                 <span>AI decision criteria will be dynamically verified once scenario telemetry is active.</span>
               </div>
             </div>
+
+            <!-- Conflict / False-Alarm Warning -->
             <div class="ai-conflict-warning" id="aiConflictWarning" hidden>
               <span>⚠️</span>
               <span id="aiConflictText">Conflicting evidence detected.</span>
             </div>
           </section>
 
-        </div>
-
-        <!-- ========================================================== -->
-        <!-- RIGHT COLUMN: OPERATIONAL DECISION & TACTICAL ACTION       -->
-        <!-- ========================================================== -->
-        <div class="ai-right-col">
-
-          <!-- Card 1: Risk & Confidence Summary -->
+          <!-- 5B. DECISION SUMMARY METRICS CARD -->
           <div class="ai-op-card" id="aiRiskSummaryCard">
             <div class="ai-sec-header" style="margin-bottom: 8px;">
               <div class="ai-sec-title">
-                <span>📈 Decision Metrics</span>
+                <span>📈 Real-Time Decision Metrics</span>
               </div>
             </div>
             <div class="ai-summary-metrics">
               <div class="ai-metric-cell">
                 <div class="ai-metric-cell-label">Hazard Risk</div>
-                <div class="ai-metric-cell-val" id="aiSummaryRiskScore">0 / 100</div>
+                <div class="ai-metric-cell-val" id="aiSummaryRiskScore">-- / 100</div>
               </div>
               <div class="ai-metric-cell">
                 <div class="ai-metric-cell-label">Confidence</div>
-                <div class="ai-metric-cell-val" id="aiSummaryConfidence">0.0%</div>
+                <div class="ai-metric-cell-val" id="aiSummaryConfidence">--%</div>
               </div>
               <div class="ai-metric-cell">
                 <div class="ai-metric-cell-label">Active Signals</div>
-                <div class="ai-metric-cell-val" id="aiSummaryEvidenceStrength">0 Modalities</div>
+                <div class="ai-metric-cell-val" id="aiSummaryEvidenceStrength">-- Modalities</div>
               </div>
               <div class="ai-metric-cell">
                 <div class="ai-metric-cell-label">Threat Level</div>
-                <div class="ai-metric-cell-val" id="aiSummaryRiskLevel">NORMAL</div>
+                <div class="ai-metric-cell-val" id="aiSummaryRiskLevel">STANDBY</div>
               </div>
             </div>
           </div>
 
-          <!-- Card 2: Active Alert Card -->
+          <!-- 5C. ACTIVE TACTICAL ALERT CARD -->
           <div class="ai-op-card ai-alert-card no-alert" id="aiAlertCard">
             <div class="ai-sec-header" style="margin-bottom: 6px;">
               <div class="ai-sec-title">
@@ -340,13 +557,13 @@
             </div>
           </div>
 
-          <!-- Card 3: Recommended Tactical Action -->
+          <!-- 5D. RECOMMENDED TACTICAL ACTION DIRECTIVES -->
           <div class="ai-op-card" id="aiActionCard">
             <div class="ai-sec-header" style="margin-bottom: 6px;">
               <div class="ai-sec-title">
-                <span>🧭 Recommended Action</span>
+                <span>🧭 Recommended Commander Directives</span>
               </div>
-              <span class="ai-sec-badge">Operational Directive</span>
+              <span class="ai-sec-badge">Operational Protocol</span>
             </div>
             <div class="ai-action-list" id="aiActionList">
               <div class="ai-action-item">
@@ -355,7 +572,7 @@
             </div>
           </div>
 
-          <!-- Card 4: Recent Intelligence Timeline -->
+          <!-- 5E. RECENT INTELLIGENCE TIMELINE -->
           <div class="ai-op-card" id="aiTimelineCard">
             <div class="ai-sec-header" style="margin-bottom: 6px;">
               <div class="ai-sec-title">
@@ -376,11 +593,11 @@
       </div>
 
       <!-- ============================================================ -->
-      <!-- LEVEL 8: EXPANDABLE TECHNICAL CALCULATION DETAILS (Steps 0–9) -->
+      <!-- 6. EXPANDABLE DEEP TECHNICAL CALCULATION DETAILS (Steps 0–9)  -->
       <!-- ============================================================ -->
       <section class="ai-tech-drawer-wrap">
         <button type="button" class="ai-tech-toggle-btn" id="btnToggleTechDetails" aria-expanded="false" title="Click to view/hide deep technical formula breakdowns">
-          <span>🔬 Technical Calculation Details &amp; Scenario Intelligence (Steps 0–9)</span>
+          <span>🔬 Technical Calculation Details &amp; Domain Engine Walkthroughs (Steps 0–9)</span>
           <span class="ai-tech-toggle-icon" id="iconTechToggle">▼</span>
         </button>
 

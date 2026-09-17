@@ -354,6 +354,57 @@ WILDFIRE_PROFILE = ScenarioSensorProfile(
     },
 )
 
+# F. LANDSLIDE & DEBRIS FLOW (RIDGEWATCH Subsurface SAR Module)
+LANDSLIDE_PROFILE = ScenarioSensorProfile(
+    scenario_id="landslide",
+    name="Landslide & Mudflow Subsurface SAR",
+    category="Geotechnical",
+    description="Subsurface soil and mud displacement, buried survivor detection via UWB bioradar, soil saturation, and slope tilt monitoring.",
+    primary_sensors=[
+        SensorType.UWB_BIORADAR,
+        SensorType.SOIL_MOISTURE,
+        SensorType.IMU_TILT,
+        SensorType.RAINFALL_INTENSITY,
+    ],
+    supporting_sensors=[
+        SensorType.IMU_VIBRATION,
+        SensorType.ACOUSTIC,
+        SensorType.CO2,
+        SensorType.THERMAL_IMAGING,
+        SensorType.RGB_CAMERA,
+        SensorType.HEART_RATE_RADAR,
+        SensorType.GPS,
+        SensorType.TEMPERATURE,
+        SensorType.HUMIDITY,
+        SensorType.BAROMETRIC_PRESSURE,
+    ],
+    inactive_sensors=[
+        SensorType.WATER_LEVEL,
+        SensorType.WATER_FLOW,
+        SensorType.GAS_CONCENTRATION,
+        SensorType.SMOKE_DENSITY,
+    ],
+    sensor_weights={
+        SensorType.UWB_BIORADAR: 0.40,
+        SensorType.ACOUSTIC: 0.20,
+        SensorType.THERMAL_IMAGING: 0.15,
+        SensorType.CO2: 0.15,
+        SensorType.RGB_CAMERA: 0.10,
+    },
+    hazard_weights={
+        "soil_moisture": 0.30,
+        "tilt": 0.25,
+        "rainfall": 0.20,
+        "vibration": 0.15,
+        "exposure": 0.10,
+    },
+    minimum_evidence_count=2,
+    thresholds={
+        "soil_moisture_critical_pct": 65.0,
+        "tilt_critical_deg": 10.0,
+    },
+)
+
 
 # --------------------------------------------------------------------------- #
 # Lookup & Profile Registry
@@ -366,6 +417,8 @@ SCENARIO_SENSOR_PROFILES: Dict[str, ScenarioSensorProfile] = {
     "himalaya_avalanche": AVALANCHE_PROFILE,
     "chemical_gas_leak": CHEMICAL_LEAK_PROFILE,
     "wildfire_forest": WILDFIRE_PROFILE,
+    "landslide": LANDSLIDE_PROFILE,
+    "landslide_debris_flow": LANDSLIDE_PROFILE,
 
     # Canonical aliases matching scenarios_master.py
     "earthquake": EARTHQUAKE_PROFILE,
@@ -377,6 +430,8 @@ SCENARIO_SENSOR_PROFILES: Dict[str, ScenarioSensorProfile] = {
     "wildfire": WILDFIRE_PROFILE,
     "forest_fire": WILDFIRE_PROFILE,
     "urban_fire": WILDFIRE_PROFILE,
+    "debris_flow": LANDSLIDE_PROFILE,
+    "mudslide": LANDSLIDE_PROFILE,
 }
 
 # Generic fallback profile (used if an unknown custom scenario is evaluated)

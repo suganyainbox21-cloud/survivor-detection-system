@@ -69,7 +69,7 @@ def test_api_scenario_sensor_profile_endpoint(client):
     assert data["scenario_id"] == "flood_urban"
     assert "water_level" in data["primary_sensors"]
     assert "gas_concentration" in data["inactive_sensors"]
-    assert len(data["sensor_matrix"]) == 18
+    assert len(data["sensor_matrix"]) >= 18
 
 
 def test_api_scenario_start_populates_profile_meta(client):

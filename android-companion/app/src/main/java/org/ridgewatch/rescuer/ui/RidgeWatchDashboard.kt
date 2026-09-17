@@ -266,16 +266,13 @@ fun RidgeWatchDashboard(
                         Text(job.title, fontWeight = FontWeight.Bold, color = RescueBlue, fontSize = 17.sp)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text("Assignment ID: ${job.assignmentId}", color = RescueSubText, fontSize = 13.sp)
-                        Text("Type: ${job.jobType} | Priority: ${job.priority.uppercase()}", color = RescueText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        if (!job.sector.isNullOrBlank() || !job.target.isNullOrBlank()) {
-                            Text("Location: ${job.sector ?: ""} ${if (!job.target.isNullOrBlank()) "(${job.target})" else ""}".trim(), color = RescueText, fontSize = 13.sp)
+                        Text("Priority: ${job.priority.uppercase()}", color = RescueText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        if (!job.location.isNullOrBlank()) {
+                            Text("Location: ${job.location}", color = RescueText, fontSize = 13.sp)
                         }
                         if (!job.description.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(job.description, color = RescueSubText, fontSize = 13.sp)
-                        }
-                        if (!job.assignedBy.isNullOrBlank()) {
-                            Text("Assigned By: ${job.assignedBy}", color = RescueSubText, fontSize = 12.sp)
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
